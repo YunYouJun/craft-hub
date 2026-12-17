@@ -21,6 +21,7 @@ const initialDraft = parseQuickCapture(text.value, [])
 const draft = useLocalStorage<CaptureDraft>('craft-hub-capture-draft', initialDraft)
 let previewFields = { title: initialDraft.title, listId: initialDraft.listId }
 const connection = ref<IntegrationConnectionStatus>()
+const connectionVerified = ref(false)
 const lists = ref<Array<{ id: string, title: string }>>([])
 const loading = ref(false)
 const saving = ref(false)
@@ -52,31 +53,41 @@ function preview(): void {
 watch(text, preview, { flush: 'sync' })
 watch(draft, () => { saved.value = '' }, { deep: true, flush: 'sync' })
 
+function readPendingAttempt(): { accountId?: string, listId?: string } | null {
+  if (!attempt.value.id || !attempt.value.fingerprint)
+    return null
+  try {
+    const parsed = JSON.parse(attempt.value.fingerprint) as { accountId?: unknown, listId?: unknown }
+    return {
+      accountId: typeof parsed.accountId === 'string' ? parsed.accountId : undefined,
+      listId: typeof parsed.listId === 'string' ? parsed.listId : undefined,
+    }
+  }
+  catch {
+    return null
+  }
+}
+
 async function load(): Promise<void> {
   const version = ++generation
+  connectionVerified.value = false
+  connection.value = undefined
+  lists.value = []
   loading.value = true
   error.value = ''
   try {
     const status = await api.invokeIntegrationAction<IntegrationConnectionStatus>('yunlefun-todo', 'connection', { locale: locale.value })
     if (version !== generation) return
     connection.value = status
-    lists.value = []
     if (status.connected && status.session?.cacheKey) {
       const account = status.session.cacheKey
+      const pendingAttempt = readPendingAttempt()
       if (ownerAccount.value !== account) {
         saved.value = ''
         draft.value.listId = null
         previewFields.listId = null
-        if (attempt.value.fingerprint) {
-          try {
-            const parsedAttempt = JSON.parse(attempt.value.fingerprint) as { accountId?: unknown }
-            if (parsedAttempt.accountId !== account)
-              attempt.value = { id: '', fingerprint: '' }
-          }
-          catch {
-            attempt.value = { id: '', fingerprint: '' }
-          }
-        }
+        if (attempt.value.fingerprint && (!pendingAttempt || pendingAttempt.accountId !== account))
+          attempt.value = { id: '', fingerprint: '' }
         ownerAccount.value = account
       }
       const page = await api.invokeIntegrationAction<IntegrationEntityPage>('yunlefun-todo', 'tasks', { locale: locale.value, captureAccountKey: account })
@@ -96,18 +107,33 @@ async function load(): Promise<void> {
       }
       const preferred = preferredLists.value[account]
       if (!lists.value.some(list => list.id === draft.value.listId)) {
-        draft.value.listId = lists.value.find(list => list.id === preferred)?.id ?? lists.value.find(list => /^(任务|Tasks|收件箱|Inbox)$/i.test(list.title))?.id ?? lists.value[0]?.id ?? null
+        const retryListId = pendingAttempt?.accountId === account ? pendingAttempt.listId : undefined
+        draft.value.listId = lists.value.find(list => list.id === retryListId)?.id
+          ?? lists.value.find(list => list.id === preferred)?.id
+          ?? lists.value.find(list => /^(任务|Tasks|收件箱|Inbox)$/i.test(list.title))?.id
+          ?? lists.value[0]?.id
+          ?? null
         previewFields.listId = draft.value.listId
       }
+      connectionVerified.value = true
     }
     else {
       saved.value = ''
       draft.value.listId = null
       previewFields.listId = null
       ownerAccount.value = ''
+      connectionVerified.value = true
     }
   }
-  catch { if (version === generation) error.value = copy('无法读取云乐坊连接或清单，请刷新重试。', 'Could not read the YunLeFun connection or lists. Refresh to retry.') }
+  catch {
+    if (version === generation) {
+      saved.value = ''
+      connectionVerified.value = false
+      connection.value = undefined
+      lists.value = []
+      error.value = copy('无法读取云乐坊连接或清单，请刷新重试。', 'Could not read the YunLeFun connection or lists. Refresh to retry.')
+    }
+  }
   finally { if (version === generation) loading.value = false }
 }
 async function analyze(): Promise<void> {
@@ -156,7 +182,12 @@ watch(() => props.open, (open) => {
     void api.workAssistantStatus().then(status => aiAvailable.value = status.available).catch(() => { aiAvailable.value = false })
     void window.craftHubDesktop?.quickCaptureStatus?.().then(status => shortcutRegistered.value = status.registered)
   }
-  else { generation++ }
+  else {
+    generation++
+    connectionVerified.value = false
+    connection.value = undefined
+    lists.value = []
+  }
 }, { immediate: true })
 onUnmounted(() => { generation++ })
 </script>
@@ -190,7 +221,7 @@ onUnmounted(() => { generation++ })
       </div>
       <p v-if="loading" role="status">{{ copy('正在读取待办清单…', 'Loading To-do lists…') }}</p>
       <p v-if="error" role="alert" class="capture-warning">{{ error }}</p>
-      <p v-if="saved && connection?.connected && connection.session?.cacheKey === ownerAccount" role="status" class="capture-success">{{ saved }}</p>
+      <p v-if="saved && connectionVerified && connection?.connected && connection.session?.cacheKey === ownerAccount" role="status" class="capture-success">{{ saved }}</p>
       <p v-if="shortcutRegistered === false" class="capture-warning">{{ copy('全局快捷键被其他应用占用，可从首页打开快速记录。', 'The global shortcut is unavailable. Use Quick capture on Home.') }}</p>
 
     </form>

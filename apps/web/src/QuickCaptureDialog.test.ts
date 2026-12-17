@@ -189,20 +189,91 @@ it('clears previous account receipt and stale shared inbox selection when switch
   await flushPromises()
   expect(wrapper.text()).toContain('From A')
 
-  // Close, switch to Account B (which also has 'inbox'), and reopen: A's receipt clears and B's preferred 'work' list is selected.
+  // Close, switch to Account B with a delayed connection check: prior receipt and list names must be hidden while loading!
   await wrapper.setProps({ open: false })
   activeAccount = 'acc-b'
+  let resolveDelayedConnection!: (status: { connected: boolean, accountLabel?: string, session?: { cacheKey: string }, capabilities?: { create: boolean } }) => void
+  const invokeSpy = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+    if (action === 'connection') {
+      return new Promise((resolve) => {
+        resolveDelayedConnection = resolve
+      })
+    }
+    return { items: [], collections: [{ id: 'inbox', title: 'Inbox' }, { id: 'work', title: 'Work' }] }
+  })
   await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('From A')
+  expect(wrapper.findAll('option')).toHaveLength(0)
+
+  resolveDelayedConnection({ connected: true, accountLabel: 'Account B', session: { cacheKey: 'acc-b' }, capabilities: { create: true } })
   await flushPromises()
   expect(wrapper.text()).not.toContain('From A')
   expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('work')
 
+  // Failing connection check on reopen keeps prior receipt hidden and surfaces load error.
+  await wrapper.setProps({ open: false })
+  invokeSpy.mockRejectedValueOnce(new Error('network down'))
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('From A')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+
   // Disconnecting also clears connection-owned state cleanly.
   await wrapper.setProps({ open: false })
-  activeAccount = 'guest'
+  invokeSpy.mockResolvedValueOnce({ connected: false })
   await wrapper.setProps({ open: true })
   await flushPromises()
   expect(wrapper.text()).not.toContain('From A')
   expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('')
+  wrapper.unmount()
+})
+
+it('restores a pending capture retry destination across temporary disconnect and same-account reconnect', async () => {
+  localStorage.setItem('craft-hub-capture-lists', JSON.stringify({ 'acc-a': 'work' }))
+  let status: 'acc-a' | 'guest' = 'acc-a'
+  let failSave = true
+  const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+    if (action === 'connection') {
+      if (status === 'guest')
+        return { connected: false }
+      return { connected: true, accountLabel: 'Account A', session: { cacheKey: 'acc-a' }, capabilities: { create: true } }
+    }
+    if (action === 'tasks')
+      return { items: [], collections: [{ id: 'inbox', title: 'Inbox' }, { id: 'personal', title: 'Personal' }, { id: 'work', title: 'Work' }] }
+    if (failSave) {
+      failSave = false
+      throw new Error('Timeout')
+    }
+    return { id: 'retried-1', title: 'Retry personal note' }
+  })
+
+  const wrapper = mount(QuickCaptureDialog, { props: { open: true }, global: { stubs } })
+  await flushPromises()
+  await wrapper.find('textarea').setValue('Retry personal note')
+  await wrapper.find('select').setValue('personal')
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+  const firstRequestId = invoke.mock.calls.find(call => call[1] === 'create')?.[2]?.requestId
+  expect(firstRequestId).toBeTruthy()
+
+  // Disconnect clears list selection cleanly without losing retry destination when the same account reconnects.
+  status = 'guest'
+  await wrapper.setProps({ open: false })
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('')
+
+  status = 'acc-a'
+  await wrapper.setProps({ open: false })
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('personal')
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+  const createCalls = invoke.mock.calls.filter(call => call[1] === 'create')
+  expect(createCalls).toHaveLength(2)
+  expect(createCalls[1]![2]!).toMatchObject({ listId: 'personal', requestId: firstRequestId })
+  expect(wrapper.text()).toContain('Retry personal note')
   wrapper.unmount()
 })
