@@ -8,7 +8,6 @@ Craft Hub is a local, cross-project developer workbench. The shared TypeScript r
 - `apps/runtime`: shared Node host composition, sidecar, and OS adapters (`adapters/`); keep `src/worker.ts` fixture-only.
 - `apps/macos`: primary SwiftUI/AppKit macOS host ([ADR 0017](docs/adr/0017-macos-native-primary-host-and-on-demand-runtime.md)), consuming public runtime APIs and embedding `apps/web` in `WKWebView` where needed.
 - `apps/web`: Vue workbench for browsers and trusted embedded `WKWebView` views.
-- `apps/desktop`: transitional Electron shell pending Stage 3 retirement after native residency, migration preflight, and release acceptance.
 - `apps/runtime-macos`: optional isolated XPC runtime broker fixture.
 - `examples/sample-project`: deterministic manual-test fixture.
 

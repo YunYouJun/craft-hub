@@ -46,38 +46,6 @@ jobs:
           cp -R docs/.vitepress/dist/. _site/
           test -f _site/marketplace.html
           touch _site/.nojekyll
-      - name: Resolve alpha release
-        id: alpha_release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          release_tag="$REQUESTED_RELEASE_TAG"
-          if [[ -z "$release_tag" ]]; then
-            release_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,publishedAt --jq '[.[] | select((.isDraft | not) and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-alpha\\.[0-9]+$")))] | sort_by(.publishedAt) | last | .tagName // ""')"
-          fi
-          if [[ -z "$release_tag" ]]; then
-            echo 'No published alpha release is available; deploying documentation without an update feed.'
-            exit 0
-          fi
-          if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
-            echo "Ignoring non-alpha release tag: $release_tag"
-            exit 0
-          fi
-          published_at="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json publishedAt --jq .publishedAt)"
-          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
-          echo "published_at=$published_at" >> "$GITHUB_OUTPUT"
-      - name: Generate architecture-specific Squirrel.Mac feeds
-        if: steps.alpha_release.outputs.tag != ''
-        env:
-          RELEASE_PUBLISHED_AT: ${{ steps.alpha_release.outputs.published_at }}
-          RELEASE_TAG: ${{ steps.alpha_release.outputs.tag }}
-        run: |
-          mkdir -p _site/updates/alpha/darwin/arm64 _site/updates/alpha/darwin/x64
-          for arch in arm64 x64; do
-            ARCH="$arch" pnpm tsx scripts/generate-macos-update-feed.ts
-          done
       - name: Stage the latest signed native Alpha appcast
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

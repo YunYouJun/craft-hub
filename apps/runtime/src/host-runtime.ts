@@ -34,7 +34,7 @@ export interface DistributionHostPlugins {
   modules: string[]
 }
 
-/** Inputs shared by the Electron host and the native host's runtime sidecar. */
+/** Inputs shared by the desktop runtime hosts and sidecar. */
 export interface DesktopHostRuntimeOptions {
   dataDir: string
   /** Trusted host handoff when protection must begin before profile directory creation. */
@@ -49,10 +49,10 @@ export interface DesktopHostRuntimeOptions {
   logError: (message: string) => void
 }
 
-export function createBuiltinHostPlugins(options: { workstationDirectory: string, workstationExecutable?: string, workstationElectronNodeMode?: boolean, dataDir: string, configurationEnvironment?: NodeJS.ProcessEnv }): BuiltinHostPlugins {
+export function createBuiltinHostPlugins(options: { workstationDirectory: string, workstationExecutable?: string, dataDir: string, configurationEnvironment?: NodeJS.ProcessEnv }): BuiltinHostPlugins {
   const connections: Array<{ close: () => Promise<void> }> = []
   let xiaomiCloud: Promise<CraftHubPlugin> | undefined
-  const workstation = desktopWorkstation({ directory: options.workstationDirectory, executable: options.workstationExecutable, electronNodeMode: options.workstationElectronNodeMode, configurationEnvironment: options.configurationEnvironment })
+  const workstation = desktopWorkstation({ directory: options.workstationDirectory, executable: options.workstationExecutable, configurationEnvironment: options.configurationEnvironment })
   const loadXiaomiCloud = (): Promise<CraftHubPlugin> => xiaomiCloud ??= (async () => {
     const { createXiaomiCloudPlugin } = await import('@craft-hub/craft-hub-plugin-xiaomi-cloud')
     const plugin = createXiaomiCloudPlugin({ dataDir: options.dataDir })

@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 
 const execFileAsync = promisify(execFile)
-const launcherPath = resolve(import.meta.dirname, '../../../plugins/craft-hub/scripts/open-craft-hub.mjs')
+const launcherPath = resolve(import.meta.dirname, '../plugins/craft-hub/scripts/open-craft-hub.mjs')
 
 async function launch(...args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(process.execPath, [launcherPath, ...args, '--print'])

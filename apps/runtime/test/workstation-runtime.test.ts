@@ -59,15 +59,6 @@ it('keeps explicit host commands authoritative and validates bundled identity be
   expect(() => readBundledWorkstation(directory)).toThrow('Invalid bundled Workstation')
 })
 
-it('retains the explicitly selected legacy Electron backend mode for other desktop platforms', async () => {
-  const { directory, home, root } = await fixture()
-  const observation = join(root, 'mode')
-  await writeFile(join(directory, 'dist/cli.js'), `import fs from 'node:fs';process.stdin.resume();process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(observation)},process.env.ELECTRON_RUN_AS_NODE ?? 'absent');process.stdout.write(JSON.stringify({ok:true,result:{version:1,items:[]}}))})`)
-  const result = desktopWorkstation({ directory, executable: process.execPath, electronNodeMode: true, homeDirectory: home, env: { PATH: '/nonexistent' } })
-  await result.plugin.softwareCatalogProviders![0].read()
-  expect(await readFile(observation, 'utf8')).toBe('1')
-})
-
 it('removes native backup keys from general children and supplies them only to configuration transport', async () => {
   const { takeConfigurationBackupKeys } = await import('../src/workstation-runtime')
   const env: NodeJS.ProcessEnv = { PATH: '/nonexistent', CRAFT_HUB_BACKUP_KEY_FIXTURE: 'disposable-test-value', CRAFT_HUB_BACKUP_KEY_bad: 'rejected', CRAFT_HUB_BACKUP_KEY_LARGE: 'x'.repeat(16385) }

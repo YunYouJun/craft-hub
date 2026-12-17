@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile)
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Deploy a workspace package's production dependencies as a hoisted tree into `targetDirectory`. */
-export async function deployWorkspacePackage(packageName: '@craft-hub/desktop' | '@craft-hub/runtime', targetDirectory: string): Promise<void> {
+export async function deployWorkspacePackage(packageName: '@craft-hub/runtime', targetDirectory: string): Promise<void> {
   const { stderr, stdout } = await execFileAsync('pnpm', [
     '--config.node-linker=hoisted',
     '--filter',

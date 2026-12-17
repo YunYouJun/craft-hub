@@ -57,4 +57,4 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: pnpm build
-      - run: pnpm test --run --maxWorkers=2 packages/craft-hub/test apps/runtime/test apps/desktop/test
+      - run: pnpm test --run --maxWorkers=2 packages/craft-hub/test apps/runtime/test

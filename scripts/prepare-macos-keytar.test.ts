@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { isMacosKeytarArchitecture, prepareMacosKeytar } from '../../../scripts/prepare-macos-keytar'
+import { isMacosKeytarArchitecture, prepareMacosKeytar } from './prepare-macos-keytar.ts'
 
 const directories: string[] = []
 afterEach(async () => {

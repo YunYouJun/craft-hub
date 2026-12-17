@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { parseLocalSigningIdentities, resolveLocalSigningIdentity } from '../../../scripts/macos-local-signing.ts'
+import { parseLocalSigningIdentities, resolveLocalSigningIdentity } from './macos-local-signing.ts'
 
 const developer = { hash: 'A'.repeat(40), name: 'Apple Development: Example (TEAM)' }
 const distribution = { hash: 'B'.repeat(40), name: 'Developer ID Application: Example (TEAM)' }

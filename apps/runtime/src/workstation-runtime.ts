@@ -40,8 +40,6 @@ export function readBundledWorkstation(directory: string): BundledWorkstation | 
 export function desktopWorkstation(options: {
   directory: string
   executable?: string
-  /** Non-macOS Electron hosts retain their existing backend mode; macOS packages supply an independent Node. */
-  electronNodeMode?: boolean
   homeDirectory?: string
   env?: NodeJS.ProcessEnv
   configurationEnvironment?: NodeJS.ProcessEnv
@@ -62,7 +60,7 @@ export function desktopWorkstation(options: {
   const command = options.executable ?? process.execPath
   const args = [join(options.directory, 'dist/cli.js')]
   // Configuration sources stay in the user's checkout, so reviewed writes never modify the application bundle.
-  const environment = { NODE_OPTIONS: undefined, NODE_PATH: undefined, ELECTRON_RUN_AS_NODE: options.electronNodeMode ? '1' : undefined, DOTFILES_REPO_ROOT: env.DOTFILES_REPO_ROOT ?? join(home, 'repos/github.com/YunYouJun/workstation') }
+  const environment = { NODE_OPTIONS: undefined, NODE_PATH: undefined, ELECTRON_RUN_AS_NODE: undefined, DOTFILES_REPO_ROOT: env.DOTFILES_REPO_ROOT ?? join(home, 'repos/github.com/YunYouJun/workstation') }
   return {
     bundled,
     plugin: createWorkstationPlugin(

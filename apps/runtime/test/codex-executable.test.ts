@@ -3,11 +3,11 @@ import { packagedCodexOptions } from '../src/codex-executable.ts'
 
 describe('packaged Codex executable', () => {
   it('uses real unpacked paths for the bundled CLI and its companion tools', () => {
-    const archivedPackage = '/Applications/Craft Hub.app/Contents/Resources/app.asar/apps/desktop/node_modules/@openai/codex-darwin-arm64/package.json'
-    const root = '/Applications/Craft Hub.app/Contents/Resources/app.asar.unpacked/apps/desktop/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin'
+    const archivedPackage = '/Applications/Craft Hub.app/Contents/Resources/app.asar/apps/runtime/node_modules/@openai/codex-darwin-arm64/package.json'
+    const root = '/Applications/Craft Hub.app/Contents/Resources/app.asar.unpacked/apps/runtime/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin'
     const resolve = vi.fn(() => archivedPackage)
     const options = packagedCodexOptions({}, {
-      modulePath: '/Applications/Craft Hub.app/Contents/Resources/app.asar/apps/desktop/dist/main.mjs',
+      modulePath: '/Applications/Craft Hub.app/Contents/Resources/app.asar/apps/runtime/dist/sidecar.mjs',
       platform: 'darwin',
       architecture: 'arm64',
       codexMode: 'bundled',
@@ -55,7 +55,7 @@ describe('packaged Codex executable', () => {
   })
 
   it.each([
-    ['/workspace/apps/desktop/src/main.ts', {}],
+    ['/workspace/apps/runtime/src/sidecar.ts', {}],
     ['/Applications/app.asar.unpacked/main.mjs', {}],
     ['/Applications/app.asar/main.mjs', { codexPathOverride: '/custom/codex', env: { PATH: '/custom/tools' } }],
   ])('keeps unpackaged and explicit SDK options unchanged for %s', (modulePath, options) => {
@@ -81,7 +81,7 @@ describe('packaged Codex executable', () => {
     })
     const isExecutable = vi.fn(candidate => candidate === '/Users/test/.local/bin/codex')
     const options = packagedCodexOptions({}, {
-      modulePath: '/app/app.asar/apps/desktop/dist/main.mjs',
+      modulePath: '/app/app.asar/apps/runtime/dist/sidecar.mjs',
       platform: 'darwin',
       codexMode: 'external',
       homeDirectory: '/Users/test',
@@ -97,7 +97,7 @@ describe('packaged Codex executable', () => {
   })
 
   it('keeps PATH priority and explicitly reports a missing external CLI', () => {
-    const context = { modulePath: '/app/app.asar/apps/desktop/dist/main.mjs', platform: 'darwin' as const, codexMode: 'external' as const, env: { PATH: '/custom/tools:/usr/bin' }, homeDirectory: '/Users/test' }
+    const context = { modulePath: '/app/app.asar/apps/runtime/dist/sidecar.mjs', platform: 'darwin' as const, codexMode: 'external' as const, env: { PATH: '/custom/tools:/usr/bin' }, homeDirectory: '/Users/test' }
     expect(packagedCodexOptions({}, { ...context, isExecutable: candidate => candidate === '/custom/tools/codex' }).codexPathOverride).toBe('/custom/tools/codex')
     expect(() => packagedCodexOptions({}, { ...context, isExecutable: () => false })).toThrow('Open Software Center and install Codex CLI')
   })
@@ -109,7 +109,7 @@ describe('packaged Codex executable', () => {
       return []
     })
     const options = packagedCodexOptions({}, {
-      modulePath: '/app/app.asar/apps/desktop/dist/main.mjs',
+      modulePath: '/app/app.asar/apps/runtime/dist/sidecar.mjs',
       platform: 'darwin',
       codexMode: 'external',
       homeDirectory: '/Users/test',
@@ -134,7 +134,7 @@ describe('packaged Codex executable', () => {
     '/Users/test/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
   ])('uses an installed native app CLI without a PATH shim: %s', (executable) => {
     const options = packagedCodexOptions({}, {
-      modulePath: '/app/app.asar/apps/desktop/dist/main.mjs',
+      modulePath: '/app/app.asar/apps/runtime/dist/sidecar.mjs',
       platform: 'darwin',
       codexMode: 'external',
       homeDirectory: '/Users/test',
@@ -148,7 +148,7 @@ describe('packaged Codex executable', () => {
   it('makes native app companion tools available without requiring Node', () => {
     const resources = '/Applications/ChatGPT.app/Contents/Resources/codex-cli'
     const options = packagedCodexOptions({}, {
-      modulePath: '/app/app.asar/apps/desktop/dist/main.mjs',
+      modulePath: '/app/app.asar/apps/runtime/dist/sidecar.mjs',
       platform: 'darwin',
       codexMode: 'external',
       homeDirectory: '/Users/test',

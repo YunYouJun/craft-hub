@@ -16,10 +16,10 @@ import { startInitialDevelopmentServices } from './dev-startup.ts'
 import { startWebDevServer } from './dev-vite.ts'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const mode = process.argv[2]
+const mode = process.argv[2] ?? 'web'
 
-if (mode !== 'desktop' && mode !== 'web')
-  throw new Error('Usage: node --import tsx scripts/dev-environment.ts <desktop|web>')
+if (mode !== 'web')
+  throw new Error('Usage: node --import tsx scripts/dev-environment.ts [web]')
 
 const developmentSession = await acquireDevelopmentSessionLock().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
@@ -28,7 +28,7 @@ const developmentSession = await acquireDevelopmentSessionLock().catch((error) =
 const devStateDirectory = await mkdtemp(join(tmpdir(), 'craft-hub-dev-'))
 const buildSignalPath = join(devStateDirectory, 'runtime-build')
 const runtimeHealthUrl = 'http://127.0.0.1:4318/api/health'
-const runtimeProcessName = mode === 'desktop' ? 'Desktop application' : 'Web Runtime'
+const runtimeProcessName = 'Web Runtime'
 const children: ChildProcess[] = []
 const childExits: Array<Promise<DevelopmentProcessExit>> = []
 let webServer: WebDevServer | undefined
@@ -38,10 +38,7 @@ let rejectRuntimeFailure!: (error: Error) => void
 const runtimeFailure = new Promise<never>((_resolve, reject) => {
   rejectRuntimeFailure = reject
 })
-let resolveRuntimeCleanExit!: (exit: DevelopmentProcessExit) => void
-const runtimeCleanExit = new Promise<DevelopmentProcessExit>((resolveExit) => {
-  resolveRuntimeCleanExit = resolveExit
-})
+const runtimeCleanExit = new Promise<DevelopmentProcessExit>(() => {})
 
 function spawnWorkspace(name: string, args: string[], environment = process.env): ChildProcess {
   const child = spawn('pnpm', args, {
@@ -130,22 +127,11 @@ try {
   ])
 
   webServer = await startInitialDevelopmentServices(mode, {
-    startRuntime: async (initialWebServer) => {
+    startRuntime: async () => {
       runtimeSupervisor = new DevRuntimeSupervisor(() => {
-        if (mode === 'desktop') {
-          if (!initialWebServer)
-            throw new Error('Desktop development requires a Vite server')
-          return spawnWorkspace('Desktop application', ['--filter', '@craft-hub/desktop', 'dev'], {
-            ...process.env,
-            CRAFT_HUB_DEV_URL: initialWebServer.url,
-          })
-        }
         // Load TypeScript directly without the tsx CLI's unnecessary IPC server.
         return spawnWorkspace('Web Runtime', ['--filter', 'craft-hub', 'exec', process.execPath, '--import', 'tsx', 'src/cli.ts', 'ui'])
       }, failRuntime, {
-        ...(mode === 'desktop'
-          ? { onCleanExit: (exit: { code: 0, signal: null }) => resolveRuntimeCleanExit({ ...exit, name: runtimeProcessName }) }
-          : {}),
         processName: runtimeProcessName,
       })
       await restartRuntime(pendingBuildRevision)
@@ -161,12 +147,8 @@ try {
     webServerClosed: webServer.closed,
   })
 
-  if (!stopping) {
-    if (result.name === 'Desktop application' && result.code === 0 && result.signal === null)
-      process.stdout.write('Desktop application closed; stopping the development environment.\n')
-    else
-      throw new Error(`${result.name} exited unexpectedly with code ${String(result.code)} and signal ${String(result.signal)}`)
-  }
+  if (!stopping)
+    throw new Error(`${result.name} exited unexpectedly with code ${String(result.code)} and signal ${String(result.signal)}`)
 }
 finally {
   try {

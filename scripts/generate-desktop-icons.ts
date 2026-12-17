@@ -39,8 +39,8 @@ async function renderIcon(outputFile: string, canvasSize: number): Promise<void>
 }
 
 /**
- * Renders the Icon Composer source into the PNG used by the Electron window and
- * the `.icns` fallback for macOS releases before Liquid Glass.
+ * Renders the Icon Composer source into the `.icns` fallback and PNG icon assets
+ * under `apps/macos/Assets`.
  */
 async function generateDesktopIcons(): Promise<void> {
   if (process.platform !== 'darwin')

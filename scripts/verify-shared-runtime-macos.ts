@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { setTimeout } from 'node:timers/promises'
@@ -108,7 +107,7 @@ async function hello(): Promise<any> {
 }
 
 async function prepare(targetId = 'fake:normal'): Promise<Record<string, unknown>> {
-  const text = '中文记录\nElectron 已退出 🌿'
+  const text = '中文记录\n原生宿主提交 🌿'
   const review = await accepted({ method: 'capture.prepare', targetId, text })
   return { method: 'capture.commit', reviewId: review.reviewId, targetId, text, attemptId: randomUUID() }
 }
@@ -247,45 +246,13 @@ async function main(): Promise<void> {
   assert.equal((await call({ method: 'hello', protocol: 99 })).ok, false)
   passed('XPC rejects an unapproved client, wrong server signature and protocol')
 
-  const electronConfig = join(evidence, 'electron.json')
-  await writeFile(electronConfig, plist({ client, service, serverRequirement }))
-  const electron = createRequire(join(root, 'apps/desktop/package.json'))('electron') as string
-  let electronPid = 0
-  const electronIdentities: Array<Promise<void>> = []
-  const electronPids = new Set<number>()
-  const electronResult = await run(electron, [join(root, 'apps/runtime/test/fixtures/electron-client.cjs'), `--runtime-fixture=${electronConfig}`, `--user-data-dir=${join(evidence, 'electron-profile')}`], { onSpawn: (child) => {
-    electronPid = child.pid!
-    let buffer = ''
-    child.stdout!.on('data', (data) => {
-      buffer += String(data)
-      const complete = buffer.split('\n')
-      buffer = complete.pop()!
-      for (const line of complete) {
-        if (!line.startsWith('{'))
-          continue
-        const event = JSON.parse(line)
-        if (event.event === 'electron-processes') {
-          for (const pid of event.pids as number[]) {
-            electronPids.add(pid)
-            electronIdentities.push(record(pid))
-          }
-        }
-      }
-    })
-  } })
-  assert(electronResult.output.includes('"ok":true'), electronResult.output)
-  await Promise.all(electronIdentities)
-  assert(electronPids.size >= 2, 'Electron main and helper processes were exercised')
-  for (const pid of electronPids)
-    await waitFor(async () => await identity(pid) !== identities.get(pid), `Electron process ${pid} exits`)
-  assert.equal(await identity(electronPid), '')
   current = await hello()
   const command = await prepare()
   const receipts = await Promise.all(Array.from({ length: 8 }, () => accepted(command)))
   assert(receipts.some(receipt => receipt.status === 'succeeded'))
   assert.equal((await accepted({ method: 'capture.receipt', attemptId: command.attemptId })).status, 'succeeded')
   assert.equal((await call({ ...command, text: 'changed content' })).ok, false)
-  passed('real Electron exits, then native capture commits once under concurrent calls')
+  passed('native capture commits once under concurrent calls')
 
   const slow = await prepare('fake:slow')
   let disconnectedClient: ChildProcess | undefined
@@ -333,7 +300,7 @@ async function main(): Promise<void> {
   await setTimeout(2500)
   assert.equal(await brokerPid(), undefined)
   passed('idle broker and worker exit and remain stopped without requests')
-  await writeFile(join(evidence, 'acceptance.json'), `${JSON.stringify({ checks, electronPid, electronPids: [...electronPids], identities: Object.fromEntries(identities), registration: registered ? 'SMAppService enabled (ad-hoc)' : 'explicit development launchctl adapter', productionSigningAccepted: false, cloudAccess: false, service, stoppedBySignal }, null, 2)}\n`, { mode: 0o600 })
+  await writeFile(join(evidence, 'acceptance.json'), `${JSON.stringify({ checks, identities: Object.fromEntries(identities), registration: registered ? 'SMAppService enabled (ad-hoc)' : 'explicit development launchctl adapter', productionSigningAccepted: false, cloudAccess: false, service, stoppedBySignal }, null, 2)}\n`, { mode: 0o600 })
 }
 
 try {
