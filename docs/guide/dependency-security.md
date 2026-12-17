@@ -20,9 +20,9 @@ The Devframe family is resolved together at 1.3.0 so Vite DevTools and UnoCSS sh
 
 TypeScript 7 runs `pnpm typecheck`. ESLint, TypeDoc, Vue tooling and compiler-API tests still require the JavaScript API. The catalog therefore follows Microsoft's [side-by-side setup](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-60): `@typescript/native` aliases TypeScript 7, and `typescript` aliases the official `@typescript/typescript6` compatibility package. This avoids replacing API calls with casts or disabling checks.
 
-## Microsoft To Do connector
+## Desktop To-Do provider
 
-The connector now supports Zod 4 upstream, so the local 0.171.0 compatibility patch has been removed. Version 0.178.0 depends directly on Zod 4 and MSAL Node 7.1.1. Offline integration tests continue to exercise real MCP schema registration, To Do allowlists, write confirmation and the MSAL cache with isolated fixture storage; they never log in or access a user's credential store.
+YunLeFun To-Do replaces the Microsoft connector and the MSAL dependencies it brought into the workspace. The desktop uses its existing system credential-vault dependency to store the renewable grant.
 
 ## Reviewed supply-chain exceptions
 

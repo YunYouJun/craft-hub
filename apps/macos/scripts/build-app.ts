@@ -9,7 +9,7 @@ import { deployDesktop } from '../../../scripts/package-macos.ts'
 import { packageWorkstationRuntime } from '../../../scripts/package-workstation-runtime.ts'
 import { prepareDesktopArchitecture, prepareDesktopPackage } from '../../../scripts/prepare-desktop-package.ts'
 import { embedAppIntents } from './app-intents.ts'
-import { bundleMicrosoftTodoConnector, bundleSidecar, sidecarExternals } from './bundle-sidecar.ts'
+import { bundleSidecar, sidecarExternals } from './bundle-sidecar.ts'
 import { nativeLinkPlist, nativeReleaseConfiguration, nativeUpdatePlist, signNativeBundle, xmlText } from './native-release.ts'
 
 // Builds the native macOS prototype from ADR 0012 into apps/macos/build/Craft Hub Prototype.app. The app ships no
@@ -160,11 +160,10 @@ try {
   await prepareDesktopPackage(deployed, 'external')
   await prepareDesktopArchitecture(deployed, architecture, 'external')
 
-  process.stdout.write('Bundling the sidecar, CLI and Microsoft To Do connector\n')
+  process.stdout.write('Bundling the sidecar and CLI\n')
   await bundleSidecar(join(desktop, 'dist'))
   // The cross-spawn parser is loaded with createRequire, so it resolves beside the bundles like the externals.
   await copyRuntimePackages(deployed, desktop, [...sidecarExternals, 'cross-spawn'])
-  await bundleMicrosoftTodoConnector(join(deployed, 'node_modules/@softeria/ms-365-mcp-server'), join(desktop, 'node_modules/@softeria/ms-365-mcp-server'))
   // The bundled runtime reads its software catalog from `../catalogs` relative to the bundle.
   await cp(resolve(repositoryDir, 'packages/craft-hub/catalogs'), join(desktop, 'catalogs'), { recursive: true })
   await cp(await workstationRuntime(), join(desktop, 'workstation-runtime'), { recursive: true, verbatimSymlinks: true })

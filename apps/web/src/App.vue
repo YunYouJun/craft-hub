@@ -344,6 +344,11 @@ async function openWorkspace(workspaceId: string): Promise<void> {
   store.selectWorkspace(workspaceId)
 }
 
+function openTodoConnection(): void {
+  quickCaptureOpen.value = false
+  void openIntegration('yunlefun-todo', 'tasks', 'global')
+}
+
 async function openIntegration(integrationId: string, viewId: string, scope?: 'global'): Promise<void> {
   await router.push({ name: 'integration', params: { integrationId, viewId }, ...(scope ? { query: { scope } } : {}) })
 }
@@ -739,7 +744,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <QuickCaptureDialog v-if="quickCaptureMounted" v-model:open="quickCaptureOpen" @saved="refreshCurrentView" />
+  <QuickCaptureDialog v-if="quickCaptureMounted" v-model:open="quickCaptureOpen" @saved="refreshCurrentView" @connect="openTodoConnection" />
   <div class="app-shell" :style="{ '--workbench-activity-width': `${activityRailWidth}px` }" :class="{ 'desktop-sidebar-hidden': desktopSidebarHidden, 'mobile-navigation-open': mobileNavigationOpen, 'has-app-notices': toolbarRefreshError || store.runtimeSchemaMismatch || (store.projectsLoadState === 'error' && store.projects.length) }">
     <WorkbenchToolbar
       :title="toolbarTitle"

@@ -26,9 +26,9 @@ it('shows the prebuilt environment engine separately from removable extensions',
 
 it('turns an optional bundled plugin on or off and asks for a restart', async () => {
   useI18n().setLocale('zh-CN')
-  const todo = { id: 'microsoft-todo', name: 'Microsoft To Do', version: '0.1.0', optional: true, enabled: false }
-  const setHostExtensionEnabled = vi.fn(async (_id: string, enabled: boolean) => ({ extensions: [], diagnostics: [], restartRequired: true, bundledExtensions: [{ ...todo, enabled }] }))
-  window.craftHubDesktop = { hostExtensions: vi.fn(async () => ({ extensions: [], diagnostics: [], restartRequired: false, bundledExtensions: [todo] })), setHostExtensionEnabled }
+  const optional = { id: 'xiaomi-cloud', name: 'Xiaomi Cloud', version: '0.1.0', optional: true, enabled: false }
+  const setHostExtensionEnabled = vi.fn(async (_id: string, enabled: boolean) => ({ extensions: [], diagnostics: [], restartRequired: true, bundledExtensions: [{ ...optional, enabled }] }))
+  window.craftHubDesktop = { hostExtensions: vi.fn(async () => ({ extensions: [], diagnostics: [], restartRequired: false, bundledExtensions: [optional] })), setHostExtensionEnabled }
   const wrapper = mount(HostExtensionsPanel, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
   await flushPromises()
   const bundled = wrapper.get('[data-testid="bundled-host-extensions"]')
@@ -37,7 +37,7 @@ it('turns an optional bundled plugin on or off and asks for a restart', async ()
   expect(bundled.text()).not.toContain('打开环境恢复')
   await bundled.get('button').trigger('click')
   await flushPromises()
-  expect(setHostExtensionEnabled).toHaveBeenCalledWith('microsoft-todo', true)
+  expect(setHostExtensionEnabled).toHaveBeenCalledWith('xiaomi-cloud', true)
   expect(wrapper.get('[data-testid="bundled-host-extensions"]').text()).toContain('启动时加载')
   expect(wrapper.text()).toContain('重启')
   wrapper.unmount()

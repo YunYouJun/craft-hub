@@ -21,7 +21,6 @@ final class QuickCaptureModel {
   @ObservationIgnored private var client: RuntimeAPIClient?
   @ObservationIgnored private let store: CaptureDraftStore
   @ObservationIgnored private var previewTask: Task<Void, Never>?
-  @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var revision = 0
   @ObservationIgnored private var parsedDraft: CaptureDraft?
   @ObservationIgnored private var connectionRevision = 0
@@ -30,7 +29,7 @@ final class QuickCaptureModel {
   var busy: Bool { saving || analyzing }
   var writable: Bool { connection?.connected == true && connection?.capabilities?.create == true }
   var canSave: Bool {
-    !busy && !loading && !previewing && client != nil && writable && connection?.accountLabel?.isEmpty == false
+    !busy && !loading && !previewing && client != nil && writable && connection?.session?.cacheKey?.isEmpty == false
       && !document.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && lists.contains { $0.id == document.draft.listId } && persistenceError == nil
   }
@@ -49,7 +48,6 @@ final class QuickCaptureModel {
     revision += 1
     previewing = false
     previewTask?.cancel()
-    pollTask?.cancel()
     connection = nil
     lists = []
     loading = false
@@ -63,8 +61,6 @@ final class QuickCaptureModel {
   }
   func closed() {
     isOpen = false
-    pollTask?.cancel()
-    pollTask = nil
   }
   func persist() {
     guard !recoveryRequired else { return }
@@ -137,21 +133,20 @@ final class QuickCaptureModel {
       self.error = error.localizedDescription
     }
   }
-  func load(authorize: Bool = false) async {
+  func load() async {
     guard let client, !busy else { return }
     connectionRevision += 1
     let version = connectionRevision
     loading = true
     error = nil
-    pollTask?.cancel()
     defer { if version == connectionRevision { loading = false } }
     do {
-      let status = try await client.captureConnection(authorize: authorize, locale: locale)
+      let status = try await client.captureConnection(locale: locale)
       guard version == connectionRevision, self.client === client else { return }
       connection = status
       lists = []
-      if status.connected {
-        let loaded = try await client.captureLists(locale: locale)
+      if status.connected, let account = status.session?.cacheKey {
+        let loaded = try await client.captureLists(locale: locale, accountKey: account)
         guard version == connectionRevision, self.client === client else { return }
         lists = loaded
         // Resolve newly available #list tags without overwriting any fields the user has reviewed.
@@ -167,27 +162,20 @@ final class QuickCaptureModel {
         }
         if !lists.contains(where: { $0.id == document.draft.listId }) {
           document.draft.listId =
-            lists.first { $0.id == document.preferredLists[status.accountLabel ?? ""] }?.id
+            lists.first { $0.id == document.preferredLists[account] }?.id
             ?? lists.first { ["Tasks", "任务", "Inbox", "收件箱"].contains($0.title) }?.id ?? lists.first?.id
         }
       }
       let available = (try? await client.assistantStatus().available) ?? false
       guard version == connectionRevision, self.client === client else { return }
       aiAvailable = available
-      if status.deviceAuthorization != nil && isOpen {
-        pollTask = Task {
-          try? await Task.sleep(for: .seconds(4))
-          guard !Task.isCancelled, isOpen else { return }
-          await load()
-        }
-      }
     } catch {
       guard version == connectionRevision, self.client === client else { return }
       self.error = error.localizedDescription
     }
   }
   func save() async {
-    guard canSave, let client, let account = connection?.accountLabel, let listID = document.draft.listId else {
+    guard canSave, let client, let account = connection?.session?.cacheKey, let listID = document.draft.listId else {
       return
     }
     previewTask?.cancel()
@@ -217,14 +205,14 @@ final class QuickCaptureModel {
       cleared.preferredLists = document.preferredLists
       cleared.preferredLists[account] = listID
       cleared.draft.listId = listID
-      cleared.receipt = text.copy("已保存到 Microsoft To Do：", "Saved to Microsoft To Do: ") + item.title
+      cleared.receipt = text.copy("已保存到云乐坊待办：", "Saved to YunLeFun To-Do: ") + item.title
       // If this write fails, retain the old request ID and draft so a retry can recover the receipt safely.
       try store.save(cleared)
       document = cleared
       focus = UUID()
     } catch {
       self.error =
-        text.copy("保存未确认，草稿已保留。可核对 To Do 后重试：", "Save unconfirmed. Draft retained; check To Do and retry: ")
+        text.copy("保存未确认，草稿已保留。可刷新连接后重试：", "Save unconfirmed. Draft retained. Refresh the connection and retry: ")
         + error.localizedDescription
     }
   }

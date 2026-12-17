@@ -21,7 +21,7 @@ Use Orca or your preferred coding workbench for daily coding, agent sessions, wo
 - Inspect local macOS applications in **Software center → Uninstall guidance**, view attributed documentation and reveal unverified uninstaller candidates in Finder. This read-only discovery works without an installation plugin; it never runs an uninstaller or deletes files. See the [delivery plan](docs/plans/application-uninstall-guidance.md).
 - Inspect Git, Node.js, pnpm, fnm, Homebrew and Workstation in **Local environment** (`/environment`), with version, path, probe status and search locations; the backend's bundled Node is reported separately
 - Preview real provider work items through configured, read-only `work-items.list` actions
-- Connect Microsoft To Do in the desktop app to preview personal lists and unfinished tasks, filter by list, inspect authorization status and refresh from the overview
+- Connect YunLeFun To-Do in the desktop app to sync personal lists and tasks, capture new tasks, and complete or reopen tasks from the overview
 - Register and switch between local projects
 - Register projects and organize portable workspaces from the Craft Hub MCP adapter
 - Discover root and pnpm workspace `package.json` scripts, Makefile targets, and Taskfile tasks
@@ -48,7 +48,7 @@ Prepare a handoff from a provider item or a local project. Choose the project, a
 
 Work-item previews use installed providers and their declared read actions. They are views of the connected source, not a separate task database. Provider-defined writes and status transitions remain in the existing integration views with their validation and confirmation.
 
-The desktop bundles a separate [Microsoft To Do host plugin](packages/craft-hub-plugin-microsoft-todo/README.md). From **Overview → Microsoft To Do → Connect account**, open the Microsoft authorization page and enter the displayed device code. Connection status updates automatically. Return to the overview to see your personal lists and unfinished tasks; use the list selector or the source's refresh button. First use may require approving a macOS Keychain prompt. Authorization stays on the local host, and the connector requests only `Tasks.Read`.
+From **Overview → YunLeFun To-Do → Connect account**, sign in with the email or mainland China mobile number linked to your YunLeFun account. Craft Hub syncs your lists and tasks from that account, including items already imported into it. Open **Quick capture** to add a task, or complete and undo completion from the overview. The desktop stores the renewable grant in the operating system credential vault. [YunLeFun To-Do guide](packages/craft-hub-plugin-yunlefun-todo/README.md)
 
 General agent orchestration, session management, worktree lifecycle, interactive terminal hosting, and repository merge/review interfaces are outside the new product scope. The command runner still needs output, cancellation, and any supported command input. Workspace and configuration Git persistence remains part of Craft Hub's own data management.
 

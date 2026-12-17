@@ -93,11 +93,9 @@ Microsoft To Do 使用独立适配插件，业务来源与设备适配留在各�
 
 主应用继续负责项目边界：选择、关联或打开项目不授予信任；执行固定命令仍要求信任，以 `command` 和 `args`、`shell: false` 运行。读取待办、准备交接和启动工具不触发项目命令或安装 hooks。
 
-## Microsoft To Do 接入
+## Microsoft To Do 接入（已移除）
 
-接入同一 Microsoft 账号的 Graph 待办。桌面应用和 Craft Hub 插件读取同一云端数据；本地离线修改先由 To Do 同步，之后才能在聚合视图体现。首版不依赖桌面应用缓存格式。官方能力、权限与限制见 [Microsoft To Do 接入依据](../research/microsoft-todo-integration.md)。
-
-首版规划如下：
+原规划采用 Microsoft Graph 待办（历史研究已移除，后已由云乐坊云待办替代）。以下记录当时的首版规划背景：
 
 1. 使用 Microsoft Graph `v1.0`，支持可用的个人账号与工作或学校账号，连接时显示账号类型及实际可用性。
 2. 使用公共客户端 OAuth 登录，优先验证系统浏览器与 PKCE；不把 client secret 放进插件或模板。复用现有连接页，核实注册回调与现有本机回调路由能否匹配，凭据保存在 OS 安全存储中。

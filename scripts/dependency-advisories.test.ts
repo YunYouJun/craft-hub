@@ -42,13 +42,12 @@ const lockfileResolutionKeys = readLockfileResolutionKeys(readFileSync(new URL('
 const vulnerableRanges = [
   { name: 'katex', range: '>=0.11.0 <0.18.2' },
   { name: 'vite', range: '>=8.3.0 <=8.3.2' },
-  { name: '@azure/msal-node', range: '>=5.0.0-beta.0 <7.1.0' },
   { name: 'body-parser', range: '>=1.0.0 <1.20.9 || >=2.0.0 <2.4.0' },
   { name: 'zod', range: '<4.6.6' },
   { name: 'hono', range: '>=4.12.4 <4.13.11' },
   { name: '@modelcontextprotocol/client', range: '>=2.0.0 <2.2.0' },
   { name: '@modelcontextprotocol/sdk', range: '>=1.12.0 <1.31.0' },
-  { name: '@toon-format/toon', range: '<2.3.1' },
+  { name: '@toon-format/toon', range: '<2.3.1', allowAbsent: true },
   { name: '@vue/server-renderer', range: '<3.5.42' },
   { name: 'brace-expansion', range: '>=2.0.0 <2.1.7 || >=4.0.0 <5.0.12' },
   { name: 'dompurify', range: '<3.4.17' },
@@ -84,10 +83,11 @@ describe('dependency advisory regressions', () => {
     expect(() => readLockfileResolutionKeys('packages:\n  undici@7.29.1: {}\n---\npackages: [\n')).toThrow()
   })
 
-  it.each(vulnerableRanges)('keeps every $name resolution outside known affected ranges', ({ name, range }) => {
+  it.each(vulnerableRanges)('keeps every $name resolution outside known affected ranges', ({ name, range, allowAbsent }) => {
     const versions = resolvedVersions(lockfileResolutionKeys, name)
 
-    expect(versions.length).toBeGreaterThan(0)
+    if (!allowAbsent)
+      expect(versions.length).toBeGreaterThan(0)
     for (const version of versions) {
       expect(valid(version)).not.toBeNull()
       expect(satisfies(version, range), `${name}@${version} matches ${range}`).toBe(false)

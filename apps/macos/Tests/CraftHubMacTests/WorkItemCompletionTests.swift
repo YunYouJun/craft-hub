@@ -89,7 +89,7 @@ func completionEntity(status: String = "inProgress", container: String = "inbox"
     "key": "opaque", "id": "task", "title": "Review release", "active": status != "completed", "personal": true,
     "status": status, "statusCategory": status == "completed" ? "done" : "active", "statusUpdateAvailable": true,
     "sourceRef": [
-      "providerId": "microsoft-todo", "instanceId": "todos", "accountId": "owner", "containerId": container,
+      "providerId": "yunlefun-todo", "instanceId": "todos", "accountId": "owner", "containerId": container,
       "kind": "task", "itemId": "task",
     ],
   ]
@@ -198,15 +198,6 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true) throws -> W
   await fixture.release()
   await first.value
   #expect(model.notice == nil && !model.pending)
-}
-
-@MainActor @Test func nativeTodoOpeningUsesTheFixedRuntimeShortcut() async throws {
-  let fixture = CompletionFixture()
-  let actions = try completionModel(fixture)
-  await actions.completion.openMicrosoftTodo()
-  let request = try #require(await fixture.requests.last)
-  #expect(request.url?.path == "/api/applications/microsoft-todo/open" && request.httpMethod == "POST")
-  #expect(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: String] == [:])
 }
 
 @MainActor @Test func nativeCompletionRetainsUndoAfterARejectedReopenAndBlocksItAfterAccountChanges() async throws {

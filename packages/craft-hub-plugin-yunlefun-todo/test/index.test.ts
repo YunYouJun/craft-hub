@@ -1,0 +1,209 @@
+import type { TodoMutation } from '../src/client'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CraftHubRuntime, startCraftHubServer } from 'craft-hub'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createYunlefunTodoPlugin } from '../src'
+
+const listId = '025fbd90-89cb-4be0-a4df-608838680c0c'
+const taskId = '00711f77-c47e-8a17-a421-1e1fe6a2d06f'
+const captureId = '27d126d3-c608-466b-9d60-c205b38cabd1'
+const updatedAt = '2026-11-30T00:00:00.123456+00:00'
+const token = 'fixture-access-token'
+const refreshToken = 'fixture-refresh-token'
+const task = {
+  id: taskId,
+  kind: 'task',
+  version: 1,
+  updatedAt,
+  deletedAt: null,
+  value: {
+    title: 'Review design',
+    status: 'inProgress',
+    listId,
+    body: { content: '<b>Imported note</b>', contentType: 'html' },
+    checklistItems: [{ title: 'Keep subtasks' }],
+    importance: 'high',
+    dueDateTime: { dateTime: '2026-12-01T00:00:00.0000000', timeZone: 'China Standard Time' },
+    isReminderOn: false,
+    reminderDateTime: { dateTime: '2026-12-01T09:00:00', timeZone: 'China Standard Time' },
+  },
+}
+
+function fixture() {
+  const remote = vi.fn<typeof fetch>()
+  let stored: Parameters<NonNullable<Parameters<typeof createYunlefunTodoPlugin>[0]['vault']>['save']>[0] | undefined
+  const vault = {
+    load: vi.fn(async () => stored),
+    save: vi.fn(async (value: NonNullable<typeof stored>) => { stored = value }),
+    clear: vi.fn(async () => { stored = undefined }),
+  }
+  const plugin = () => createYunlefunTodoPlugin({ dataDir: '/unused', vault, fetch: remote })
+  const serverPage = (cursor = '0', records: unknown[] = [], hasMore = false) => Response.json({ cursor, records, hasMore })
+  const tokens = (uid: string, access = token) => Response.json({ sub: uid, access_token: access, refresh_token: refreshToken, expires_in: 3600 })
+  const context = { hostEnvironment: 'local', locale: 'en', confirmed: true } as const
+  const provider = plugin().integrationProviders![0]!
+  const connect = (input: Record<string, unknown>) => provider.connection!.update(context, input)
+  const status = () => provider.connectionStatus(context)
+
+  async function login(uid = 'owner-1') {
+    remote.mockResolvedValueOnce(Response.json({ verification_id: 'private-verification-id', is_user: true }))
+    remote.mockResolvedValueOnce(Response.json({ verification_token: 'private-verification-token' }))
+    remote.mockResolvedValueOnce(tokens(uid))
+    remote.mockResolvedValueOnce(Response.json({ sub: uid, nickname: 'Owner' }))
+    remote.mockResolvedValueOnce(serverPage())
+    await connect({ method: 'send-code', address: 'owner@example.com' })
+    return connect({ method: 'verify-code', code: '123456' })
+  }
+  return { remote, vault, plugin, provider, connect, status, login, context, serverPage, tokens }
+}
+
+const temporary: string[] = []
+afterEach(async () => {
+  await Promise.all(temporary.splice(0).map(root => rm(root, { recursive: true, force: true })))
+})
+
+it('exposes a desktop login through the runtime route and rejects unconfirmed and cross-site writes', async () => {
+  const { plugin, remote, vault } = fixture()
+  const root = await mkdtemp(join(tmpdir(), 'craft-hub-todo-'))
+  temporary.push(root)
+  const runtime = new CraftHubRuntime({ dataDir: join(root, 'data'), configDir: join(root, 'config'), plugins: [plugin()] })
+  const server = await startCraftHubServer({ runtime, port: 0 })
+  try {
+    const action = (id: string, input: object, confirmed = false, crossSite = false) => fetch(`${server.url}/api/integrations/yunlefun-todo/actions/${id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(crossSite && { 'sec-fetch-site': 'cross-site' }) },
+      body: JSON.stringify({ input, confirmed }),
+    })
+    const response = await action('connection', { locale: 'zh-CN' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ connected: false, forms: [{ id: 'send-code', openByDefault: true }] })
+    expect((await action('connect', { method: 'send-code', address: 'owner@example.com' })).ok).toBe(false)
+    expect((await action('connect', { method: 'send-code', address: 'owner@example.com' }, true, true)).status).toBe(403)
+    expect((await action('create', { title: 'Do not create' })).ok).toBe(false)
+    expect(remote).not.toHaveBeenCalled()
+    expect(vault.save).not.toHaveBeenCalled()
+    expect((await runtime.projects.add(root)).trust).toBe('untrusted')
+    expect(await runtime.store.listRuns()).toEqual([])
+  }
+  finally {
+    await server.close()
+    await runtime.close()
+  }
+})
+
+it('handles an image challenge and verifies account access before storing only the renewable grant', async () => {
+  const { remote, vault, connect, serverPage, tokens } = fixture()
+  const image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBA=='
+  remote.mockResolvedValueOnce(Response.json({ error: 'captcha_required' }, { status: 400 }))
+  remote.mockResolvedValueOnce(Response.json({ token: 'private-captcha-token', data: image }))
+  const challenge = await connect({ method: 'send-code', address: '13800000000' })
+  expect(challenge.forms?.[0]).toMatchObject({ id: 'send-code', challengeImage: image })
+  expect(JSON.stringify(challenge)).not.toContain('private-captcha-token')
+  remote.mockResolvedValueOnce(Response.json({ captcha_token: 'private-captcha-proof' }))
+  remote.mockResolvedValueOnce(Response.json({ verification_id: 'private-verification-id', is_user: true }))
+  const pending = await connect({ method: 'send-code', address: '13800000000', captcha: '7XFN' })
+  expect(pending.forms?.[0]).toMatchObject({ id: 'verify-code' })
+  expect(JSON.stringify(pending)).not.toContain('private-verification-id')
+  expect(JSON.parse(String(remote.mock.calls[3]?.[1]?.body))).toEqual({ phone_number: '+86 13800000000', target: 'ANY' })
+  expect(remote.mock.calls[3]?.[1]?.headers).toMatchObject({ 'x-captcha-token': 'private-captcha-proof' })
+  remote.mockResolvedValueOnce(Response.json({ verification_token: 'private-verification-token' }))
+  remote.mockResolvedValueOnce(tokens('owner-1'))
+  remote.mockResolvedValueOnce(Response.json({ sub: 'owner-1', nickname: 'Owner' }))
+  remote.mockResolvedValueOnce(serverPage())
+  const connected = await connect({ method: 'verify-code', code: '123456' })
+  expect(connected).toMatchObject({ connected: true, accountLabel: 'Owner', capabilities: { create: true } })
+  expect(JSON.stringify(connected)).not.toContain(token)
+  expect(vault.save).toHaveBeenCalledExactlyOnceWith({ uid: 'owner-1', label: 'Owner', deviceId: expect.any(String), refresh: refreshToken })
+  expect(remote.mock.calls.every(([, init]) => init?.redirect === 'error')).toBe(true)
+  for (const [url, init] of remote.mock.calls) {
+    if (String(url).startsWith('https://todo-api.yunle.fun/'))
+      expect(init?.headers).toEqual({ accept: 'application/json', Authorization: `Bearer ${token}` })
+  }
+})
+
+it('paginates without narrowing cursors, applies tombstones and discards the old account snapshot on disconnect', async () => {
+  const { provider, context, remote, login, connect, vault, serverPage } = fixture()
+  const account = await login()
+  const position = '9007199254740993'
+  remote.mockResolvedValueOnce(serverPage(position, [{ id: listId, kind: 'list', version: 1, updatedAt, deletedAt: null, value: { title: 'Design' } }], true))
+  remote.mockResolvedValueOnce(serverPage('9007199254740994', [task]))
+  const full = await provider.workItems!.list(context, {})
+  expect(full.items[0]).toMatchObject({ id: taskId, important: true, dueDate: { timeZone: 'China Standard Time' }, statusCategory: 'active', description: 'Design' })
+  expect(full.items[0]?.reminderDate).toBeUndefined()
+  expect(full.collections).toEqual([{ id: 'inbox', title: 'Inbox' }, { id: listId, title: 'Design' }])
+  expect(String(remote.mock.calls[6]?.[0])).toContain(`cursor=${position}`)
+  remote.mockResolvedValueOnce(serverPage('9007199254740995', [{ ...task, version: 2, deletedAt: updatedAt, value: null }]))
+  expect((await provider.workItems!.list(context, {})).items).toEqual([])
+  await connect({ method: 'disconnect' })
+  expect(vault.clear).toHaveBeenCalledOnce()
+  await login('owner-2')
+  await expect(provider.workItems!.list(context, { captureAccountKey: account.session!.cacheKey })).rejects.toThrow('account changed')
+  remote.mockResolvedValueOnce(serverPage())
+  expect(await provider.workItems!.list(context, {})).toMatchObject({ currentUser: { id: 'owner-2' }, collections: [{ id: 'inbox' }], items: [] })
+  expect(String(remote.mock.lastCall?.[0])).toContain('cursor=0')
+})
+
+it('retries a 401 with a refreshed credential and retries the same capture across a host restart', async () => {
+  const { plugin, provider, context, remote, login, tokens } = fixture()
+  const status = await login()
+  const capture = { requestId: captureId, accountId: status.session!.cacheKey, listId: 'inbox', title: 'A note', notes: 'plain text', dueDate: '2026-12-01', important: true }
+  const received: TodoMutation[] = []
+  function receive(init?: RequestInit) {
+    const mutation: TodoMutation = JSON.parse(String(init?.body))
+    received.push(mutation)
+    return mutation
+  }
+  remote.mockResolvedValueOnce(Response.json({}, { status: 401 }))
+  remote.mockResolvedValueOnce(tokens('owner-1', 'fixture-refreshed-token'))
+  remote.mockImplementationOnce(async (_url, init) => {
+    receive(init)
+    throw new Error('Connection dropped after the write')
+  })
+  await expect(provider.workItems!.create!(context, capture)).rejects.toThrow('temporarily unavailable')
+  remote.mockResolvedValueOnce(tokens('owner-1', 'fixture-restored-token'))
+  remote.mockImplementationOnce(async (_url, init) => {
+    const mutation = receive(init)
+    return Response.json({ record: { id: mutation.id, kind: 'task', version: 1, updatedAt, deletedAt: null, value: mutation.value } })
+  })
+  const restored = plugin().integrationProviders![0]!
+  const result = await restored.workItems!.create!(context, capture)
+  expect(received[1]).toEqual(received[0])
+  expect(received[0]).toMatchObject({ id: captureId, mutationId: captureId, version: 0, value: { importance: 'high', body: { content: 'plain text' } } })
+  expect(received[0]?.value).not.toHaveProperty('listId')
+  expect(result.sourceRef).toMatchObject({ containerId: 'inbox' })
+})
+
+it('preserves imported task fields when completing and undoing, and refuses a stale row', async () => {
+  const { provider, context, remote, login, serverPage } = fixture()
+  await login()
+  const work = provider.workItems!
+  remote.mockResolvedValueOnce(serverPage('1', [task]))
+  const item = (await work.list(context, {})).items[0]!
+  const input = { sourceRef: item.sourceRef, todoVersion: item.metadata?.todoVersion }
+  const update = (version: number, status: string) => async (_url: URL | RequestInfo, init?: RequestInit) => {
+    const mutation: TodoMutation = JSON.parse(String(init?.body))
+    expect(mutation.version).toBe(version)
+    expect(mutation.value).toMatchObject({ ...task.value, status })
+    if (status !== 'completed')
+      expect(mutation.value).not.toHaveProperty('completedDateTime')
+    return Response.json({ record: { ...task, version: version + 1, value: mutation.value } })
+  }
+  remote.mockResolvedValueOnce(serverPage('1'))
+  remote.mockImplementationOnce(update(1, 'completed'))
+  expect(await work.updateStatus!(context, { ...input, statusCategory: 'done' })).toMatchObject({ statusCategory: 'done' })
+  remote.mockResolvedValueOnce(serverPage('1'))
+  remote.mockImplementationOnce(update(2, 'inProgress'))
+  expect(await work.updateStatus!(context, { ...input, statusCategory: 'open', status: 'inProgress' })).toMatchObject({ status: 'inProgress' })
+  remote.mockResolvedValueOnce(serverPage('1'))
+  await expect(work.updateStatus!(context, { ...input, statusCategory: 'done' })).rejects.toThrow('changed in the cloud')
+  expect(remote.mock.calls.filter(([url]) => String(url).endsWith('/mutations'))).toHaveLength(2)
+})
+
+it('does not try to open the vault or send requests on a hosted runtime', async () => {
+  const { provider, remote, vault } = fixture()
+  await expect(provider.connectionStatus({ hostEnvironment: 'hosted' })).rejects.toThrow('local desktop')
+  expect(vault.load).not.toHaveBeenCalled()
+  expect(remote).not.toHaveBeenCalled()
+})

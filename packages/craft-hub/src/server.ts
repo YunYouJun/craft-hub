@@ -1,6 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { LocalApplicationLauncher } from './local-applications'
 import type { PersonalGitSyncResolution } from './personal-git-sync'
 import type { TodayFocusSnapshot } from './today-focus-snapshot'
 import type { CommandInputValues, ProjectAccentColor, ProjectCatalogSnapshot, ProjectDescriptionChange, WorkspaceManifest } from './types'
@@ -38,7 +37,6 @@ import { isLocalDirectoryMutation } from './host-environment'
 import { IntegrationFormError } from './integration-forms'
 import { presentIntegrationAction } from './integration-presentation'
 import { IntegrationConfirmationRequiredError, IntegrationReviewChangedError } from './integrations'
-import { openMicrosoftTodo } from './local-applications'
 import { PluginInstallPlanChangedError } from './marketplace'
 import { marketplaceOverview } from './marketplace-model'
 import { ProjectSpaceError } from './project-space'
@@ -165,8 +163,6 @@ export interface CraftHubServerOptions {
   authorizeRequest?: (request: IncomingMessage) => boolean
   /** Respond to a host adapter route after authorization; return true when the response is handled. */
   handleHostRequest?: (request: IncomingMessage, response: ServerResponse) => boolean | Promise<boolean>
-  /** Override the local process launcher used by fixed, built-in application shortcuts. */
-  applicationLauncher?: LocalApplicationLauncher
   /** Observe an already requested today snapshot; hosts may persist an explicitly shared summary without polling. */
   onTodayFocusSnapshot?: (snapshot: TodayFocusSnapshot) => void | Promise<void>
 }
@@ -455,30 +451,6 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         if (input.operation === 'configure-refresh')
           return sendJson(response, 200, await runtime.softwareSources.configureRefresh(input.id, input.refreshPolicy, input.revision))
         return sendJson(response, 200, await runtime.softwareSources.remove(input.id, input.revision))
-      }
-
-      if (parts[0] === 'api' && parts[1] === 'applications') {
-        if (runtime.hostEnvironment.kind !== 'local')
-          return sendJson(response, 403, { error: 'Application shortcuts require a local host', code: 'LOCAL_APPLICATION_UNAVAILABLE' })
-        const localPort = request.socket.localPort
-        const hosts = [`127.0.0.1:${localPort}`, `localhost:${localPort}`, `[::1]:${localPort}`]
-        if (!hosts.includes(request.headers.host ?? '')
-          || request.headers['sec-fetch-site'] === 'cross-site'
-          || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`)) {
-          return sendJson(response, 403, { error: 'Application shortcuts require a same-origin local request' })
-        }
-        if (url.pathname !== '/api/applications/microsoft-todo/open')
-          return sendJson(response, 404, { error: 'Unknown application shortcut' })
-        if (url.search)
-          return sendJson(response, 400, { error: 'Application shortcuts accept no query parameters' })
-        if (request.method !== 'POST')
-          return sendJson(response, 405, { error: 'Use a JSON POST request' })
-        if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json')
-          return sendJson(response, 403, { error: 'Application shortcuts require a JSON request' })
-        const body = await jsonBody(request, 1024)
-        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
-          return sendJson(response, 400, { error: 'Application shortcuts accept no body parameters' })
-        return sendJson(response, 200, await openMicrosoftTodo({ launch: options.applicationLauncher }))
       }
 
       if (parts[0] === 'api' && parts[1] === 'application-maintenance') {

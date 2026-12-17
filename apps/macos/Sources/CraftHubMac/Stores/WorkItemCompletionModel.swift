@@ -4,9 +4,9 @@ import Foundation
 import Observation
 
 extension WorkItemActionTarget {
-  var isMicrosoftTodo: Bool { item.sourceRef?.providerId == "microsoft-todo" }
+  var isCloudTodo: Bool { item.sourceRef?.providerId == "yunlefun-todo" }
   var canCompleteInline: Bool {
-    isMicrosoftTodo && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
+    isCloudTodo && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
       && !(item.status ?? "").isEmpty
   }
   func replacingItem(_ item: IntegrationPresentation.Entity) -> Self {
@@ -27,8 +27,6 @@ extension WorkItemActionTarget {
   private(set) var processing = false
   private(set) var uncertain = false
   private(set) var activeTarget: WorkItemActionTarget?
-  private(set) var openingApplication = false
-  private(set) var applicationError: String?
   @ObservationIgnored var canStart: () -> Bool = { true }
   @ObservationIgnored var completed: ((WorkItemActionTarget, IntegrationPresentation.Entity, Bool) -> Void)?
   @ObservationIgnored private var client: RuntimeAPIClient?
@@ -44,8 +42,6 @@ extension WorkItemActionTarget {
     processing = false
     uncertain = false
     activeTarget = nil
-    openingApplication = false
-    applicationError = nil
   }
 
   func invalidate() {
@@ -64,7 +60,7 @@ extension WorkItemActionTarget {
   }
 
   private func update(_ target: WorkItemActionTarget, undoing: Bool) async {
-    guard let client, !pending, canStart(), !target.readOnly, target.isMicrosoftTodo,
+    guard let client, !pending, canStart(), !target.readOnly, target.isCloudTodo,
       let ref = target.item.sourceRef, let previousStatus = target.item.status,
       !previousStatus.isEmpty, !undoing || notice != nil
     else { return }
@@ -136,8 +132,8 @@ extension WorkItemActionTarget {
       if uncertain {
         notice = nil
         self.error = L10n.text.copy(
-          "结果暂无法确认，请在 To Do 中核对；不会自动重试。",
-          "The result is uncertain. Check To Do; this action will not retry automatically.")
+          "结果暂无法确认，请刷新云乐坊待办并核对状态。",
+          "The result is uncertain. Refresh YunLeFun To-Do and check the task status.")
       } else {
         self.error = (error as? CompletionFailure)?.message ?? error.localizedDescription
       }
@@ -149,19 +145,6 @@ extension WorkItemActionTarget {
     uncertain = false
     activeTarget = nil
     error = nil
-  }
-
-  func openMicrosoftTodo() async {
-    guard let client, !openingApplication else { return }
-    let token = generation
-    openingApplication = true
-    applicationError = nil
-    defer { if token == generation { openingApplication = false } }
-    do { try await client.openMicrosoftTodo() } catch {
-      if token == generation {
-        applicationError = L10n.text.copy("无法打开 Microsoft To Do，请重试。", "Could not open Microsoft To Do. Try again.")
-      }
-    }
   }
 
   private struct Actions: Equatable {
@@ -192,7 +175,7 @@ extension WorkItemActionTarget {
         L10n.text.copy("来源账号已变化，请刷新后重试。", "The source account changed. Refresh before continuing.")
       case .unavailable:
         L10n.text.copy(
-          "当前无法快捷完成，请刷新来源或在 To Do 中操作。", "Quick completion is unavailable. Refresh the source or use To Do.")
+          "当前无法快捷完成，请刷新待办来源。", "Quick completion is unavailable. Refresh the task source.")
       }
     }
   }

@@ -1,16 +1,13 @@
 {
-  "name": "@craft-hub/craft-hub-plugin-microsoft-todo",
+  "name": "@craft-hub/craft-hub-plugin-yunlefun-todo",
   "type": "module",
   "version": "0.1.0",
   "private": true,
-  "description": "Microsoft To Do lists, tasks and reviewed quick capture for Craft Hub.",
+  "description": "Cloud-synced YunLeFun tasks for the Craft Hub desktop workbench.",
   "exports": { ".": "./dist/index.mjs" },
   "types": "./dist/index.d.mts",
   "scripts": { "build": "tsdown" },
   "peerDependencies": { "craft-hub": "*" },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "catalog:",
-    "@softeria/ms-365-mcp-server": "catalog:"
-  },
+  "dependencies": { "keytar": "catalog:", "zod": "catalog:" },
   "devDependencies": { "craft-hub": "workspace:*", "tsdown": "catalog:" }
 }

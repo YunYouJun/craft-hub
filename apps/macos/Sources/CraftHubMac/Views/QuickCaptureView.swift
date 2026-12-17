@@ -28,7 +28,7 @@ struct QuickCaptureView: View {
       HStack {
         Label(text.copy("快速记录", "Quick Capture"), systemImage: "square.and.pencil").font(.title2.weight(.semibold))
         Spacer()
-        Text("Microsoft To Do").foregroundStyle(.secondary)
+        Text(text.copy("云乐坊待办", "YunLeFun To-Do")).foregroundStyle(.secondary)
       }
       TextField(
         text.copy("明天下午三点提交设计稿 #任务 !重要", "Tomorrow at 3pm send the design #Tasks !important"),
@@ -44,28 +44,16 @@ struct QuickCaptureView: View {
           systemImage: model.writable ? "checkmark.circle" : "person.crop.circle.badge.questionmark"
         )
         .foregroundStyle(model.writable ? .green : .secondary)
+        if let account = model.connection?.accountLabel {
+          Text(account).foregroundStyle(.secondary).lineLimit(1)
+        }
         Spacer()
         if model.loading { ProgressView().controlSize(.small) }
         Button(text.copy("刷新连接", "Refresh connection")) { Task { await model.load() } }.disabled(
           model.busy || model.loading)
       }.font(.caption)
-      if !model.writable {
-        HStack {
-          Text(text.copy("保存前需连接 To Do 并允许新增待办。", "Connect To Do and allow task creation to save.")).font(.caption)
-            .foregroundStyle(.secondary)
-          Spacer()
-          Button(text.copy("管理插件", "Manage plugins"), action: openIntegrations)
-          Button(text.copy("连接并授权新增", "Connect and enable writes")) { Task { await model.load(authorize: true) } }
-            .disabled(model.busy || model.loading)
-        }
-      }
-      if let auth = model.connection?.deviceAuthorization {
-        HStack {
-          Text(text.copy("授权码：", "Code: ") + auth.userCode).textSelection(.enabled)
-          Button(text.copy("打开授权页面", "Open authorization")) {
-            if let url = URL(string: auth.verificationUrl), url.scheme == "https" { NSWorkspace.shared.open(url) }
-          }
-        }.font(.callout)
+      if !model.writable && !model.loading {
+        Button(text.copy("连接云乐坊待办", "Connect YunLeFun To-Do"), action: openIntegrations)
       }
       Form {
         TextField(text.copy("标题", "Title"), text: draft(\.title))
@@ -143,7 +131,7 @@ struct QuickCaptureView: View {
             model.busy || model.document.text.isEmpty)
         }
         if model.busy || model.previewing { ProgressView().controlSize(.small) }
-        Button(text.copy("保存到 To Do", "Save to To Do")) { Task { await model.save() } }
+        Button(text.copy("保存到云乐坊待办", "Save to YunLeFun To-Do")) { Task { await model.save() } }
           .buttonStyle(.borderedProminent).disabled(!model.canSave).keyboardShortcut(.return, modifiers: .command)
           .accessibilityIdentifier("capture.save")
       }

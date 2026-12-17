@@ -30,7 +30,6 @@ try {
   await mkdir(join(repository, 'home'), { recursive: true })
   await mkdir(home)
   await mkdir(join(root, 'profile/runtime'), { recursive: true })
-  await writeFile(join(root, 'profile/runtime/host-extensions.json'), JSON.stringify({ schemaVersion: 1, extensions: [], bundled: { 'microsoft-todo': true } }))
   await mkdir(join(home, '.codex'))
   if (process.env.CRAFT_HUB_TEST_CODEX) {
     assert(isAbsolute(process.env.CRAFT_HUB_TEST_CODEX), 'CRAFT_HUB_TEST_CODEX must be an absolute installed CLI path')
@@ -129,7 +128,7 @@ try {
   const { value: catalog } = await request<{ integrations: ResolvedIntegrationContribution[] }>('/api/integrations')
   // The shipped declarations have no generic form fixture. Verify the bundled routing/authentication
   // and missing-review boundary here; successful form flows use dedicated runtime HTTP fixtures.
-  const formsPath = '/api/integrations/microsoft-todo/forms/'
+  const formsPath = '/api/integrations/yunlefun-todo/forms/'
   assert.equal((await request(`${formsPath}prepare`, { selector: { viewId: 'missing-native-fixture', blockId: 'missing' }, values: {} })).response.status, 409)
   assert.equal((await request(`${formsPath}execute`, { planId: 'missing-native-fixture', confirmed: true })).response.status, 409)
   assert.equal((await request(`${formsPath}execute`, { planId: 'missing-native-fixture', confirmed: true, input: { override: true } })).response.status, 400)
@@ -141,8 +140,8 @@ try {
     signal: AbortSignal.timeout(5000),
   })
   assert.equal(unauthenticatedForm.status, 403)
-  // Enable only the shipped declaration in this disposable profile. Its connection remains disabled: no login or connector request.
-  const todo = catalog.integrations.find(item => item.id === 'microsoft-todo')
+  // Verify the shipped login form and stale review without sending a verification code.
+  const todo = catalog.integrations.find(item => item.id === 'yunlefun-todo')
   assert(todo, 'The bundled connection declaration is absent')
   const statusAction = todo.actions.find(item => item.operation === 'connection.status')!
   const connectAction = todo.actions.find(item => item.operation === 'connection.update')!
@@ -150,13 +149,12 @@ try {
   assert.equal(connection.response.status, 200)
   assert(connection.value.kind === 'connection' && connection.value.connection.reviewRevision)
   assert.equal(connection.value.connection.connected, false)
-  assert(connection.value.connection.forms?.some(form => form.id === 'device-code'))
+  assert(connection.value.connection.forms?.some(form => form.id === 'send-code'))
   const connectionPath = `/api/integrations/${todo.id}/actions/${connectAction.id}?presentation=workbench-v1`
   const connectionReview = { input: { method: 'missing-native-fixture', locale: 'en' }, reviewedConnection: connection.value.connection.reviewRevision, reviewedAction: { operation: 'connection.update', effect: 'local-write' } }
   assert.equal((await request(connectionPath, connectionReview)).response.status, 409)
   assert.equal((await request(connectionPath, { ...connectionReview, confirmed: true })).response.status, 409)
-  assert.equal((await request(connectionPath, { ...connectionReview, input: { method: 'device-code', locale: 'en' }, confirmed: true, reviewedConnection: 'outdated' })).response.status, 409)
-  await assert.rejects(access(join(root, 'profile/runtime/integrations/microsoft-todo/connection.json')))
+  assert.equal((await request(connectionPath, { ...connectionReview, input: { method: 'send-code', locale: 'en', address: 'fixture@example.com' }, confirmed: true, reviewedConnection: 'outdated' })).response.status, 409)
   const codex = catalog.integrations.find(item => item.id === 'codex-configuration')
   const codexRead = codex?.actions.find(action => action.operation === 'configuration.list')
   assert(codex && codexRead, 'The bundled configuration-list declaration is absent')

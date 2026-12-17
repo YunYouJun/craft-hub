@@ -129,24 +129,6 @@ describe('integration workbench', () => {
     wrapper.unmount()
   })
 
-  it('adds the native Microsoft shortcut to the standalone toolbar without changing block actions', async () => {
-    const store = workSource()
-    store.integrationContributions[0]!.provider.id = 'microsoft-todo'
-    const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockResolvedValue({ items: [] })
-    const launch = vi.spyOn(api, 'openLocalApplication').mockResolvedValue({ destination: 'website' })
-    const wrapper = mount(IntegrationWorkbench, { props: { integrationId: 'tasks', viewId: 'work' }, global: { plugins: [pinia] } })
-    await flushPromises()
-    invoke.mockClear()
-    await wrapper.get('.workbench-view-actions button[aria-label="Open Microsoft To Do locally"]').trigger('click')
-    await flushPromises()
-    expect(launch).toHaveBeenCalledExactlyOnceWith('microsoft-todo')
-    expect(invoke).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="integration-block-tasks"] button').text()).toContain('Refresh')
-    await wrapper.setProps({ embedded: true })
-    expect(wrapper.find('.workbench-view-actions').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
   it('waits for account connection before loading work, then clears work on disconnect', async () => {
     const store = workSource()
     const source = store.integrationContributions[0]!
@@ -595,14 +577,14 @@ describe('integration workbench', () => {
       vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_id, action) => {
         if (action === 'list')
           return { currentUser: { id: 'me' }, items: [todo('Take medicine')] }
-        throw new Error('Microsoft To Do authorization is required.')
+        throw new Error('Task authorization is required.')
       })
       const wrapper = mount(IntegrationWorkbench, { props: { integrationId: 'tasks', viewId: 'work' }, global: { plugins: [pinia] } })
       await flushPromises()
       await wrapper.get('[role="checkbox"]').trigger('click')
       await flushPromises()
       expect(titles(wrapper)).toEqual(['Take medicine'])
-      expect(wrapper.get('[role="alert"]').text()).toBe('Could not update “Take medicine”: Microsoft To Do authorization is required.')
+      expect(wrapper.get('[role="alert"]').text()).toBe('Could not update “Take medicine”: Task authorization is required.')
       expect(wrapper.get('[role="checkbox"]').attributes('aria-checked')).toBe('false')
       expect(wrapper.find('.integration-completion').exists()).toBe(false)
       wrapper.unmount()

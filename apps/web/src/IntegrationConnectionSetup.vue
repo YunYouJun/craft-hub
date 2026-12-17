@@ -159,13 +159,14 @@ async function submit(form: NonNullable<IntegrationConnectionStatus['forms']>[nu
           {{ translate(form.browserAuthorization.title) }}
         </UiButton>
       </template>
-      <details v-for="form in status.forms" :key="form.id" class="connection-disclosure" :open="!status.connected && ['oauth', 'device-code'].includes(form.id)">
+      <details v-for="form in status.forms" :key="form.id" class="connection-disclosure" :open="!status.connected && (form.openByDefault || ['oauth', 'device-code'].includes(form.id))">
         <summary class="connection-disclosure-summary">
           <span class="connection-disclosure-chevron"><Icon name="arrowRight" /></span>
           <span>{{ browserConnection && form.browserAuthorization ? (locale === 'zh-CN' ? '高级：手动连接' : 'Advanced: manual connection') : translate(form.title) }}</span>
         </summary>
         <form class="connection-form" @submit.prevent="submit(form)">
           <p v-if="form.description" class="connection-form-description">{{ translate(form.description) }}</p>
+          <img v-if="form.challengeImage" class="connection-challenge" :src="form.challengeImage" :alt="locale === 'zh-CN' ? '图形验证码' : 'Image verification code'">
           <FieldGroup><Field v-for="field in form.fields" :key="field.id" :data-disabled="saving">
             <FieldLabel :for="`${connectionFormId}-${form.id}-${field.id}`">{{ translate(field.label) }}</FieldLabel>
             <Input :id="`${connectionFormId}-${form.id}-${field.id}`"
@@ -214,6 +215,7 @@ async function submit(form: NonNullable<IntegrationConnectionStatus['forms']>[nu
 .connection-disclosure[open] > .connection-disclosure-summary .connection-disclosure-chevron { transform: rotate(90deg); }
 .connection-form { display: grid; gap: var(--integration-row-gap); padding: var(--space-3) var(--integration-row-padding-inline); background: var(--integration-card-background); }
 .connection-form-description { color: var(--muted); line-height: var(--line-height-body); }
+.connection-challenge { max-width: 100%; justify-self: start; }
 .connection-form-actions { display: flex; justify-content: flex-start; }
 .connection-authorization { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--integration-row-padding-inline); border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); border-radius: var(--integration-disclosure-radius); background: var(--accent-soft); color: var(--text-secondary); }
 .connection-authorization .app-icon { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--accent); }

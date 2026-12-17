@@ -123,17 +123,17 @@ it('requires a guarded JSON request and typed inputs to change a bundled extensi
   const headers = { 'content-type': 'application/json', 'x-craft-hub-host': '1' }
   const endpoint = '/__craft_hub_host/set-host-extension-enabled'
   const invalid = response()
-  await handler(request(endpoint, headers, 'POST', JSON.stringify({ id: 'microsoft-todo', enabled: 'true' })), invalid.value)
+  await handler(request(endpoint, headers, 'POST', JSON.stringify({ id: 'xiaomi-cloud', enabled: 'true' })), invalid.value)
   expect(invalid.result().status).toBe(400)
   expect(controls.setEnabled).not.toHaveBeenCalled()
   const denied = response()
-  await handler(request(endpoint, {}, 'POST', JSON.stringify({ id: 'microsoft-todo', enabled: true })), denied.value)
+  await handler(request(endpoint, {}, 'POST', JSON.stringify({ id: 'xiaomi-cloud', enabled: true })), denied.value)
   expect(denied.result().status).toBe(403)
   expect(controls.setEnabled).not.toHaveBeenCalled()
   const allowed = response()
-  await handler(request(endpoint, headers, 'POST', JSON.stringify({ id: 'microsoft-todo', enabled: true })), allowed.value)
+  await handler(request(endpoint, headers, 'POST', JSON.stringify({ id: 'xiaomi-cloud', enabled: true })), allowed.value)
   expect(allowed.result().status).toBe(200)
-  expect(controls.setEnabled).toHaveBeenCalledWith('microsoft-todo', true)
+  expect(controls.setEnabled).toHaveBeenCalledWith('xiaomi-cloud', true)
 })
 
 it('dispatches only typed project launch actions behind the host session boundary', async () => {

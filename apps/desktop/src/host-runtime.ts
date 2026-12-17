@@ -1,9 +1,8 @@
 import type { CraftHubPlugin, DistributionConfig, HostExtensionManager, HostExtensionStatus, ProfileLease, WorkbenchCodexSetting } from 'craft-hub'
-import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import codexConfigurationPlugin from '@craft-hub/craft-hub-plugin-codex'
+import { createYunlefunTodoPlugin } from '@craft-hub/craft-hub-plugin-yunlefun-todo'
 import { acquireProfileLease, CraftHubRuntime, getCraftHubConfigDir, loadCraftHubPlugins } from 'craft-hub'
-import microsoftTodoManifest from '../../../packages/craft-hub-plugin-microsoft-todo/package.json' with { type: 'json' }
 import xiaomiCloudManifest from '../../../packages/craft-hub-plugin-xiaomi-cloud/package.json' with { type: 'json' }
 import { CodexAgentTaskProvider } from './codex-agent-task-provider.ts'
 import { CodexWorkAssistant } from './codex-work-assistant.ts'
@@ -50,46 +49,10 @@ export interface DesktopHostRuntimeOptions {
   logError: (message: string) => void
 }
 
-/** Microsoft To Do is optional: its local connectors are two Node processes and its packages are the largest. */
-export const microsoftTodoBundledId = 'microsoft-todo'
-// Reads back the home page often, so its connector outlives ordinary pauses; writes happen in short bursts.
-const microsoftTodoReadIdleMs = 10 * 60_000
-const microsoftTodoWriteIdleMs = 2 * 60_000
-
-/** Whether a runtime data directory records a Microsoft To Do connection the user enabled before it became optional. */
-export async function hasMicrosoftTodoConnection(dataDir: string): Promise<boolean> {
-  try {
-    const saved = JSON.parse(await readFile(join(dataDir, 'integrations', 'microsoft-todo', 'connection.json'), 'utf8')) as { enabled?: unknown }
-    return saved.enabled === true
-  }
-  catch {
-    return false
-  }
-}
-
-/**
- * Create the built-in Codex configuration and Workstation plugins, plus optional cloud integrations.
- * To Do connectors start on the first call and close after an idle period instead of staying resident.
- */
 export function createBuiltinHostPlugins(options: { workstationDirectory: string, workstationExecutable?: string, workstationElectronNodeMode?: boolean, dataDir: string, configurationEnvironment?: NodeJS.ProcessEnv }): BuiltinHostPlugins {
   const connections: Array<{ close: () => Promise<void> }> = []
-  let microsoftTodo: Promise<CraftHubPlugin> | undefined
   let xiaomiCloud: Promise<CraftHubPlugin> | undefined
   const workstation = desktopWorkstation({ directory: options.workstationDirectory, executable: options.workstationExecutable, electronNodeMode: options.workstationElectronNodeMode, configurationEnvironment: options.configurationEnvironment })
-  const loadMicrosoftTodo = (): Promise<CraftHubPlugin> => microsoftTodo ??= (async () => {
-    const { createMicrosoftTodoPlugin, createMicrosoftTodoTransport } = await import('@craft-hub/craft-hub-plugin-microsoft-todo')
-    // Development hosts also use built JavaScript: Electron's connector child does not inherit the TS loader.
-    const networkBootstrap = new URL(import.meta.url.endsWith('.ts') ? '../dist/node-network-bootstrap.mjs' : './node-network-bootstrap.mjs', import.meta.url).href
-    const reader = createMicrosoftTodoTransport({ idleTimeoutMs: microsoftTodoReadIdleMs, networkBootstrap })
-    const writer = createMicrosoftTodoTransport({ idleTimeoutMs: microsoftTodoWriteIdleMs, writable: true, networkBootstrap })
-    connections.push(reader, writer)
-    return createMicrosoftTodoPlugin({
-      transport: reader,
-      writeTransport: writer,
-      // Follow the host's runtime data, never another host's account.
-      statePath: join(options.dataDir, 'integrations', 'microsoft-todo', 'connection.json'),
-    })
-  })()
   const loadXiaomiCloud = (): Promise<CraftHubPlugin> => xiaomiCloud ??= (async () => {
     const { createXiaomiCloudPlugin } = await import('@craft-hub/craft-hub-plugin-xiaomi-cloud')
     const plugin = createXiaomiCloudPlugin({ dataDir: options.dataDir })
@@ -97,9 +60,8 @@ export function createBuiltinHostPlugins(options: { workstationDirectory: string
     return plugin
   })()
   return {
-    plugins: [codexConfigurationPlugin, workstation.plugin],
+    plugins: [codexConfigurationPlugin, workstation.plugin, createYunlefunTodoPlugin({ dataDir: options.dataDir })],
     optionalPlugins: [
-      { id: microsoftTodoBundledId, name: 'Microsoft To Do', version: microsoftTodoManifest.version, load: loadMicrosoftTodo, enabledByDefault: () => hasMicrosoftTodoConnection(options.dataDir) },
       { id: 'xiaomi-cloud', name: 'Xiaomi Cloud', version: xiaomiCloudManifest.version, load: loadXiaomiCloud, enabledByDefault: async () => false },
     ],
     workstation,

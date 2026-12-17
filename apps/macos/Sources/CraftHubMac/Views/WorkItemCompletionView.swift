@@ -25,38 +25,7 @@ struct WorkItemCompletionButton: View {
         ? text.copy("标记为已完成", "Mark as Completed")
         : target.readOnly
           ? text.copy("这是缓存快照，刷新来源后可完成待办。", "Refresh this cached snapshot to complete tasks.")
-          : text.copy("完成待办需要写入权限，也可在 To Do 中操作。", "Completion requires write access. You can also use To Do."))
-  }
-}
-
-struct NativeMicrosoftTodoOpenButton: View {
-  let model: WorkItemCompletionModel
-  var iconOnly = false
-  private var text: L10n { .text }
-  var body: some View {
-    Button {
-      Task { await model.openMicrosoftTodo() }
-    } label: {
-      Label(text.copy("在 To Do 中打开", "Open in To Do"), systemImage: "arrow.up.right")
-        .labelStyle(TodoOpenLabelStyle(iconOnly: iconOnly))
-    }
-    .buttonStyle(.borderless).disabled(model.openingApplication)
-    .accessibilityLabel(text.copy("在 To Do 中打开", "Open in To Do"))
-    .help(text.copy("打开本机 Microsoft To Do；未安装时打开网页版。", "Open Microsoft To Do locally, or its website if unavailable."))
-  }
-}
-
-private struct TodoOpenLabelStyle: LabelStyle {
-  let iconOnly: Bool
-  func makeBody(configuration: Configuration) -> some View {
-    if iconOnly {
-      configuration.icon
-    } else {
-      HStack(spacing: 5) {
-        configuration.icon
-        configuration.title
-      }
-    }
+          : text.copy("完成待办需要写入权限。", "Completion requires write access."))
   }
 }
 
@@ -78,18 +47,16 @@ struct WorkItemCompletionBanner: View {
         Text(error).foregroundStyle(.red).textSelection(.enabled)
         if model.uncertain {
           HStack(spacing: 12) {
-            NativeMicrosoftTodoOpenButton(model: model)
-            Button(text.copy("已在 To Do 中核对", "I Checked To Do")) { model.acknowledgeUncertain() }
+            Button(text.copy("已核对待办状态", "I Checked the Task")) { model.acknowledgeUncertain() }
               .buttonStyle(.borderless).disabled(model.processing)
           }
         }
       }
-      if let error = model.applicationError { Text(error).foregroundStyle(.red) }
     }
     .font(.callout)
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, NativePageLayout.horizontalInset)
-    .padding(.vertical, model.notice != nil || model.error != nil || model.applicationError != nil ? 10 : 0)
+    .padding(.vertical, model.notice != nil || model.error != nil ? 10 : 0)
     .accessibilityElement(children: .contain)
   }
 }

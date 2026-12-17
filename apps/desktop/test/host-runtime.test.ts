@@ -1,10 +1,10 @@
 import type { CraftHubPlugin } from 'craft-hub'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { communityDistribution, HostExtensionManager } from 'craft-hub'
 import { afterEach, expect, it, vi } from 'vitest'
-import { bundledHostExtensionControls, createBuiltinHostPlugins, createDesktopHostRuntime, hasMicrosoftTodoConnection, optionalHostPluginStatus } from '../src/host-runtime'
+import { bundledHostExtensionControls, createBuiltinHostPlugins, createDesktopHostRuntime, optionalHostPluginStatus } from '../src/host-runtime'
 
 const directories: string[] = []
 
@@ -69,31 +69,18 @@ it('reports a distribution plugin that fails to load and keeps the built-in plug
 
 it('loads an optional plugin only when enabled, defaulting to existing use', async () => {
   const { root, hostExtensions, load } = await fixture()
-  const optional = { id: 'microsoft-todo', name: 'Microsoft To Do', plugin: { id: 'optional.todo', name: 'To Do', version: '0.1.0' }, enabledByDefault: vi.fn(async () => true) }
+  const optional = { id: 'fixture-todo', name: 'Fixture To-Do', plugin: { id: 'optional.todo', name: 'To Do', version: '0.1.0' }, enabledByDefault: vi.fn(async () => true) }
   const options = { builtinPlugins: builtins, configDir: join(root, 'config'), dataDir: join(root, 'data'), distribution: communityDistribution, hostExtensions, logError: vi.fn(), optionalPlugins: [optional] }
   let runtime = await createDesktopHostRuntime(options)
   expect((load.mock.calls[0] as [CraftHubPlugin[]])[0].map(plugin => plugin.id)).toEqual(['builtin.alpha', 'builtin.beta', 'optional.todo'])
-  expect(await optionalHostPluginStatus(hostExtensions, [optional])).toEqual([{ id: 'microsoft-todo', name: 'Microsoft To Do', version: '0.1.0', optional: true, enabled: true }])
+  expect(await optionalHostPluginStatus(hostExtensions, [optional])).toEqual([{ id: 'fixture-todo', name: 'Fixture To-Do', version: '0.1.0', optional: true, enabled: true }])
   await runtime.close()
 
   // The user's explicit choice wins over the default.
-  await hostExtensions.setBundledEnabled('microsoft-todo', false)
+  await hostExtensions.setBundledEnabled('fixture-todo', false)
   runtime = await createDesktopHostRuntime(options)
   expect((load.mock.calls[1] as [CraftHubPlugin[]])[0].map(plugin => plugin.id)).toEqual(['builtin.alpha', 'builtin.beta'])
   await runtime.close()
-})
-
-it('treats an enabled To Do connection as existing use', async () => {
-  const { root } = await fixture()
-  const dataDir = join(root, 'data')
-  expect(await hasMicrosoftTodoConnection(dataDir)).toBe(false)
-  await mkdir(join(dataDir, 'integrations', 'microsoft-todo'), { recursive: true })
-  await writeFile(join(dataDir, 'integrations', 'microsoft-todo', 'connection.json'), JSON.stringify({ enabled: false }))
-  expect(await hasMicrosoftTodoConnection(dataDir)).toBe(false)
-  await writeFile(join(dataDir, 'integrations', 'microsoft-todo', 'connection.json'), JSON.stringify({ enabled: true, account: 'me@example.com' }))
-  expect(await hasMicrosoftTodoConnection(dataDir)).toBe(true)
-  await writeFile(join(dataDir, 'integrations', 'microsoft-todo', 'connection.json'), '{ not json')
-  expect(await hasMicrosoftTodoConnection(dataDir)).toBe(false)
 })
 
 it('reads disabled optional plugin metadata without importing its implementation', async () => {
@@ -124,15 +111,14 @@ it('native bundled controls cannot enable arbitrary modules or grant project tru
   const project = await runtime.projects.add(root)
   try {
     const controls = bundledHostExtensionControls(hostExtensions, builtin)
-    expect((await controls.status()).bundledExtensions).toContainEqual(expect.objectContaining({ id: 'microsoft-todo', enabled: false }))
+    expect(builtin.plugins.flatMap(plugin => plugin.integrations ?? []).map(integration => integration.id)).toContain('yunlefun-todo')
+    expect((await controls.status()).bundledExtensions?.map(item => item.id)).toEqual(['xiaomi-cloud'])
     expect((await controls.status()).bundledExtensions).toContainEqual(expect.objectContaining({ id: 'xiaomi-cloud', enabled: false, optional: true }))
     await expect(controls.setEnabled('/tmp/unreviewed.mjs', true)).rejects.toThrow('Only optional plugins')
     await expect(controls.setEnabled('workstation', false)).rejects.toThrow('Only optional plugins')
-    const enabled = await controls.setEnabled('microsoft-todo', true)
+    const enabled = await controls.setEnabled('xiaomi-cloud', true)
     expect(enabled.restartRequired).toBe(true)
-    expect(enabled.bundledExtensions).toContainEqual(expect.objectContaining({ id: 'microsoft-todo', enabled: true }))
-    const withXiaomi = await controls.setEnabled('xiaomi-cloud', true)
-    expect(withXiaomi.bundledExtensions).toContainEqual(expect.objectContaining({ id: 'xiaomi-cloud', enabled: true }))
+    expect(enabled.bundledExtensions).toContainEqual(expect.objectContaining({ id: 'xiaomi-cloud', enabled: true }))
     expect((await runtime.projects.get(project.id)).trust).toBe('untrusted')
     expect(await runtime.store.listRuns()).toEqual([])
     expect(await runtime.store.listAgentTasks()).toEqual([])

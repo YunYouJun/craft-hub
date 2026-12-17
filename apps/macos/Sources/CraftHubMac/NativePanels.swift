@@ -45,7 +45,8 @@ final class NativePanels: NSObject, NSWindowDelegate {
           dismiss: { [weak self] in self?.capturePanel?.close() },
           openIntegrations: { [weak self] in
             self?.capturePanel?.close()
-            self?.navigate(.marketplace)
+            self?.showMainWindow()
+            self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
           }))
     }
     capture.opened()

@@ -174,6 +174,9 @@ export interface IntegrationConnectionForm {
   description?: string
   submitLabel: string
   browserAuthorization?: IntegrationBrowserAuthorization
+  /** A display-only raster challenge for a connection form. */
+  challengeImage?: string
+  openByDefault?: boolean
   fields: Array<{ id: string, label: string, type: 'text' | 'password', required?: boolean, value?: string, placeholder?: string }>
 }
 
@@ -546,6 +549,8 @@ function validateWorkItem(item: IntegrationEntity, providerId: string, instanceI
 
 function validateConnectionStatus(status: IntegrationConnectionStatus): IntegrationConnectionStatus {
   for (const form of status.forms ?? []) {
+    if (form.challengeImage !== undefined)
+      z.string().max(128_000).regex(/^data:image\/(?:gif|png|jpeg);base64,[\w+/]+={0,2}$/).parse(form.challengeImage)
     if (!form.browserAuthorization)
       continue
     const origin = z.url().max(2048).refine((value) => {

@@ -1,0 +1,442 @@
+import type { CraftHubPlugin, IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, IntegrationEntityQuery, IntegrationProviderContext } from 'craft-hub'
+import type { ActiveTask, TodoCredential, TodoMutation, TodoRecord } from './client'
+import type { TodoCredentialVault } from './vault'
+import { createHash, randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { createTodoClient, dateTime, recordId, statuses, TodoRequestError } from './client'
+import { createTodoVault } from './vault'
+
+const id = 'yunlefun-todo'
+const inbox = 'inbox'
+const copy = (context: IntegrationProviderContext, zh: string, en: string): string => context.locale === 'zh-CN' ? zh : en
+const statusLabels = {
+  notStarted: ['未开始', 'Not started'],
+  inProgress: ['进行中', 'In progress'],
+  waitingOnOthers: ['等待他人', 'Waiting on others'],
+  deferred: ['暂缓', 'Deferred'],
+  completed: ['已完成', 'Completed'],
+} as const
+const changed = 'This task changed in the cloud. Refresh and review it again.'
+const signIn = 'Sign in to YunLeFun to sync your tasks.'
+const captchaErrors = ['captcha_required', 'invalid_captcha', 'invalid_captcha_token', 'invalid_captcha_key']
+const captureInput = z.object({
+  requestId: recordId,
+  accountId: z.string(),
+  listId: z.union([recordId, z.literal(inbox)]),
+  title: z.string().trim().min(1).max(500),
+  notes: z.string().max(10_000).default(''),
+  important: z.boolean().default(false),
+  dueDate: z.iso.date().optional(),
+  reminderAt: z.iso.datetime().optional(),
+})
+const sourceRef = z.object({ providerId: z.literal(id), instanceId: z.string(), accountId: z.string(), containerId: z.string(), kind: z.literal('task'), itemId: recordId })
+
+/** Build the desktop To-Do provider. Every credential and snapshot belongs to the current runtime profile. */
+export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: TodoCredentialVault, fetch?: typeof fetch }): CraftHubPlugin {
+  const vault = options.vault ?? createTodoVault(options.dataDir)
+  const client = createTodoClient(options.fetch ?? fetch)
+  const deviceId = randomUUID()
+  let credential: TodoCredential | undefined
+  let loaded = false
+  let access: { token: string, expiresAt: number } | undefined
+  let verification: { id: string, expiresAt: number } | undefined
+  let captcha: { data: string, token: string } | undefined
+  let notice: 'captcha' | 'code' | 'expired' | undefined
+  let cursor = '0'
+  let records = new Map<string, TodoRecord>()
+  let queue = Promise.resolve()
+
+  // Rotation, synchronization and writes share the same account lifecycle. A disconnect drains prior operations.
+  function run<T>(context: IntegrationProviderContext, operation: () => Promise<T>): Promise<T> {
+    if (context.hostEnvironment === 'hosted')
+      return Promise.reject(new Error('YunLeFun To-Do is available on the local desktop.'))
+    const next = queue.then(async () => {
+      if (!loaded) {
+        credential = await vault.load()
+        loaded = true
+      }
+      return operation()
+    }).catch((error: unknown) => {
+      if (!(error instanceof TodoRequestError))
+        throw error
+      if (error.status === 401)
+        throw new Error(signIn)
+      if (error.status === 403)
+        throw new Error('To-Do sync is unavailable for this YunLeFun account.')
+      if (error.status === 409)
+        throw new Error(error.code === 'list_not_found' ? 'The selected list is unavailable. Refresh and choose a list.' : changed)
+      if (error.status === 429)
+        throw new Error('Too many requests. Wait before trying again.')
+      throw new Error('YunLeFun To-Do is temporarily unavailable. Try again.')
+    })
+    queue = next.then(() => {}, () => {})
+    return next
+  }
+
+  function accountKey(uid: string): string {
+    return createHash('sha256').update(uid).digest('hex')
+  }
+
+  async function clearAccount(): Promise<void> {
+    await vault.clear()
+    credential = undefined
+    access = undefined
+    cursor = '0'
+    records.clear()
+  }
+
+  async function remember(session: TodoCredential, token: string, expiresIn: number): Promise<string> {
+    await vault.save(session)
+    credential = session
+    access = { token, expiresAt: Date.now() + expiresIn * 1000 }
+    return token
+  }
+
+  async function accessToken(force = false): Promise<string> {
+    if (!credential)
+      throw new TodoRequestError(401)
+    if (!force && access && access.expiresAt > Date.now() + 60_000)
+      return access.token
+    try {
+      const tokens = await client.refresh(credential.deviceId, credential.refresh)
+      if (tokens.sub !== credential.uid)
+        throw new TodoRequestError(401)
+      return await remember({ ...credential, refresh: tokens.refresh_token }, tokens.access_token, tokens.expires_in)
+    }
+    catch (error) {
+      if (error instanceof TodoRequestError && ([401, 403].includes(error.status) || ['invalid_grant', 'invalid_refresh_token', 'refresh_token_expired'].includes(error.code ?? '')))
+        await clearAccount()
+      throw error
+    }
+  }
+
+  async function authorized<T>(request: (token: string) => Promise<T>): Promise<T> {
+    const token = await accessToken()
+    try {
+      return await request(token)
+    }
+    catch (error) {
+      if (!(error instanceof TodoRequestError) || error.status !== 401)
+        throw error
+    }
+    const renewed = await accessToken(true)
+    try {
+      return await request(renewed)
+    }
+    catch (error) {
+      if (error instanceof TodoRequestError && error.status === 401)
+        await clearAccount()
+      throw error
+    }
+  }
+
+  function connection(context: IntegrationProviderContext): IntegrationConnectionStatus {
+    if (credential) {
+      return {
+        connected: true,
+        accountLabel: credential.label,
+        session: { cacheKey: accountKey(credential.uid), renewal: 'automatic', cacheReads: false },
+        capabilities: { create: true },
+        message: copy(context, '已连接 · 可同步、新增和完成待办。', 'Connected · Sync, create and complete tasks.'),
+        forms: [{ id: 'disconnect', title: copy(context, '断开连接', 'Disconnect'), submitLabel: copy(context, '断开连接', 'Disconnect'), fields: [] }],
+      }
+    }
+    if (verification && verification.expiresAt <= Date.now()) {
+      verification = undefined
+      captcha = undefined
+      notice = 'expired'
+    }
+    const messages = {
+      captcha: copy(context, '请输入图形验证码。', 'Enter the image verification code.'),
+      code: copy(context, '验证码无效或已过期，请重试。', 'The code is invalid or expired. Try again.'),
+      expired: copy(context, '验证码已过期，请重新发送。', 'The code expired. Request another one.'),
+    }
+    const field = verification
+      ? { id: 'code', label: copy(context, '六位验证码', 'Six-digit code'), type: 'password' as const, required: true }
+      : { id: 'address', label: copy(context, '账号绑定的邮箱或中国大陆手机号', 'Account email or mainland China mobile number'), type: 'text' as const, required: true }
+    const fields = captcha ? [field, { id: 'captcha', label: copy(context, '图形验证码', 'Image verification code'), type: 'password' as const, required: true }] : [field]
+    return {
+      connected: false,
+      message: notice ? messages[notice] : copy(context, '使用云乐坊账号登录，同步清单和待办。', 'Sign in with YunLeFun to sync lists and tasks.'),
+      forms: [
+        {
+          id: verification ? 'verify-code' : 'send-code',
+          title: copy(context, '登录云乐坊', 'Sign in to YunLeFun'),
+          description: verification ? copy(context, '输入刚收到的验证码。', 'Enter the verification code you received.') : undefined,
+          submitLabel: verification ? copy(context, '登录', 'Sign in') : copy(context, '发送验证码', 'Send code'),
+          fields,
+          openByDefault: true,
+          ...(captcha && { challengeImage: captcha.data }),
+        },
+        ...(verification ? [{ id: 'reset', title: copy(context, '重新发送或更换账号', 'Resend or change account'), submitLabel: copy(context, '重新开始', 'Start again'), fields: [] }] : []),
+      ],
+    }
+  }
+
+  async function connect(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationConnectionStatus> {
+    if (!context.confirmed)
+      throw new Error('Confirm the connection action on the local host.')
+    if (input.method === 'disconnect' && credential) {
+      await clearAccount()
+      return connection(context)
+    }
+    if (credential)
+      throw new Error('Disconnect the current account before signing in again.')
+    if (input.method === 'reset') {
+      verification = captcha = notice = undefined
+      return connection(context)
+    }
+    const sending = input.method === 'send-code' && !verification
+    const verifying = input.method === 'verify-code' && verification && verification.expiresAt > Date.now()
+    if (!sending && !verifying)
+      throw new Error('Refresh the connection form and try again.')
+    notice = undefined
+    try {
+      let proof: string | undefined
+      if (captcha) {
+        if (typeof input.captcha !== 'string' || !/^[\w-]{1,32}$/.test(input.captcha.trim())) {
+          notice = 'captcha'
+          return connection(context)
+        }
+        proof = await client.solve(deviceId, captcha.token, input.captcha.trim())
+        captcha = undefined
+      }
+      if (sending) {
+        const address = typeof input.address === 'string' ? input.address.trim() : ''
+        const phone = address.replace(/[ ()-]/g, '').replace(/^(?:\+86|0086|86)(?=1\d{10}$)/, '')
+        const target = /^1\d{10}$/.test(phone)
+          ? { phone_number: `+86 ${phone}` }
+          : z.email().max(254).safeParse(address).success ? { email: address } : undefined
+        if (!target)
+          throw new Error('Enter the email or mainland China mobile number linked to your YunLeFun account.')
+        const result = await client.sendCode(deviceId, target, proof)
+        if (result.is_user === false)
+          throw new Error('Use an existing YunLeFun account.')
+        verification = { id: result.verification_id, expiresAt: Date.now() + Math.min(result.expires_in ?? 600, 600) * 1000 }
+      }
+      else {
+        const code = typeof input.code === 'string' ? input.code.trim() : ''
+        if (!/^\d{6}$/.test(code)) {
+          notice = 'code'
+          return connection(context)
+        }
+        const tokens = await client.signIn(deviceId, verification!.id, code, proof)
+        const profile = await client.profile(deviceId, tokens.access_token)
+        const uid = profile.sub ?? profile.uid ?? profile.id ?? profile.user_id
+        if (uid !== tokens.sub)
+          throw new TodoRequestError(401)
+        await client.pull(tokens.access_token, '0')
+        const label = [profile.nickname, profile.username, profile.email].find(value => value?.trim())?.slice(0, 512) ?? uid
+        await remember({ uid, label, deviceId, refresh: tokens.refresh_token }, tokens.access_token, tokens.expires_in)
+        verification = undefined
+      }
+    }
+    catch (error) {
+      if (!(error instanceof TodoRequestError))
+        throw error
+      if (captchaErrors.includes(error.code ?? '')) {
+        captcha = await client.captcha(deviceId)
+        notice = 'captcha'
+      }
+      else if (['invalid_verification_code', 'invalid_verification_token', 'verification_expired'].includes(error.code ?? '')) {
+        notice = 'code'
+      }
+      else { throw error }
+    }
+    return connection(context)
+  }
+
+  function merge(target: Map<string, TodoRecord>, record: TodoRecord): void {
+    if ((target.get(record.id)?.version ?? 0) < record.version)
+      target.set(record.id, record)
+  }
+
+  async function pull(): Promise<void> {
+    await authorized(async (token) => {
+      const next = new Map(records)
+      let position = cursor
+      for (let page = 0; page < 1000; page++) {
+        const result = await client.pull(token, position)
+        if (BigInt(result.cursor) < BigInt(position) || (result.hasMore && BigInt(result.cursor) === BigInt(position)))
+          throw new TodoRequestError(502)
+        for (const record of result.records)
+          merge(next, record)
+        position = result.cursor
+        if (!result.hasMore) {
+          records = next
+          cursor = position
+          return
+        }
+      }
+      throw new TodoRequestError(502)
+    })
+  }
+
+  function inboxTitle(context: IntegrationProviderContext): string {
+    return copy(context, '收件箱', 'Inbox')
+  }
+
+  function entity(context: IntegrationProviderContext, record: ActiveTask): IntegrationEntity {
+    const { value } = record
+    const accountId = credential!.uid
+    const containerId = value.listId ?? inbox
+    const list = records.get(containerId)
+    const listTitle = list?.value?.title ?? (containerId === inbox ? inboxTitle(context) : copy(context, '清单', 'List'))
+    const due = dateTime.safeParse(value.dueDateTime).data
+    const reminder = value.isReminderOn === true ? dateTime.safeParse(value.reminderDateTime).data : undefined
+    const body = z.object({ contentType: z.string(), content: z.string() }).safeParse(value.body).data
+    const important = value.importance === 'high'
+    const [zhStatus, enStatus] = statusLabels[value.status]
+    return {
+      id: record.id,
+      title: value.title,
+      sourceRef: { providerId: id, instanceId: context.integrationId ?? id, accountId, containerId, kind: 'task', itemId: record.id },
+      personalMembership: { accountId, relation: 'owned' },
+      status: value.status,
+      statusCategory: value.status === 'completed' ? 'done' : value.status === 'inProgress' ? 'active' : 'open',
+      statusLabel: copy(context, zhStatus, enStatus),
+      statusUpdateAvailable: true,
+      updatedAt: record.updatedAt,
+      important,
+      metadata: { listTitle, todoVersion: record.version, updatedAt: record.updatedAt },
+      ...(important && { priority: { label: copy(context, '重要', 'Important'), tone: 'warning' } }),
+      description: body?.contentType.toLowerCase() === 'text' ? body.content : listTitle,
+      ...(due && { dueDate: { ...due, precision: 'date' } }),
+      ...(reminder && { reminderDate: { ...reminder, precision: 'datetime' } }),
+    }
+  }
+
+  async function list(context: IntegrationProviderContext, query: IntegrationEntityQuery): Promise<IntegrationEntityPage> {
+    if (query.captureAccountKey !== undefined && (!credential || query.captureAccountKey !== accountKey(credential.uid)))
+      throw new Error('The source account changed. Refresh before continuing.')
+    await pull()
+    const collections = [{ id: inbox, title: inboxTitle(context) }]
+    const items: IntegrationEntity[] = []
+    for (const record of records.values()) {
+      if (record.kind === 'list' && record.value)
+        collections.push({ id: record.id, title: record.value.title })
+      if (record.kind === 'task' && record.value)
+        items.push(entity(context, record))
+    }
+    return { collections, items, currentUser: { id: credential!.uid, label: credential!.label }, coverage: 'complete' as const, fetchedAt: new Date().toISOString() }
+  }
+
+  async function getTask(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<ActiveTask> {
+    const ref = sourceRef.safeParse(input.sourceRef).data
+    if (!ref || !credential || ref.accountId !== credential.uid || ref.instanceId !== (context.integrationId ?? id))
+      throw new Error('The source account changed. Refresh before continuing.')
+    await pull()
+    const task = records.get(ref.itemId)
+    if (task?.kind !== 'task' || !task.value || (task.value.listId ?? inbox) !== ref.containerId)
+      throw new Error(changed)
+    return task
+  }
+
+  async function mutate(context: IntegrationProviderContext, mutation: TodoMutation): Promise<IntegrationEntity> {
+    const result = await authorized(token => client.mutate(token, mutation))
+    if (result.kind !== 'task' || result.id !== mutation.id || !result.value || result.value.status !== mutation.value.status)
+      throw new TodoRequestError(502)
+    merge(records, result)
+    return entity(context, result)
+  }
+
+  async function create(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationEntity> {
+    const draft = captureInput.safeParse(input).data
+    if (!context.confirmed || !draft || (draft.reminderAt && !draft.dueDate))
+      throw new Error('Review the task title, list and date before saving.')
+    if (!credential || draft.accountId !== accountKey(credential.uid))
+      throw new Error('The source account changed. Refresh before continuing.')
+    // The durable capture request ID is both the task ID and the cloud idempotency key.
+    return mutate(context, { id: draft.requestId, mutationId: draft.requestId, version: 0, kind: 'task', value: {
+      title: draft.title,
+      status: 'notStarted',
+      ...(draft.listId !== inbox && { listId: draft.listId }),
+      ...(draft.notes.trim() && { body: { contentType: 'text', content: draft.notes.trim() } }),
+      importance: draft.important ? 'high' : 'normal',
+      ...(draft.dueDate && { dueDateTime: { dateTime: `${draft.dueDate}T00:00:00`, timeZone: 'UTC' } }),
+      ...(draft.reminderAt && { isReminderOn: true, reminderDateTime: { dateTime: draft.reminderAt.replace(/Z$/, ''), timeZone: 'UTC' } }),
+    } })
+  }
+
+  async function updateStatus(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationEntity> {
+    const done = input.statusCategory === 'done'
+    const status = done ? 'completed' : statuses.safeParse(input.status ?? 'notStarted').data
+    if (!context.confirmed || !status || (!done && (input.statusCategory !== 'open' || status === 'completed')))
+      throw new Error('Confirm the task status change on the local host.')
+    const task = await getTask(context, input)
+    const reviewedVersion = input.todoVersion
+    // Web undo sends the original row, while the native client sends the completion receipt.
+    const expected = !done && input.currentStatus === undefined && typeof reviewedVersion === 'number' ? reviewedVersion + 1 : reviewedVersion
+    if (task.version !== expected || (task.value.status === 'completed') === done
+      || (typeof input.currentStatus === 'string' && task.value.status !== input.currentStatus)) {
+      throw new Error(changed)
+    }
+    const value: ActiveTask['value'] = { ...task.value, status }
+    if (done) {
+      value.completedDateTime = { dateTime: new Date().toISOString(), timeZone: 'UTC' }
+    }
+    else {
+      delete value.completedDateTime
+    }
+    return mutate(context, { id: task.id, mutationId: randomUUID(), kind: 'task', version: task.version, value })
+  }
+
+  return {
+    id: '@craft-hub/craft-hub-plugin-yunlefun-todo',
+    name: 'YunLeFun To-Do',
+    version: '0.1.0',
+    integrationProviders: [{
+      id,
+      apiVersion: '1.0.0',
+      connectionStatus: context => run(context, async () => {
+        if (credential) {
+          try {
+            await accessToken()
+          }
+          catch (error) {
+            if (credential)
+              throw error
+          }
+        }
+        return connection(context)
+      }),
+      connection: { update: (context, input) => run(context, () => connect(context, input)) },
+      workItems: {
+        list: (context, query) => run(context, () => list(context, query)),
+        search: (context, query) => run(context, () => list(context, query)),
+        get: (context, input) => run(context, async () => entity(context, await getTask(context, input))),
+        create: (context, input) => run(context, () => create(context, input)),
+        updateStatus: (context, input) => run(context, () => updateStatus(context, input)),
+      },
+    }],
+    integrations: [{
+      id,
+      provider: { id, requires: '^1.0.0' },
+      actions: [
+        { id: 'connection', title: 'Connection', operation: 'connection.status', effect: 'remote-read', confirmation: 'never' },
+        { id: 'connect', title: 'Connect account', operation: 'connection.update', effect: 'local-write', confirmation: 'always' },
+        { id: 'tasks', title: 'Tasks', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never' },
+        { id: 'task', title: 'Task details', operation: 'work-items.get', effect: 'remote-read', confirmation: 'never' },
+        { id: 'create', title: 'Create task', operation: 'work-items.create', effect: 'remote-write', confirmation: 'always' },
+        { id: 'status', title: 'Complete or reopen task', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always' },
+      ],
+      views: [{ id: 'tasks', title: 'YunLeFun To-Do', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [{ id: 'connection', type: 'connection-status', actionId: 'connection' }, { id: 'tasks', title: 'Tasks', type: 'entity-list', actionId: 'tasks', statusFilter: 'active' }] }],
+      translations: { 'zh-CN': {
+        'YunLeFun To-Do': '云乐坊待办',
+        'Connection': '账号连接',
+        'Connect account': '连接账号',
+        'Tasks': '待办',
+        [changed]: '此待办已在云端变更，请刷新并核对后重试。',
+        [signIn]: '请先登录云乐坊以同步待办。',
+        'The selected list is unavailable. Refresh and choose a list.': '此清单已不可用，请刷新并重新选择。',
+        'To-Do sync is unavailable for this YunLeFun account.': '此云乐坊账号尚未开通待办同步。',
+        'YunLeFun To-Do is temporarily unavailable. Try again.': '云乐坊待办暂时不可用，请重试。',
+        'Cloud To-Do secure storage is unavailable.': '待办登录的系统安全存储不可用。',
+        'Too many requests. Wait before trying again.': '请求过于频繁，请稍后再试。',
+        'Refresh the connection form and try again.': '请刷新登录表单后重试。',
+        'Enter the email or mainland China mobile number linked to your YunLeFun account.': '请输入云乐坊账号绑定的邮箱或中国大陆手机号。',
+        'Use an existing YunLeFun account.': '请使用已注册的云乐坊账号。',
+      } },
+    }],
+  }
+}

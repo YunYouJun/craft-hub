@@ -70,7 +70,10 @@ func nativeCommandsNeverSwitchToTheEmbeddedWebPalette(_ destination: Destination
     requests.append(request.url!.path)
     var body = "{}"
     switch request.url!.lastPathComponent {
-    case "connection": body = #"{"connected":true,"accountLabel":"test-account","capabilities":{"create":true}}"#
+    case "connection":
+      body = #"""
+        {"connected":true,"accountLabel":"Test Account","session":{"cacheKey":"test-account"},"capabilities":{"create":true}}
+        """#
     case "tasks": body = #"{"collections":[{"id":"tasks","title":"Tasks"}]}"#
     case "work-assistant": body = #"{"available":false}"#
     case "create":

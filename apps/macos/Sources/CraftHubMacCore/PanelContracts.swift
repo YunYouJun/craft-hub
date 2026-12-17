@@ -32,15 +32,12 @@ public struct CaptureDraft: Codable, Equatable, Sendable {
 }
 public struct CaptureConnection: Decodable {
   public struct Capabilities: Decodable { public let create: Bool? }
-  public struct Authorization: Decodable {
-    public let verificationUrl: String
-    public let userCode: String
-  }
+  public struct Session: Decodable { public let cacheKey: String? }
   public let connected: Bool
   public let accountLabel: String?
   public let message: String?
   public let capabilities: Capabilities?
-  public let deviceAuthorization: Authorization?
+  public let session: Session?
 }
 public struct CapturePage: Decodable { public let collections: [CaptureList]? }
 public struct CaptureReceipt: Decodable {
@@ -68,13 +65,11 @@ extension RuntimeAPIClient {
     guard value.projectId == projectID else { throw RuntimeAPIError.invalidResponse }
     return Set(value.capabilityIds)
   }
-  public func captureConnection(authorize: Bool = false, locale: String) async throws -> CaptureConnection {
-    var input = ["locale": locale]
-    if authorize { input["method"] = "enable-write" }
-    return try await todo(action: authorize ? "connect" : "connection", input: input, confirmed: authorize)
+  public func captureConnection(locale: String) async throws -> CaptureConnection {
+    try await todo(action: "connection", input: ["locale": locale])
   }
-  public func captureLists(locale: String) async throws -> [CaptureList] {
-    let page: CapturePage = try await todo(action: "tasks", input: ["locale": locale])
+  public func captureLists(locale: String, accountKey: String) async throws -> [CaptureList] {
+    let page: CapturePage = try await todo(action: "tasks", input: ["locale": locale, "captureAccountKey": accountKey])
     return page.collections ?? []
   }
   public func assistantStatus() async throws -> AssistantStatus { try await fetch(path: "/api/work-assistant") }
@@ -104,7 +99,7 @@ extension RuntimeAPIClient {
     -> Value
   {
     try await fetch(
-      path: "/api/integrations/microsoft-todo/actions/\(action)",
+      path: "/api/integrations/yunlefun-todo/actions/\(action)",
       body: JSONSerialization.data(withJSONObject: ["input": input, "confirmed": confirmed]))
   }
   static func segment(_ value: String) throws -> String {

@@ -56,7 +56,7 @@ final class CommandPaletteModel {
           category: .pages, action: .destination($0))
       } + [
         Item(
-          id: "capture", title: text.copy("快速记录", "Quick Capture"), subtitle: "⇧⌘Space · Microsoft To Do",
+          id: "capture", title: text.copy("快速记录", "Quick Capture"), subtitle: "⇧⌘Space",
           symbol: "square.and.pencil", category: .pages, action: .capture),
         Item(
           id: "settings", title: text.settings, subtitle: "⌘,", symbol: "gearshape", category: .pages, action: .settings

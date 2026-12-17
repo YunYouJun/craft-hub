@@ -17,7 +17,7 @@ const stubs = { DialogShell: { props: ['open'], template: '<div v-if="open"><slo
 it('previews a natural-language draft and never writes until the reviewed form is submitted', async () => {
   const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return { items: [], collections: [{ id: 'one', title: '任务' }] }
     return { id: 'new', title: '跟进发布' }
@@ -32,7 +32,7 @@ it('previews a natural-language draft and never writes until the reviewed form i
   expect(save.element.form).toBe(wrapper.find('form').element)
   save.element.click()
   await flushPromises()
-  expect(invoke.mock.calls.find(call => call[1] === 'create')?.[2]).toMatchObject({ accountId: 'owner@example.com', listId: 'one', title: '跟进发布', important: true })
+  expect(invoke.mock.calls.find(call => call[1] === 'create')?.[2]).toMatchObject({ accountId: 'owner-key', listId: 'one', title: '跟进发布', important: true })
   expect(wrapper.emitted('saved')).toHaveLength(1)
   expect(wrapper.text()).toContain('跟进发布')
   wrapper.unmount()
@@ -40,7 +40,7 @@ it('previews a natural-language draft and never writes until the reviewed form i
 it('retains an uncertain intent across closing and reopening, so retries reuse its id', async () => {
   const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return { items: [], collections: [{ id: 'one', title: 'Tasks' }] }
     throw new Error('Timeout')
@@ -69,7 +69,7 @@ it('resolves a list hashtag typed before lists finish loading without replacing 
   })
   const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return page
     return { id: 'new', title: 'Follow up' }
@@ -96,7 +96,7 @@ it('keeps a manually reviewed title and list when a later list refresh resolves 
   })
   const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return { items: [], collections: [{ id: 'tasks', title: 'Tasks' }, { id: 'personal', title: 'Personal' }] }
     return { id: 'new', title: 'Reviewed title' }
@@ -108,7 +108,7 @@ it('keeps a manually reviewed title and list when a later list refresh resolves 
   await wrapper.find('select').setValue('personal')
   invoke.mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return pendingPage
     return { id: 'new', title: 'Reviewed title' }
@@ -129,7 +129,7 @@ it('preserves keyboard submission, the edited draft and the open dialog while a 
   let finishSave!: (item: { id: string, title: string }) => void
   const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
     if (action === 'connection')
-      return { connected: true, accountLabel: 'owner@example.com', capabilities: { create: true } }
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
     if (action === 'tasks')
       return { items: [], collections: [{ id: 'tasks', title: 'Tasks' }] }
     return new Promise<{ id: string, title: string }>((resolve) => {

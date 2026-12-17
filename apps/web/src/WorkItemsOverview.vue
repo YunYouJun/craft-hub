@@ -11,7 +11,6 @@ import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { homeWorkGroups, homeWorkSources } from './personal-workbench'
 import { useWorkbenchStore } from './store'
-import MicrosoftTodoOpenButton from './MicrosoftTodoOpenButton.vue'
 import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
@@ -87,9 +86,6 @@ function groupLoading(group: HomeWorkGroup): boolean {
   return group.sources.some(source => states.value[source.key]?.loading)
 }
 
-function canOpenMicrosoftTodo(group: HomeWorkGroup): boolean {
-  return store.integrationContributions.some(contribution => contribution.id === group.integrationId && contribution.provider.id === 'microsoft-todo')
-}
 
 async function refreshGroup(group: HomeWorkGroup): Promise<void> {
   await Promise.allSettled(group.sources.map(source => load(source)))
@@ -212,7 +208,7 @@ function coverageLabel(source: HomeWorkSource): string {
         <UiButton variant="ghost" size="icon" :aria-label="copy('刷新我的工作', 'Refresh my work')" @click="refresh"><Icon :name="loading ? 'loading' : 'refresh'" /></UiButton>
       </div>
       <component :is="tabbed ? TabsContent : 'section'" v-for="group in groups" :key="group.integrationId" v-bind="tabbed ? { value: group.integrationId, forceMount: true, hidden: selectedGroup !== group.integrationId } : {}" class="home-work-source daily-surface" :aria-busy="groupLoading(group)">
-        <div v-if="!tabbed || group.sources.length === 1" class="home-group-heading home-source-heading" :class="{ 'has-application-shortcut': canOpenMicrosoftTodo(group) }">
+        <div v-if="!tabbed || group.sources.length === 1" class="home-group-heading home-source-heading">
           <div class="home-source-copy">
             <strong v-if="!tabbed" class="home-source-title"><VisualIcon :icon="group.sources[0]?.icon" fallback="list" />{{ group.title }}</strong>
             <template v-if="group.sources.length === 1">
@@ -222,7 +218,6 @@ function coverageLabel(source: HomeWorkSource): string {
           </div>
           <div class="home-source-actions">
             <UiButton v-if="group.sources.length === 1 && !awaitingConnection(group)" variant="ghost" size="compact" class="home-text-button" @click="emit('openIntegration', group.integrationId, group.sources[0]!.viewId, 'global')">{{ copy('查看全部', 'View all') }}<Icon name="arrowRight" /></UiButton>
-            <MicrosoftTodoOpenButton v-if="canOpenMicrosoftTodo(group)" icon-only />
             <UiButton variant="ghost" size="icon" class="home-icon-button" :disabled="group.sources.some(source => states[source.key]?.loading)" :aria-label="`${copy('刷新', 'Refresh')} ${group.title}`" @click="refreshGroup(group)"><Icon :name="group.sources.some(source => states[source.key]?.loading) ? 'loading' : 'refresh'" /></UiButton>
           </div>
         </div>
@@ -353,8 +348,6 @@ function coverageLabel(source: HomeWorkSource): string {
 .is-tabbed .home-list-heading { background: transparent; }
 .is-tabbed .home-source-copy p { flex-basis: auto; }
 .is-tabbed .home-source-copy { column-gap: 12px; }
-.is-tabbed .has-application-shortcut .home-source-copy { flex: 1; flex-wrap: nowrap; }
-.is-tabbed .has-application-shortcut .home-source-copy p { flex: 1 1 0; }
 @media (max-width: 760px), (pointer: coarse) {
   .home-provider-tabs :deep([role='tab']), .home-list-switcher :deep([role='tab']) { min-height: 44px; }
   .home-provider-bar { gap: 4px; }

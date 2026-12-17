@@ -22,7 +22,6 @@ import IntegrationActionForm from './IntegrationActionForm.vue'
 import IntegrationConnectionSetup from './IntegrationConnectionSetup.vue'
 import IntegrationEntityList from './IntegrationEntityList.vue'
 import IntegrationResourceBrowser from './IntegrationResourceBrowser.vue'
-import MicrosoftTodoOpenButton from './MicrosoftTodoOpenButton.vue'
 import Icon from './NavigationIcon.vue'
 import { useWorkbenchStore } from './store'
 import { mergeIntegrationEntityPages } from './work-item-pagination'
@@ -439,9 +438,6 @@ defineExpose({ refresh })
 
 <template>
   <component :is="embedded || !view ? 'div' : WorkbenchViewFrame" class="integration-workbench workbench-view" :class="{ embedded }" v-bind="!embedded && view ? { title: translate(view.title), icon: view.icon } : {}">
-    <template v-if="!embedded && view && contribution?.provider.id === 'microsoft-todo'" #actions>
-      <MicrosoftTodoOpenButton />
-    </template>
     <section v-if="view" class="integration-content">
       <label v-if="view.scope === 'global-and-project'" class="integration-scope">
         <span>{{ t('integrationScope') }}</span>
