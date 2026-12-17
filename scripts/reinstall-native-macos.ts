@@ -1,7 +1,6 @@
 import type { NativeApplicationProcess } from './native-macos-install.ts'
 import { execFile, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { setTimeout } from 'node:timers/promises'
@@ -20,7 +19,7 @@ if (process.platform !== 'darwin')
 if (process.env.CRAFT_HUB_NATIVE_DATA_DIR || process.env.CRAFT_HUB_NATIVE_OUTPUT_DIR || process.env.CRAFT_HUB_NATIVE_RELEASE === 'true')
   throw new Error('Use pnpm build:macos for isolated candidates and releases; reinstall:macos updates the local daily-use app')
 
-const installDirectory = resolve(process.env.CRAFT_HUB_NATIVE_INSTALL_DIR ?? join(homedir(), 'Applications'))
+const installDirectory = resolve(process.env.CRAFT_HUB_NATIVE_INSTALL_DIR ?? '/Applications')
 await mkdir(installDirectory, { recursive: true })
 const canonicalInstallDirectory = await realpath(installDirectory)
 const target = join(canonicalInstallDirectory, nativeProductName)
@@ -68,7 +67,7 @@ try {
   const output = await mkdtemp(join(buildRoot, 'candidate-'))
   const helper = join(output, 'native-lifecycle')
   console.log(`Building a fresh native app for ${target}`)
-  await run('pnpm', ['build:macos'], { ...process.env, CRAFT_HUB_NATIVE_OUTPUT_DIR: output })
+  await run('pnpm', ['build:macos'], { ...process.env, CRAFT_HUB_NATIVE_OUTPUT_DIR: output, CRAFT_HUB_NATIVE_LOCAL_SIGN: 'true' })
   await run('/usr/bin/xcrun', ['swiftc', join(root, 'scripts/native-macos-lifecycle.swift'), '-o', helper])
   abort.signal.throwIfAborted()
 
@@ -83,8 +82,8 @@ try {
     })
   }
   async function stop(bundle: string): Promise<boolean> {
-    const executable = join(bundle, 'Contents/MacOS/CraftHubMac')
-    const running = (await applications()).filter(app => app.executable === executable)
+    const executables = new Set([join(bundle, 'Contents/MacOS/CraftHubMac'), join(bundle, 'Contents/MacOS/Craft Hub')])
+    const running = (await applications()).filter(app => executables.has(app.executable))
     if (!running.length)
       return false
     const table = await processTable()
@@ -139,7 +138,7 @@ try {
     copy: async (source, destination) => { await capture('/usr/bin/ditto', [source, destination]) },
     verify: async (bundle) => {
       const { stdout } = await capture('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', join(bundle, 'Contents/Info.plist')])
-      if (stdout.trim() !== 'dev.craft-hub.macos-prototype')
+      if (stdout.trim() !== 'com.yunyoujun.craft-hub')
         throw new Error('Refusing to install a different application')
       await capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle])
     },

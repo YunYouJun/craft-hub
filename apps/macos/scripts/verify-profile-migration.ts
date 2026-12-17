@@ -12,7 +12,7 @@ import { acquireProfileLease, applyProfileMigration, previewProfileMigration, pr
 
 // All paths and processes belong to this fixture. The real installed hosts and profiles remain untouched.
 assert.equal(process.platform, 'darwin', 'This verifier requires macOS')
-const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
 const cli = join(dirname(sidecar), 'cli.mjs')
 await access(sidecar)

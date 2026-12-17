@@ -13,7 +13,7 @@ import { commandFixtureExecutions, commandFixtureProcesses, commandFixtureSignal
 // Lifecycle and fixture preparation only. Real UI actions are performed separately with the approved UI tool.
 assert.equal(process.platform, 'darwin', 'Native command UI acceptance requires macOS')
 const exec = promisify(execFile)
-const source = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const source = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 await access(join(source, 'Contents/MacOS/CraftHubMac'))
 const parent = resolve(process.argv[3] ?? fileURLToPath(new URL('../build/project-command-verification', import.meta.url)))
 await mkdir(parent, { recursive: true })

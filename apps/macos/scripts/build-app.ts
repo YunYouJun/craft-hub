@@ -1,25 +1,26 @@
 import { execFile, spawn } from 'node:child_process'
 import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { parseLocalSigningIdentities, resolveLocalSigningIdentity } from '../../../scripts/macos-local-signing.ts'
 import { packageWorkstationRuntime } from '../../../scripts/package-workstation-runtime.ts'
 import { deployWorkspacePackage, prepareRuntimeArchitecture, prepareRuntimePackage } from '../../../scripts/prepare-runtime-package.ts'
 import { embedAppIntents } from './app-intents.ts'
 import { bundleSidecar, sidecarExternals } from './bundle-sidecar.ts'
 import { nativeLinkPlist, nativeReleaseConfiguration, nativeUpdatePlist, signNativeBundle, xmlText } from './native-release.ts'
 
-// Builds the native macOS prototype from ADR 0012 into apps/macos/build/Craft Hub Prototype.app. The app ships no
-// Node: its runtime sidecar and the runtime CLI are single-file bundles that run on the user's own compatible Node.
-// Only native addons and files the runtime reads by path stay beside them; Electron-only files never ship.
+// Builds the primary native macOS app into apps/macos/build/Craft Hub.app. The app ships no Node:
+// its runtime sidecar and the runtime CLI are single-file bundles that run on the user's own compatible Node.
+// Only native addons and files the runtime reads by path stay beside them.
 const run = promisify(execFile)
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repositoryDir = resolve(appDir, '../..')
 const buildDir = resolve(appDir, 'build')
 const outputDir = process.env.CRAFT_HUB_NATIVE_OUTPUT_DIR ? resolve(repositoryDir, process.env.CRAFT_HUB_NATIVE_OUTPUT_DIR) : buildDir
-const productName = 'Craft Hub Prototype'
+const productName = 'Craft Hub'
 const bundle = resolve(outputDir, `${productName}.app`)
 const contents = resolve(bundle, 'Contents')
 const architecture = process.arch === 'arm64' ? 'arm64' : 'x64'
@@ -227,7 +228,7 @@ catch {
 await writeFile(resolve(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.craft-hub.macos-prototype</string>
+<key>CFBundleIdentifier</key><string>com.yunyoujun.craft-hub</string>
 <key>CFBundleName</key><string>${productName}</string>
 <key>CFBundleDisplayName</key><string>${productName}</string>
 <key>CFBundleExecutable</key><string>CraftHubMac</string>
@@ -252,6 +253,28 @@ ${iconName}
 ${nativeUpdatePlist(releaseConfig)}
 </dict></plist>
 `)
-process.stdout.write(releaseConfig.enabled ? 'Signing the release with Developer ID\n' : 'Signing ad hoc for local use\n')
-await signNativeBundle(bundle, releaseConfig.enabled ? process.env.MACOS_KEYCHAIN_PATH : undefined)
+if (releaseConfig.enabled) {
+  process.stdout.write('Signing the release with Developer ID\n')
+  await signNativeBundle(bundle, process.env.MACOS_KEYCHAIN_PATH)
+}
+else if (process.env.CRAFT_HUB_NATIVE_LOCAL_SIGN === 'true') {
+  const { stdout } = await run('security', ['find-identity', '-v', '-p', 'codesigning'])
+  const selected = await resolveLocalSigningIdentity({
+    identities: parseLocalSigningIdentities(stdout),
+    statePath: join(homedir(), 'Library/Application Support/Craft Hub Native/local-signing-identity.json'),
+    requestedIdentity: process.env.MACOS_LOCAL_SIGNING_IDENTITY,
+  })
+  if (selected) {
+    process.stdout.write(`Signing locally with ${selected.name}\n`)
+    await signNativeBundle(bundle, { identity: selected.hash })
+  }
+  else {
+    process.stdout.write('No local signing identity found; signing ad hoc for local use\n')
+    await signNativeBundle(bundle)
+  }
+}
+else {
+  process.stdout.write('Signing ad hoc for local use\n')
+  await signNativeBundle(bundle)
+}
 process.stdout.write(`Built ${bundle}\n`)

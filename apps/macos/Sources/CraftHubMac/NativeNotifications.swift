@@ -33,7 +33,7 @@ extension UNUserNotificationCenter: NativeNotificationCenter {}
   private let category = "craft-hub-project-completed"
   private let openAction = "craft-hub-open-project"
   private static let logger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "dev.craft-hub.macos-prototype", category: "Notifications")
+    subsystem: Bundle.main.bundleIdentifier ?? "com.yunyoujun.craft-hub", category: "Notifications")
 
   init(
     center: NativeNotificationCenter = UNUserNotificationCenter.current(),

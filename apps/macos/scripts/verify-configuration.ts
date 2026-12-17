@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 // Exercise the packaged provider in a disposable home. No installed app, real configuration or remote Git operation is used.
 assert.equal(process.platform, 'darwin', 'This verifier requires macOS')
-const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
 await access(sidecar)
 const root = await realpath(await mkdtemp(join(tmpdir(), 'craft-hub-native-configuration-')))

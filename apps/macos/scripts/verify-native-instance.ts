@@ -13,7 +13,7 @@ import { acquireProfileLease, clearProfileMigrationGuard, profileMigrationGuardP
 
 // A separately identified copy exercises the real App and Launch Services without replacing an installed app.
 assert.equal(process.platform, 'darwin')
-const source = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const source = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 const root = await realpath(await mkdtemp(join(tmpdir(), 'craft-hub-native-instance-')))
 const app = join(root, 'Craft Hub Instance Fixture.app')
 const executable = join(app, 'Contents/MacOS/CraftHubMac')
@@ -97,7 +97,7 @@ try {
   })
   assert.equal(saved.trust, 'untrusted')
   await run('/usr/bin/open', [...launchArguments, '--url', 'craft-hub-native://open?v=1&view=marketplace'], { timeout: 10000 })
-  const defaultsDomain = `dev.craft-hub.macos-prototype.profile.${createHash('sha256').update(profile).digest('hex')}`
+  const defaultsDomain = `com.yunyoujun.craft-hub.profile.${createHash('sha256').update(profile).digest('hex')}`
   await waitFor('URL handoff selects the native marketplace', async () => {
     const result = await run('/usr/bin/defaults', ['read', defaultsDomain, 'lastDestination']).catch(() => undefined)
     return result?.stdout.trim() === 'marketplace' ? true : undefined
@@ -192,7 +192,7 @@ finally {
     }
   }
   for (const selected of profiles) {
-    const domain = `dev.craft-hub.macos-prototype.profile.${createHash('sha256').update(selected).digest('hex')}`
+    const domain = `com.yunyoujun.craft-hub.profile.${createHash('sha256').update(selected).digest('hex')}`
     await run('/usr/bin/defaults', ['delete', domain]).catch(() => {})
   }
   await run('/usr/bin/defaults', ['delete', bundleID]).catch(() => {})

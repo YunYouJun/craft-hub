@@ -334,3 +334,39 @@ it('reports early fixture exits and completes cleanup without waiting for a seco
     await stopMigrationFixture(child)
   }
 })
+
+it('auto-excludes Electron GPU/extension caches and supports explicit exclusion and interrupted-run recovery options', async () => {
+  const { paths } = await fixture()
+  await mkdir(join(paths.sourceData, 'Extension State'))
+  await mkdir(join(paths.sourceData, 'GPUPersistentCache'))
+  await mkdir(join(paths.sourceData, 'build'))
+  await mkdir(join(paths.sourceData, 'runs'), { recursive: true })
+  await writeFile(join(paths.sourceData, 'runs/interrupted.json'), JSON.stringify({ id: 'interrupted', status: 'running', startedAt: '2026-08-25T09:24:38.973Z' }))
+
+  const blocked = await previewProfileMigration(paths)
+  expect(blocked.excluded).toEqual(expect.arrayContaining(['Extension State', 'GPUPersistentCache', 'build']))
+  expect(blocked.blockers).toContain('Unclassified runtime entry needs a migration policy: build')
+  expect(blocked.blockers).toContain('An unfinished operation needs recovery before migration: runs/interrupted.json')
+  expect(blocked.blockers.some(line => line.includes('Extension State') || line.includes('GPUPersistentCache'))).toBe(false)
+
+  await expect(previewProfileMigration(paths, { excludeEntries: ['../escape'] })).rejects.toThrow('Invalid migration exclusion entry')
+  await expect(previewProfileMigration(paths, { excludeEntries: ['projects.json'] })).rejects.toThrow('Invalid migration exclusion entry')
+
+  const options = { excludeEntries: ['build'], markUnfinishedInterrupted: true }
+  const review = await previewProfileMigration(paths, options)
+  expect(review.blockers).toEqual([])
+  expect(review.notices).toContain('Unfinished operation will be marked failed in migrated copy: runs/interrupted.json')
+  expect(review.options).toEqual(options)
+
+  await expect(applyProfileMigration(paths, review.revision, stopped)).rejects.toThrow('Migration review changed')
+  const receipt = await applyProfileMigration(paths, review.revision, stopped, undefined, options)
+  expect(receipt.phase).toBe('complete')
+
+  const migratedRun = JSON.parse(await readFile(join(paths.target, 'runtime/runs/interrupted.json'), 'utf8')) as { status: string, finishedAt?: string }
+  expect(migratedRun.status).toBe('failed')
+  expect(typeof migratedRun.finishedAt).toBe('string')
+  const sourceRun = JSON.parse(await readFile(join(paths.sourceData, 'runs/interrupted.json'), 'utf8')) as { status: string, finishedAt?: string }
+  expect(sourceRun.status).toBe('running')
+  expect(sourceRun.finishedAt).toBeUndefined()
+  expect((await applyProfileMigration(paths, review.revision, stopped, undefined, options)).alreadyApplied).toBe(true)
+})

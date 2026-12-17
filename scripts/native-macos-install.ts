@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
-export const nativeProductName = 'Craft Hub Prototype.app'
+export const nativeProductName = 'Craft Hub.app'
 
 export interface NativeApplicationProcess {
   pid: number

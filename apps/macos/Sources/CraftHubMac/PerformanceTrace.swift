@@ -26,7 +26,7 @@ enum PerformanceTrace {
     case instanceBlocked = "instance-blocked"
   }
   private static let logger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "dev.craft-hub.macos-prototype", category: "Performance")
+    subsystem: Bundle.main.bundleIdentifier ?? "com.yunyoujun.craft-hub", category: "Performance")
   private static let signposter = OSSignposter(logger: logger)
 
   static func mark(_ event: Event) {

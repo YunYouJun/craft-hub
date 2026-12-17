@@ -28,8 +28,8 @@ func refreshDock(bundle: String, backupDirectory: String) throws {
     changed = true
     let url = URL(fileURLWithPath: bundle, isDirectory: true)
     tile["file-data"] = ["_CFURLString": url.absoluteString, "_CFURLStringType": 15]
-    tile["file-label"] = "Craft Hub Prototype"
-    tile["bundle-identifier"] = "dev.craft-hub.macos-prototype"
+    tile["file-label"] = "Craft Hub"
+    tile["bundle-identifier"] = "com.yunyoujun.craft-hub"
     // A bookmark can follow the old app's inode into the backup directory after a rename.
     tile.removeValue(forKey: "book")
     tile.removeValue(forKey: "file-mod-date")
@@ -60,7 +60,9 @@ do {
   if arguments.count == 3, arguments[0] == "dock" {
     try refreshDock(bundle: arguments[1], backupDirectory: arguments[2])
   } else if arguments == ["list"] {
-    let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.craft-hub.macos-prototype")
+    let apps = ["com.yunyoujun.craft-hub", "dev.craft-hub.macos-prototype"].flatMap {
+      NSRunningApplication.runningApplications(withBundleIdentifier: $0)
+    }
     let data = try JSONEncoder().encode(apps.compactMap(identity))
     print(String(decoding: data, as: UTF8.self))
   } else if arguments.count == 4, arguments[0] == "quit",

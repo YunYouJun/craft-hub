@@ -39,14 +39,12 @@ export function xmlText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll('\'', '&apos;')
 }
 
-/** Public URL eligibility is a separate release decision; ordinary candidates never claim the public scheme. */
-export function nativeLinkPlist(config: ReturnType<typeof nativeReleaseConfiguration>, environment: NodeJS.ProcessEnv): string {
-  const enabled = environment.CRAFT_HUB_NATIVE_PUBLIC_LINKS === 'true'
-  if (enabled && !config.enabled)
-    throw new Error('Public-link handover requires an explicitly enabled signed native release')
+/** Primary native macOS builds claim both craft-hub and craft-hub-native; isolated candidates can opt out. */
+export function nativeLinkPlist(_config: ReturnType<typeof nativeReleaseConfiguration>, environment: NodeJS.ProcessEnv): string {
+  const enabled = environment.CRAFT_HUB_NATIVE_PUBLIC_LINKS !== 'false'
   return `<key>CraftHubPublicLinksEnabled</key><${enabled ? 'true' : 'false'}/>
 <key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLName</key><string>Craft Hub Native Candidate</string>
+<key>CFBundleURLName</key><string>Craft Hub</string>
 <key>CFBundleTypeRole</key><string>Viewer</string>
 <key>CFBundleURLSchemes</key><array><string>craft-hub-native</string>${enabled ? '<string>craft-hub</string>' : ''}</array>
 </dict></array>`
@@ -66,8 +64,9 @@ export function nativeUpdatePlist(config: ReturnType<typeof nativeReleaseConfigu
 }
 
 /** Sign nested Mach-O code and bundles from the inside out, preserving Sparkle helper entitlements. */
-export async function signNativeBundle(bundle: string, keychain?: string): Promise<void> {
-  let identity = '-'
+export async function signNativeBundle(bundle: string, options?: string | { keychain?: string, identity?: string }): Promise<void> {
+  const keychain = typeof options === 'string' ? options : options?.keychain
+  let identity = (typeof options === 'object' ? options.identity : undefined) ?? '-'
   if (keychain) {
     const { stdout } = await run('security', ['find-identity', '-v', '-p', 'codesigning', keychain])
     const matches = [...stdout.matchAll(/^\s*\d+\)\s+([0-9A-F]{40})\s+"Developer ID Application:/gm)]

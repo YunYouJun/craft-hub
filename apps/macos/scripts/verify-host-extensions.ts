@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 // Exercise trusted external registration through the exact packaged native routes and real process restarts.
 assert.equal(process.platform, 'darwin')
-const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
 await access(sidecar)
 const root = await realpath(await mkdtemp(join(tmpdir(), 'craft-hub-host-extension-acceptance-')))

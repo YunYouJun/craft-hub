@@ -78,7 +78,7 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
     ? new NativeCloudService({
         endpoint: process.env.CRAFT_HUB_CLOUD_ENDPOINT,
         webOrigin: process.env.CRAFT_HUB_CLOUD_ORIGIN,
-        callbackScheme: 'craft-hub-native',
+        callbackScheme: 'craft-hub',
         dataDir,
         platform: process.platform,
         runtime,

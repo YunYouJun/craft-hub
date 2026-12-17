@@ -13,18 +13,17 @@ const environment = {
 }
 
 describe('native release configuration', () => {
-  it('requires separate signed-release opt-in before declaring public URL eligibility', () => {
+  it('registers public craft-hub and craft-hub-native URL schemes by default and allows opting out', () => {
     const local = nativeReleaseConfiguration('0.0.1-alpha.5', 'arm64', {})
     const release = nativeReleaseConfiguration('0.0.1-alpha.5', 'arm64', environment)
     for (const config of [local, release]) {
+      expect(nativeLinkPlist(config, {})).toContain('<string>craft-hub</string>')
       expect(nativeLinkPlist(config, {})).toContain('<string>craft-hub-native</string>')
-      expect(nativeLinkPlist(config, {})).not.toContain('<string>craft-hub</string>')
-      expect(nativeLinkPlist(config, {})).toContain('<key>CraftHubPublicLinksEnabled</key><false/>')
+      expect(nativeLinkPlist(config, {})).toContain('<key>CraftHubPublicLinksEnabled</key><true/>')
+      expect(nativeLinkPlist(config, { CRAFT_HUB_NATIVE_PUBLIC_LINKS: 'false' })).toContain('<string>craft-hub-native</string>')
+      expect(nativeLinkPlist(config, { CRAFT_HUB_NATIVE_PUBLIC_LINKS: 'false' })).not.toContain('<string>craft-hub</string>')
+      expect(nativeLinkPlist(config, { CRAFT_HUB_NATIVE_PUBLIC_LINKS: 'false' })).toContain('<key>CraftHubPublicLinksEnabled</key><false/>')
     }
-    const handover = { CRAFT_HUB_NATIVE_PUBLIC_LINKS: 'true' }
-    expect(() => nativeLinkPlist(local, handover)).toThrow('signed native release')
-    expect(nativeLinkPlist(release, handover)).toContain('<string>craft-hub</string>')
-    expect(nativeLinkPlist(release, handover)).toContain('<key>CraftHubPublicLinksEnabled</key><true/>')
   })
 
   it('keeps local builds disabled even when release credentials exist', () => {

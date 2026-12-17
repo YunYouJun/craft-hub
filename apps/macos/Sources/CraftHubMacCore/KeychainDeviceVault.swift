@@ -14,7 +14,7 @@ public actor KeychainDeviceVault {
     let canonical = try ProfileLockLocation.canonical(profile)
     let origins = try [endpoint, webOrigin].map(Self.origin)
     let scope = String(decoding: try JSONEncoder().encode([canonical.path] + origins), as: UTF8.self)
-    service = "dev.craft-hub.macos-prototype.personal-cloud." + ProfileLockLocation.digest(scope)
+    service = "com.yunyoujun.craft-hub.personal-cloud." + ProfileLockLocation.digest(scope)
     self.keychain = keychain
   }
 

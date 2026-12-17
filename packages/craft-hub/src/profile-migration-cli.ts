@@ -26,8 +26,17 @@ function output(value: unknown): void {
 export function registerProfileMigrationCommands(cli: CAC): void {
   cli.command('profile:preflight <sourceData> <sourceConfig> <target>', 'Review an offline Electron-to-native profile copy without changing data')
     .option('--out <path>', 'Write a private, new review file containing paths and hashes')
-    .action(async (sourceData: string, sourceConfig: string, target: string, options: { out?: string }) => {
-      const result = await previewProfileMigration({ sourceData: resolve(sourceData), sourceConfig: resolve(sourceConfig), target: resolve(target) })
+    .option('--exclude <name>', 'Exclude an unclassified top-level source runtime entry (repeatable)')
+    .option('--mark-unfinished-interrupted', 'Mark unfinished runs/agent-tasks as failed in the migrated copy')
+    .action(async (sourceData: string, sourceConfig: string, target: string, options: { out?: string, exclude?: string | string[], markUnfinishedInterrupted?: boolean }) => {
+      const excludeEntries = options.exclude ? (Array.isArray(options.exclude) ? options.exclude : [options.exclude]) : undefined
+      const migrationOptions = excludeEntries?.length || options.markUnfinishedInterrupted
+        ? {
+            ...(excludeEntries?.length ? { excludeEntries } : {}),
+            ...(options.markUnfinishedInterrupted ? { markUnfinishedInterrupted: true } : {}),
+          }
+        : undefined
+      const result = await previewProfileMigration({ sourceData: resolve(sourceData), sourceConfig: resolve(sourceConfig), target: resolve(target) }, migrationOptions)
       if (options.out)
         await writeFile(resolve(options.out), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
       output(result)
@@ -39,7 +48,7 @@ export function registerProfileMigrationCommands(cli: CAC): void {
       const plan = JSON.parse(await readFile(resolve(review), 'utf8')) as ProfileMigrationPreview
       if (plan.version !== 1 || typeof plan.revision !== 'string')
         throw new Error('Unsupported migration review')
-      output(await applyProfileMigration(plan.paths, plan.revision, assertLegacyHostsStopped))
+      output(await applyProfileMigration(plan.paths, plan.revision, assertLegacyHostsStopped, undefined, plan.options))
     })
   cli.command('profile:rollback <transaction>', 'Preview rollback; with a reviewed revision, archive later native edits and restore the prior candidate')
     .option('--revision <hash>', 'Current candidate revision from rollback preview')

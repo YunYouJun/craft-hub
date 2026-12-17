@@ -23,7 +23,7 @@ if (!process.env.SPARKLE_PRIVATE_KEY_FILE)
 await run('pnpm', ['build:macos'], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
 
 const architecture = process.arch === 'arm64' ? 'arm64' : 'x64'
-const app = join(root, 'apps/macos/build/Craft Hub Prototype.app')
+const app = join(root, 'apps/macos/build/Craft Hub.app')
 const output = join(root, 'release/native', architecture)
 const staging = await mkdtemp(join(tmpdir(), 'craft-hub-native-release-'))
 const archiveName = `Craft-Hub-Native-${version}-macOS-${architecture}.zip`

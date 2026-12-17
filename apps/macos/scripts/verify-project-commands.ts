@@ -10,7 +10,7 @@ import { commandFixtureExecutions, prepareCommandFixture, withCommandFixtureSide
 
 // Exercise the exact packaged public APIs consumed by Swift without touching an installed App or real account.
 assert.equal(process.platform, 'darwin', 'Native command verification requires macOS')
-const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
+const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub.app', import.meta.url)))
 const evidence = resolve(process.argv[3] ?? fileURLToPath(new URL('../build/project-command-verification', import.meta.url)))
 await mkdir(evidence, { recursive: true })
 const root = await realpath(await mkdtemp(join(evidence, 'run-')))

@@ -13,11 +13,17 @@ import { parseJsoncDocument } from './user-config'
 
 /** Explicit local roots. Electron browser profiles are never migration sources. */
 export interface ProfileMigrationPaths { sourceData: string, sourceConfig: string, target: string }
+/** Options for excluding legacy runtime entries or resolving unfinished run/task records in the migrated copy. */
+export interface ProfileMigrationOptions {
+  excludeEntries?: string[]
+  markUnfinishedInterrupted?: boolean
+}
 interface Entry { path: string, kind: 'file' | 'directory' | 'symlink', bytes: number, mode: number, sha256?: string, link?: string }
 /** Review metadata contains filenames and hashes, never configuration contents or credentials. */
 export interface ProfileMigrationPreview {
   version: 1
   paths: ProfileMigrationPaths
+  options?: ProfileMigrationOptions
   revision: string
   sourceRevision: string
   targetRevision: string
@@ -94,7 +100,7 @@ const durable = new Set([
 const browserOrTransient = /^(?:Cache|Code Cache|GPUCache|Dawn.*Cache|GraphiteDawnCache|Crashpad|blob_storage|IndexedDB|Local Storage|Session Storage|Service Worker|Network|Cookies(?:-journal)?|Local State|Preferences|TransportSecurity|Trust Tokens(?:-journal)?|Network Persistent State|Shared Dictionary|shared_proto_db|Singleton.*|\.DS_Store|chrome_debug\.log|logs|desktop-update\.json|window-state\.json|codex-hook-.*|.*\.lock(?:\.sqlite(?:-journal)?)?)$/
 // Chromium owns these exact profile names and SQLite companions. The native WebKit profile must
 // start fresh; excluded browser state remains untouched at the source. See native-profile-migration.md.
-const chromiumStorage = /^(?:(?:DIPS|SharedStorage|declarative_performance_observer\.db)(?:-(?:journal|wal|shm))?|WebStorage|DevToolsActivePort)$/
+const chromiumStorage = /^(?:(?:DIPS|SharedStorage|declarative_performance_observer\.db)(?:-(?:journal|wal|shm))?|WebStorage|DevToolsActivePort|Extension State|GPUPersistentCache)$/
 // ImportantFileWriter uses .<bundle-id>.<basename>.<mkstemp six-character suffix> on macOS.
 // Only these two already-excluded network stores qualify; arbitrary hidden files/backups do not.
 const chromiumNetworkTemporary = /^\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\.(?:Network Persistent State|TransportSecurity)\.[A-Za-z0-9]{6}$/
@@ -224,14 +230,16 @@ async function copyEntries(root: string, destination: string, entries: Entry[]):
 }
 
 /** Inspect only: no runtime startup, plugin imports, trust changes, file writes or account requests. */
-export async function previewProfileMigration(input: ProfileMigrationPaths): Promise<ProfileMigrationPreview> {
+export async function previewProfileMigration(input: ProfileMigrationPaths, options?: ProfileMigrationOptions): Promise<ProfileMigrationPreview> {
   const paths = await normalize(input)
+  const normalizedOptions = normalizeOptions(options)
+  const explicitExclusions = new Set(normalizedOptions?.excludeEntries)
   if (!await exists(paths.sourceData))
     throw new Error('The source runtime data directory does not exist')
   const names = (await readdir(paths.sourceData)).sort()
   const excluded = names.filter(name => !durable.has(name))
   const blockers = excluded
-    .filter(name => name !== 'personal-cloud-device.json' && !browserOrTransient.test(name) && !chromiumStorage.test(name) && !chromiumNetworkTemporary.test(name))
+    .filter(name => name !== 'personal-cloud-device.json' && !browserOrTransient.test(name) && !chromiumStorage.test(name) && !chromiumNetworkTemporary.test(name) && !explicitExclusions.has(name))
     .map(name => `Unclassified runtime entry needs a migration policy: ${name}`)
   const notices = excluded.includes('personal-cloud-device.json') ? [personalCloudReauthNotice] : []
   for (const root of leasePaths(paths)) {
@@ -246,8 +254,12 @@ export async function previewProfileMigration(input: ProfileMigrationPaths): Pro
   ])
   for (const entry of runtime.filter(item => item.kind === 'file' && ((item.path.endsWith('.json') && !item.path.includes('/')) || /^(?:runs|agent-tasks)\/[^/]+\.json$/.test(item.path)))) {
     const value = parseJson((await bytes(join(paths.sourceData, entry.path))).toString('utf8'), entry.path)
-    if (/^(?:runs|agent-tasks)\//.test(entry.path) && ['running', 'queued', 'pending'].includes(value?.status))
-      blockers.push(`An unfinished operation needs recovery before migration: ${entry.path}`)
+    if (/^(?:runs|agent-tasks)\//.test(entry.path) && ['running', 'queued', 'pending'].includes(value?.status)) {
+      if (normalizedOptions?.markUnfinishedInterrupted)
+        notices.push(`Unfinished operation will be marked failed in migrated copy: ${entry.path}`)
+      else
+        blockers.push(`An unfinished operation needs recovery before migration: ${entry.path}`)
+    }
     if (entry.path === 'projects.json' && (!Array.isArray(value) || value.some(project => !project || typeof project.id !== 'string' || typeof project.path !== 'string' || !isAbsolute(project.path) || !['trusted', 'untrusted'].includes(project.trust))))
       blockers.push('The project registry is invalid; preserve and repair it before migration.')
   }
@@ -264,9 +276,54 @@ export async function previewProfileMigration(input: ProfileMigrationPaths): Pro
   const capture = target.find(entry => entry.path === 'native/capture-draft.json' && entry.kind === 'file')
   if (capture && parseJson((await bytes(join(paths.target, capture.path))).toString('utf8'), capture.path)?.requestID)
     blockers.push('Resolve the native capture retry identity before replacing its runtime profile.')
-  const sourceRevision = hash({ paths, runtime, config, excluded })
+  const sourceRevision = hash({ paths, runtime, config, excluded, ...(normalizedOptions ? { options: normalizedOptions } : {}) })
   const targetRevision = hash(target)
-  return { version: 1, paths, revision: hash({ sourceRevision, targetRevision, blockers, notices }), sourceRevision, targetRevision, runtime, config, target, excluded, blockers, notices, bytes: [...runtime, ...config, ...target].reduce((sum, entry) => sum + entry.bytes, 0) }
+  return {
+    version: 1,
+    paths,
+    ...(normalizedOptions ? { options: normalizedOptions } : {}),
+    revision: hash({ sourceRevision, targetRevision, blockers, notices }),
+    sourceRevision,
+    targetRevision,
+    runtime,
+    config,
+    target,
+    excluded,
+    blockers,
+    notices,
+    bytes: [...runtime, ...config, ...target].reduce((sum, entry) => sum + entry.bytes, 0),
+  }
+}
+
+function normalizeOptions(options?: ProfileMigrationOptions): ProfileMigrationOptions | undefined {
+  const excludeEntries = [...new Set(options?.excludeEntries ?? [])].sort()
+  for (const entry of excludeEntries) {
+    if (!entry || entry === '.' || entry === '..' || /[/\\\0]/.test(entry) || durable.has(entry))
+      throw new Error(`Invalid migration exclusion entry: ${entry}`)
+  }
+  const markUnfinishedInterrupted = options?.markUnfinishedInterrupted === true
+  if (!excludeEntries.length && !markUnfinishedInterrupted)
+    return undefined
+  return {
+    ...(excludeEntries.length ? { excludeEntries } : {}),
+    ...(markUnfinishedInterrupted ? { markUnfinishedInterrupted: true } : {}),
+  }
+}
+
+async function markUnfinishedOperationsFailed(runtimeDir: string, entries: Entry[]): Promise<void> {
+  const finishedAt = new Date().toISOString()
+  for (const entry of entries) {
+    if (entry.kind !== 'file' || !/^(?:runs|agent-tasks)\/[^/]+\.json$/.test(entry.path))
+      continue
+    const filePath = join(runtimeDir, entry.path)
+    const content = parseJson((await bytes(filePath)).toString('utf8'), entry.path)
+    if (!content || typeof content !== 'object' || Array.isArray(content) || !['running', 'queued', 'pending'].includes(content.status))
+      continue
+    const updated = { ...content, status: 'failed', finishedAt: content.finishedAt ?? finishedAt }
+    const temporary = `${filePath}.${randomUUID()}.tmp`
+    await writePrivate(temporary, `${JSON.stringify(updated, null, 2)}\n`, 0o600 | (entry.mode & 0o100))
+    await rename(temporary, filePath)
+  }
 }
 
 function leasePaths(paths: ProfileMigrationPaths): string[] {
@@ -298,11 +355,13 @@ async function installProfileCopy(transaction: string, journal: Journal, preview
   // Keep candidate-only Node installations, drafts and other native state; archive its old runtime/config separately.
   await copyEntries(paths.target, stage, preview.target.filter(entry => !['runtime', 'config', '.migration-receipt.json'].includes(entry.path.split('/')[0]!)))
   await relocatePlugins(join(stage, 'runtime/plugins.json'), paths.sourceData, join(paths.target, 'runtime'))
+  if (preview.options?.markUnfinishedInterrupted)
+    await markUnfinishedOperationsFailed(join(stage, 'runtime'), preview.runtime)
   await writePrivate(join(stage, '.migration-receipt.json'), `${JSON.stringify({ version: 1, revision, transaction })}\n`)
   await syncDirectory(join(transaction, 'source'))
   await syncDirectory(stage)
   journal.installedRevision = hash(await snapshot(stage))
-  const rechecked = await previewProfileMigration(paths)
+  const rechecked = await previewProfileMigration(paths, preview.options)
   if (rechecked.revision !== revision)
     throw new Error('Source or candidate changed while preparing the migration')
   await assertHostsStopped()
@@ -325,7 +384,7 @@ async function installProfileCopy(transaction: string, journal: Journal, preview
 }
 
 /** Copy a reviewed profile without modifying its source. The caller must also check older, non-cooperating hosts. */
-export async function applyProfileMigration(input: ProfileMigrationPaths, revision: string, assertHostsStopped: () => Promise<void>, onPhase?: (phase: Journal['phase']) => Promise<void>): Promise<ProfileMigrationReceipt> {
+export async function applyProfileMigration(input: ProfileMigrationPaths, revision: string, assertHostsStopped: () => Promise<void>, onPhase?: (phase: Journal['phase']) => Promise<void>, options?: ProfileMigrationOptions): Promise<ProfileMigrationReceipt> {
   const paths = await normalize(input)
   const lease = await acquireProfileLease(leasePaths(paths), 'migration')
   let transaction: string | undefined
@@ -342,7 +401,7 @@ export async function applyProfileMigration(input: ProfileMigrationPaths, revisi
         return { version: 1, transaction: receipt.transaction, phase: 'complete', alreadyApplied: true }
       }
     }
-    const preview = await previewProfileMigration(paths)
+    const preview = await previewProfileMigration(paths, options)
     if (preview.revision !== revision || preview.blockers.length)
       throw new Error('Migration review changed or has unresolved blockers; run preflight again')
     const id = randomUUID()
