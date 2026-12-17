@@ -492,10 +492,10 @@ final class NativeYunleAuthModel {
         errorMessage = snapError
       }
     }
-    if previousStatus != next.status || previousUID != next.uid || previousSessionID != next.sessionID
-      || (firstInitialization && next.status == .authenticated)
+    if firstInitialization || previousStatus != next.status || previousUID != next.uid
+      || previousSessionID != next.sessionID
     {
-      onAuthStateChanged?(firstInitialization && next.status == .authenticated, next.uid)
+      onAuthStateChanged?(firstInitialization, next.uid)
     }
   }
 

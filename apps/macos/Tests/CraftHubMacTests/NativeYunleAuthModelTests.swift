@@ -112,14 +112,6 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
     namespace: prodModel.config.storageNamespace)
 
   let prodSignals = AuthSignalWaiter()
-  prodModel.onAuthStateChanged = { isInitialRestore, uid in
-    prodSignals.record(isInitialRestore: isInitialRestore, uid: uid)
-  }
-  let testSignals = AuthSignalWaiter()
-  testModel.onAuthStateChanged = { isInitialRestore, uid in
-    testSignals.record(isInitialRestore: isInitialRestore, uid: uid)
-  }
-
   // Cold-start persisted retry identity for uid-prod-1 must survive observer startup (never wiped by a .guest replay).
   let startupStoreDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: startupStoreDir) }
@@ -145,6 +137,24 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
     }
   }
 
+  // Genuine guest cold start must also fire initial restore (uid: nil) and wipe any prior account's capture receipt/list.
+  let guestStore = CaptureDraftStore(url: startupStoreDir.appendingPathComponent("guest-draft.json"))
+  var staleGuestDoc = CaptureDocument()
+  staleGuestDoc.draft.listId = "list-stale-guest"
+  staleGuestDoc.receipt = "Stale guest receipt"
+  staleGuestDoc.ownerAccountID = "prior-account"
+  try guestStore.save(staleGuestDoc)
+  let guestRestoredOnStart = QuickCaptureModel(store: guestStore)
+  let testSignals = AuthSignalWaiter()
+  testModel.onAuthStateChanged = { isInitialRestore, uid in
+    testSignals.record(isInitialRestore: isInitialRestore, uid: uid)
+    if isInitialRestore {
+      guestRestoredOnStart.reconcileRestoredAccount(uid: uid)
+    } else {
+      guestRestoredOnStart.invalidateAccountState()
+    }
+  }
+
   prodModel.start()
   testModel.start()
   defer {
@@ -153,13 +163,19 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   }
 
   await prodSignals.wait(forCount: 1)
+  await testSignals.wait(forCount: 1)
   let prodStatus = await prodModel.makeBridge().status()
   let testStatus = await testModel.makeBridge().status()
   #expect(prodStatus.signedIn)
   #expect(prodStatus.uid == "uid-prod-1")
   #expect(prodStatus.sessionId == "sid-prod-1")
   #expect(!testStatus.signedIn)
-  #expect(testSignals.events.isEmpty)
+  #expect(testSignals.events.count == 1)
+  #expect(testSignals.events.first?.isInitialRestore == true)
+  #expect(testSignals.events.first?.uid == nil)
+  #expect(guestRestoredOnStart.document.receipt == nil)
+  #expect(guestRestoredOnStart.document.draft.listId == nil)
+  #expect(guestRestoredOnStart.visibleReceipt == nil)
   #expect(prodModel.snapshot.status == .authenticated)
   #expect(prodSignals.events.count == 1)
   #expect(prodSignals.events.first?.isInitialRestore == true)
@@ -411,16 +427,41 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(savingModel.document.receipt == nil)
   #expect(savingModel.document.draft.listId == nil)
 
-  // Persisted ownerless receipt is also cleared by QuickCapture.load() once a connected session is known.
+  // Persisted ownerless receipt stays hidden before load and is cleared by QuickCapture.load() once connected or disconnected.
   var orphanReceipt = CaptureDocument()
   orphanReceipt.draft.listId = "list-orphan"
   orphanReceipt.receipt = "Stale receipt"
   try store.save(orphanReceipt)
   let orphanLoadModel = QuickCaptureModel(store: store)
+  #expect(orphanLoadModel.visibleReceipt == nil)
   orphanLoadModel.connect(captureClient)
   await orphanLoadModel.load()
   #expect(orphanLoadModel.document.receipt == nil)
+  #expect(orphanLoadModel.visibleReceipt == nil)
   #expect(orphanLoadModel.document.ownerAccountID == "acc-a")
+
+  // Connected save reveals visibleReceipt only for the owning connected account; disconnected load clears it.
+  orphanLoadModel.document.text = "Owned item"
+  orphanLoadModel.document.draft.title = "Owned item"
+  orphanLoadModel.document.draft.listId = "list-a"
+  let ownedSaveTask = Task { await orphanLoadModel.save() }
+  await gate.waitUntilParked()
+  await gate.release()
+  await ownedSaveTask.value
+  #expect(orphanLoadModel.visibleReceipt != nil)
+
+  let offlineClient = RuntimeAPIClient(connection: connection) { request in
+    (
+      Data(#"{"connected":false}"#.utf8),
+      HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    )
+  }
+  orphanLoadModel.connect(offlineClient)
+  #expect(orphanLoadModel.visibleReceipt == nil)
+  await orphanLoadModel.load()
+  #expect(orphanLoadModel.document.receipt == nil)
+  #expect(orphanLoadModel.document.draft.listId == nil)
+  #expect(orphanLoadModel.visibleReceipt == nil)
 
   // 4. Account transition synchronously clears both WorkItemCompletionModel and open WorkItemQuickActionsModel sheets.
   let fixture = CompletionFixture()

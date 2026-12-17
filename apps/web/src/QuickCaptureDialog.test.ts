@@ -155,3 +155,54 @@ it('preserves keyboard submission, the edited draft and the open dialog while a 
   expect(composer.value).toBe('')
   wrapper.unmount()
 })
+
+it('clears previous account receipt and stale shared inbox selection when switching accounts or signing out', async () => {
+  localStorage.setItem('craft-hub-capture-lists', JSON.stringify({ 'acc-b': 'work' }))
+  let activeAccount: 'acc-a' | 'acc-b' | 'guest' = 'acc-a'
+  vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+    if (action === 'connection') {
+      if (activeAccount === 'guest')
+        return { connected: false }
+      return {
+        connected: true,
+        accountLabel: activeAccount === 'acc-a' ? 'Account A' : 'Account B',
+        session: { cacheKey: activeAccount },
+        capabilities: { create: true },
+      }
+    }
+    if (action === 'tasks') {
+      return {
+        items: [],
+        collections: activeAccount === 'acc-a'
+          ? [{ id: 'inbox', title: 'Inbox' }, { id: 'personal', title: 'Personal' }]
+          : [{ id: 'inbox', title: 'Inbox' }, { id: 'work', title: 'Work' }],
+      }
+    }
+    return { id: 'saved-a', title: 'From A' }
+  })
+
+  const wrapper = mount(QuickCaptureDialog, { props: { open: true }, global: { stubs } })
+  await flushPromises()
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('inbox')
+  await wrapper.find('textarea').setValue('Secret task from A')
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain('From A')
+
+  // Close, switch to Account B (which also has 'inbox'), and reopen: A's receipt clears and B's preferred 'work' list is selected.
+  await wrapper.setProps({ open: false })
+  activeAccount = 'acc-b'
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('From A')
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('work')
+
+  // Disconnecting also clears connection-owned state cleanly.
+  await wrapper.setProps({ open: false })
+  activeAccount = 'guest'
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('From A')
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('')
+  wrapper.unmount()
+})

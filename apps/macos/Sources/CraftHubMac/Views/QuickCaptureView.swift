@@ -130,7 +130,7 @@ struct QuickCaptureView: View {
           Button(text.copy("保留原文件并重建草稿", "Keep original file and rebuild draft")) { model.recoverDraft() }
         }
         if let error = model.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-        if let receipt = model.document.receipt { Text(receipt).foregroundStyle(.green).textSelection(.enabled) }
+        if let receipt = model.visibleReceipt { Text(receipt).foregroundStyle(.green).textSelection(.enabled) }
       }.font(.caption).fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
       HStack {

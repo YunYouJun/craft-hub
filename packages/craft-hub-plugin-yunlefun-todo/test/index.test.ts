@@ -136,7 +136,11 @@ it('paginates without narrowing cursors, applies tombstones and discards the old
   expect(String(remote.mock.calls[6]?.[0])).toContain(`cursor=${position}`)
   remote.mockResolvedValueOnce(serverPage('9007199254740995', [{ ...task, version: 2, deletedAt: updatedAt, value: null }]))
   expect((await provider.workItems!.list(context, {})).items).toEqual([])
-  await connect({ method: 'disconnect' })
+  const disconnectMethod = account.forms?.[0]?.id ?? ''
+  expect(disconnectMethod.startsWith('disconnect:')).toBe(true)
+  await expect(connect({ method: 'disconnect' })).rejects.toThrow(/source account changed/)
+  expect(vault.clear).not.toHaveBeenCalled()
+  await connect({ method: disconnectMethod })
   expect(vault.clear).toHaveBeenCalledOnce()
   await login('owner-2')
   await expect(provider.workItems!.list(context, { captureAccountKey: account.session!.cacheKey })).rejects.toThrow('account changed')
@@ -375,33 +379,44 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   const disconnectMethodTwo = reauthedStatus.forms?.[0]?.id ?? ''
   expect(disconnectMethodTwo.startsWith('disconnect:')).toBe(true)
 
-  // Bound disconnect rejects if native account switches mid-disconnect without signing out the new account.
+  // Live-token mismatch: switching UID before submission rejects without calling signOut.
+  uid = 'uid-owner-3'
+  sessionId = 'sid-owner-3'
+  const callsBeforeLiveUidSwitch = hostAuth.signOut.mock.calls.length
+  await expect(provider.connection!.update(context, { method: disconnectMethodTwo })).rejects.toThrow(/source account changed/)
+  expect(hostAuth.signOut.mock.calls.length).toBe(callsBeforeLiveUidSwitch)
+
+  // Live-token mismatch on same UID with rotated sessionId also rejects without calling signOut.
+  const statusThreeInitial = await provider.connectionStatus(context)
+  const disconnectMethodThreeInitial = statusThreeInitial.forms?.[0]?.id ?? ''
+  expect(disconnectMethodThreeInitial.startsWith('disconnect:')).toBe(true)
+  sessionId = 'sid-owner-3-rotated'
+  await expect(provider.connection!.update(context, { method: disconnectMethodThreeInitial })).rejects.toThrow(/source account changed/)
+  await expect(provider.connection!.update(context, { method: 'disconnect' })).rejects.toThrow(/source account changed/)
+  expect(hostAuth.signOut.mock.calls.length).toBe(callsBeforeLiveUidSwitch)
+
+  // Bound disconnect also rejects if native account switches mid-disconnect inside signOut without clearing the new account.
+  const statusThreeRotated = await provider.connectionStatus(context)
+  const disconnectMethodThreeRotated = statusThreeRotated.forms?.[0]?.id ?? ''
   hostAuth.signOut.mockImplementationOnce(async () => {
-    uid = 'uid-owner-3'
-    sessionId = 'sid-owner-3'
+    sessionId = 'sid-owner-3-final'
     throw new YunleTodoHostAuthError('accountChanged')
   })
-  await expect(provider.connection!.update(context, { method: disconnectMethodTwo })).rejects.toThrow(/source account changed/)
-  const statusThree = await provider.connectionStatus(context)
-  expect(statusThree.connected).toBe(true)
-
-  // Submitting Account 2's stale disconnect token (or an unreviewed bare 'disconnect') while Account 3 is active fails without signing out Account 3.
-  const signOutCallsBeforeStale = hostAuth.signOut.mock.calls.length
-  await expect(provider.connection!.update(context, { method: disconnectMethodTwo })).rejects.toThrow(/source account changed/)
-  await expect(provider.connection!.update(context, { method: 'disconnect' })).rejects.toThrow(/source account changed/)
-  expect(hostAuth.signOut.mock.calls.length).toBe(signOutCallsBeforeStale)
+  await expect(provider.connection!.update(context, { method: disconnectMethodThreeRotated })).rejects.toThrow(/source account changed/)
+  const statusThreeFinal = await provider.connectionStatus(context)
+  expect(statusThreeFinal.connected).toBe(true)
 
   // Failed sign-out propagates error and retains signed-in state; succeeding sign-out passes expected identity and clears cleanly.
-  const disconnectMethodThree = statusThree.forms?.[0]?.id ?? ''
-  expect(disconnectMethodThree.startsWith('disconnect:')).toBe(true)
-  expect(disconnectMethodThree).not.toBe(disconnectMethodTwo)
+  const disconnectMethodThreeFinal = statusThreeFinal.forms?.[0]?.id ?? ''
+  expect(disconnectMethodThreeFinal.startsWith('disconnect:')).toBe(true)
+  expect(disconnectMethodThreeFinal).not.toBe(disconnectMethodTwo)
   failNextSignOut = true
-  await expect(provider.connection!.update(context, { method: disconnectMethodThree })).rejects.toThrow()
+  await expect(provider.connection!.update(context, { method: disconnectMethodThreeFinal })).rejects.toThrow()
   const stillConnected = await provider.connectionStatus(context)
   expect(stillConnected.connected).toBe(true)
 
-  const afterDisconnect = await provider.connection!.update(context, { method: disconnectMethodThree })
-  expect(hostAuth.signOut).toHaveBeenLastCalledWith({ expectedUID: 'uid-owner-3', expectedSessionId: 'sid-owner-3' })
+  const afterDisconnect = await provider.connection!.update(context, { method: disconnectMethodThreeFinal })
+  expect(hostAuth.signOut).toHaveBeenLastCalledWith({ expectedUID: 'uid-owner-3', expectedSessionId: 'sid-owner-3-final' })
   expect(afterDisconnect).toMatchObject({ connected: false, forms: [] })
   expect(vault.load).not.toHaveBeenCalled()
   expect(vault.save).not.toHaveBeenCalled()

@@ -36,6 +36,15 @@ final class QuickCaptureModel {
       && !document.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && lists.contains { $0.id == document.draft.listId } && persistenceError == nil
   }
+  /// Only exposes a completion receipt while connected to the account that owns it.
+  var visibleReceipt: String? {
+    guard connection?.connected == true,
+      let account = connection?.session?.cacheKey,
+      let owner = document.effectiveOwnerAccountID,
+      owner == account
+    else { return nil }
+    return document.receipt
+  }
   init(store: CaptureDraftStore? = nil) {
     let url = NativeStorage.directory.appendingPathComponent("native/capture-draft.json")
     self.store = store ?? CaptureDraftStore(url: url)
@@ -231,6 +240,10 @@ final class QuickCaptureModel {
             lists.first { $0.id == document.preferredLists[account] }?.id
             ?? lists.first { ["Tasks", "任务", "Inbox", "收件箱"].contains($0.title) }?.id ?? lists.first?.id
         }
+      } else if document.requestID == nil && document.fingerprint == nil {
+        document.draft.listId = nil
+        document.receipt = nil
+        document.ownerAccountID = nil
       }
       let available = (try? await client.assistantStatus().available) ?? false
       guard version == connectionRevision, self.client === client else { return }

@@ -69,6 +69,7 @@ public protocol NativeYunleAuthProvider: Sendable {
 public enum NativeYunleAuthNamespace {
   public static let officialTodoResource = "https://todo-api.yunle.fun"
 
+  /// Normalizes already-valid issuer URLs identically to `YunleAuth` (`OAuthProtocol.normalizeIssuerURL`); scheme and query validation remain with the SDK.
   public static func normalizeIssuerURL(_ raw: String) -> String {
     raw.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)

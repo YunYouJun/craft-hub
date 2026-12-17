@@ -89,6 +89,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   const client = createTodoClient(options.fetch ?? fetch)
   const deviceId = randomUUID()
   let credential: TodoCredential | undefined
+  let credentialSessionId: string | undefined
   let hostAccount: HostAccount | undefined
   let hostReauthRequired = false
   let rejectedSession: { uid: string, sessionId: string } | undefined
@@ -107,7 +108,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   function currentAccount(): { uid: string, sessionId?: string, label: string } | undefined {
     if (hostAuth)
       return hostAccount
-    return credential ? { uid: credential.uid, label: credential.label } : undefined
+    return credential ? { uid: credential.uid, sessionId: credentialSessionId, label: credential.label } : undefined
   }
 
   function resetSyncState(): void {
@@ -169,6 +170,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       }
       else if (!loaded) {
         credential = await vault.load()
+        credentialSessionId = credential ? randomUUID() : undefined
         loaded = true
       }
       return operation()
@@ -194,7 +196,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   }
 
   function disconnectMethodFor(account: { uid: string, sessionId?: string }): string {
-    if (!hostAuth || !account.sessionId)
+    if (!account.sessionId)
       return 'disconnect'
     const token = createHash('sha256')
       .update(`${disconnectNonce}:${account.uid}:${account.sessionId}`)
@@ -235,12 +237,15 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     }
     await vault.clear()
     credential = undefined
+    credentialSessionId = undefined
     access = undefined
     resetSyncState()
   }
 
   async function remember(session: TodoCredential, token: string, expiresIn: number): Promise<string> {
     await vault.save(session)
+    if (!credential || credential.uid !== session.uid || !credentialSessionId)
+      credentialSessionId = randomUUID()
     credential = session
     access = { token, expiresAt: Date.now() + expiresIn * 1000 }
     return token
@@ -400,35 +405,31 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     if (!context.confirmed)
       throw new Error('Confirm the connection action on the local host.')
     const method = typeof input.method === 'string' ? input.method : ''
-    if (hostAuth) {
-      if (method === 'disconnect' || method.startsWith('disconnect:')) {
-        const token = method.startsWith('disconnect:') ? method.slice('disconnect:'.length) : ''
-        const reviewedTarget = token ? disconnectTargets.get(token) : undefined
-        if (!reviewedTarget)
-          throw new Error('The source account changed. Refresh before continuing.')
-        const currentTarget = hostAccount ?? rejectedSession
-        if (!currentTarget || currentTarget.uid !== reviewedTarget.uid || currentTarget.sessionId !== reviewedTarget.sessionId) {
-          disconnectTargets.delete(token)
-          throw new Error('The source account changed. Refresh before continuing.')
-        }
-        try {
-          await clearAccount(reviewedTarget)
-        }
-        catch (error) {
-          if (error instanceof Error && error.message === 'The source account changed. Refresh before continuing.')
-            disconnectTargets.delete(token)
-          throw error
-        }
+    if (method === 'disconnect' || method.startsWith('disconnect:')) {
+      const token = method.startsWith('disconnect:') ? method.slice('disconnect:'.length) : ''
+      const reviewedTarget = token ? disconnectTargets.get(token) : undefined
+      if (!reviewedTarget)
+        throw new Error('The source account changed. Refresh before continuing.')
+      const currentTarget = hostAuth
+        ? (hostAccount ?? rejectedSession)
+        : (credential && credentialSessionId ? { uid: credential.uid, sessionId: credentialSessionId } : undefined)
+      if (!currentTarget || currentTarget.uid !== reviewedTarget.uid || currentTarget.sessionId !== reviewedTarget.sessionId) {
         disconnectTargets.delete(token)
-        return connection(context)
+        throw new Error('The source account changed. Refresh before continuing.')
       }
-      throw new Error('Sign in with YunLeFun in Settings → YunLeFun Account or Quick Capture.')
-    }
-    const account = currentAccount()
-    if (method === 'disconnect' && account) {
-      await clearAccount()
+      try {
+        await clearAccount(reviewedTarget)
+      }
+      catch (error) {
+        if (error instanceof Error && error.message === 'The source account changed. Refresh before continuing.')
+          disconnectTargets.delete(token)
+        throw error
+      }
+      disconnectTargets.delete(token)
       return connection(context)
     }
+    if (hostAuth)
+      throw new Error('Sign in with YunLeFun in Settings → YunLeFun Account or Quick Capture.')
     if (credential)
       throw new Error('Disconnect the current account before signing in again.')
     if (input.method === 'reset') {
