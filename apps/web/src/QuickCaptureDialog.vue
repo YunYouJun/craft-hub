@@ -93,22 +93,30 @@ async function load(): Promise<void> {
       const page = await api.invokeIntegrationAction<IntegrationEntityPage>('yunlefun-todo', 'tasks', { locale: locale.value, captureAccountKey: account })
       if (version !== generation) return
       lists.value = page.collections ?? []
-      const parsed = parseQuickCapture(text.value, lists.value)
-      if (parsed.listId) {
-        // Newly loaded lists can resolve a typed hashtag, while reviewed fields keep their edits.
-        if (draft.value.title === previewFields.title) {
-          draft.value.title = parsed.title
-          previewFields.title = parsed.title
-        }
-        if (draft.value.listId === previewFields.listId) {
-          draft.value.listId = parsed.listId
-          previewFields.listId = parsed.listId
+      const retryListId = pendingAttempt?.accountId === account
+        ? lists.value.find(list => list.id === pendingAttempt.listId)?.id
+        : undefined
+      if (retryListId && !lists.value.some(list => list.id === draft.value.listId)) {
+        draft.value.listId = retryListId
+        previewFields.listId = retryListId
+      }
+      else {
+        const parsed = parseQuickCapture(text.value, lists.value)
+        if (parsed.listId) {
+          // Newly loaded lists can resolve a typed hashtag, while reviewed fields keep their edits.
+          if (draft.value.title === previewFields.title) {
+            draft.value.title = parsed.title
+            previewFields.title = parsed.title
+          }
+          if (draft.value.listId === previewFields.listId) {
+            draft.value.listId = parsed.listId
+            previewFields.listId = parsed.listId
+          }
         }
       }
       const preferred = preferredLists.value[account]
       if (!lists.value.some(list => list.id === draft.value.listId)) {
-        const retryListId = pendingAttempt?.accountId === account ? pendingAttempt.listId : undefined
-        draft.value.listId = lists.value.find(list => list.id === retryListId)?.id
+        draft.value.listId = retryListId
           ?? lists.value.find(list => list.id === preferred)?.id
           ?? lists.value.find(list => /^(任务|Tasks|收件箱|Inbox)$/i.test(list.title))?.id
           ?? lists.value[0]?.id

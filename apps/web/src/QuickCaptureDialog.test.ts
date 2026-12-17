@@ -229,6 +229,98 @@ it('clears previous account receipt and stale shared inbox selection when switch
   wrapper.unmount()
 })
 
+it('clears an active visible receipt independently on connection error or disconnect across same-account reconnect', async () => {
+  for (const mode of ['error', 'guest'] as const) {
+    localStorage.clear()
+    let nextConnection: 'ok' | 'error' | 'guest' = 'ok'
+    vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+      if (action === 'connection') {
+        if (nextConnection === 'error')
+          throw new Error('network down')
+        if (nextConnection === 'guest')
+          return { connected: false }
+        return { connected: true, accountLabel: 'Account A', session: { cacheKey: 'acc-a' }, capabilities: { create: true } }
+      }
+      if (action === 'tasks')
+        return { items: [], collections: [{ id: 'inbox', title: 'Inbox' }] }
+      return { id: `saved-${mode}`, title: 'Active receipt item' }
+    })
+
+    const wrapper = mount(QuickCaptureDialog, { props: { open: true }, global: { stubs } })
+    await flushPromises()
+    await wrapper.find('textarea').setValue('Active receipt item')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Active receipt item')
+
+    nextConnection = mode
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Active receipt item')
+    if (mode === 'error')
+      expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    else
+      expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('')
+
+    nextConnection = 'ok'
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Active receipt item')
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  }
+})
+
+it('preserves pending capture retry destination over hashtag resolution across disconnect and reconnect', async () => {
+  localStorage.setItem('craft-hub-capture-lists', JSON.stringify({ 'acc-a': 'work' }))
+  let status: 'acc-a' | 'guest' = 'acc-a'
+  let failSave = true
+  const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+    if (action === 'connection') {
+      if (status === 'guest')
+        return { connected: false }
+      return { connected: true, accountLabel: 'Account A', session: { cacheKey: 'acc-a' }, capabilities: { create: true } }
+    }
+    if (action === 'tasks')
+      return { items: [], collections: [{ id: 'inbox', title: 'Inbox' }, { id: 'personal', title: 'Personal' }, { id: 'work', title: 'Work' }] }
+    if (failSave) {
+      failSave = false
+      throw new Error('Timeout')
+    }
+    return { id: 'retried-hashtag-1', title: 'Retry personal note' }
+  })
+
+  const wrapper = mount(QuickCaptureDialog, { props: { open: true }, global: { stubs } })
+  await flushPromises()
+  await wrapper.find('textarea').setValue('Retry personal note #Work')
+  await wrapper.find('select').setValue('personal')
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+  const firstRequestId = invoke.mock.calls.find(call => call[1] === 'create')?.[2]?.requestId
+  expect(firstRequestId).toBeTruthy()
+
+  status = 'guest'
+  await wrapper.setProps({ open: false })
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('')
+
+  status = 'acc-a'
+  await wrapper.setProps({ open: false })
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+  expect(wrapper.find<HTMLSelectElement>('select').element.value).toBe('personal')
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+  const createCalls = invoke.mock.calls.filter(call => call[1] === 'create')
+  expect(createCalls).toHaveLength(2)
+  expect(createCalls[1]![2]!).toMatchObject({ listId: 'personal', requestId: firstRequestId })
+  expect(wrapper.text()).toContain('Retry personal note')
+  wrapper.unmount()
+})
+
 it('restores a pending capture retry destination across temporary disconnect and same-account reconnect', async () => {
   localStorage.setItem('craft-hub-capture-lists', JSON.stringify({ 'acc-a': 'work' }))
   let status: 'acc-a' | 'guest' = 'acc-a'
