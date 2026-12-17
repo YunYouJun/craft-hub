@@ -1,5 +1,7 @@
 # ADR 0015: Use an on-demand shared runtime for cloud capture
 
+Update, 2026-12-17: Electron-primary and Augma-companion assumptions are superseded by [ADR 0017](0017-macos-native-primary-host-and-on-demand-runtime.md); the on-demand lease, single writable owner, and durable write semantics remain the architectural foundation for `apps/macos` residency, while `apps/runtime-macos` stays available as an optional multi-client XPC broker.
+
 Date: 2026-11-04. Status: architecture accepted by the maintainer; P0/P1 has a fixture-only implementation. Production client switching, shared login and real Xiaomi Cloud writes remain pending. The target product split uses Electron as the primary desktop interface and Augma as an optional native companion. Cloud capture must work while Electron is fully quit; a cached summary is an offline view rather than the execution backend.
 
 One Shared Runtime owns the writable local data scope, plugin implementations, Provider Connections, confirmations and durable Capture Attempts. Both clients connect to it; neither starts another in-process runtime against that scope. On macOS, a user-level, launch-on-demand Runtime Broker starts one packaged Node worker, authenticates clients and mediates native credential access. A separate, short-lived native account UI reuses the existing isolated login implementation. Augma owns its editable draft and presentation, not another Xiaomi login or transport implementation. Existing profile, credential and backup isolation remains in force.

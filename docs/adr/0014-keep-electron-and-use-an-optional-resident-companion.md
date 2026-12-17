@@ -1,5 +1,7 @@
 # ADR 0014: Keep Electron and use an optional resident companion
 
+Update, 2026-12-17: Superseded by [ADR 0017](0017-macos-native-primary-host-and-on-demand-runtime.md), which promotes `apps/macos` to the primary macOS host with on-demand runtime residency, schedules Electron retirement, and retires the Augma `Today Summary` companion export. Historical context below is preserved for reference.
+
 Update, 2026-11-04: [ADR 0015](0015-use-an-on-demand-shared-runtime-for-cloud-capture.md) accepts on-demand shared execution so cloud capture can work while Electron is fully quit. The primary-host/product split here remains; the following snapshot-only lifecycle describes the implemented first version, not the final cloud-capture target.
 
 Date: 2026-11-04. Status: accepted by the maintainer. Electron remains the primary desktop host and Vue owns the business pages. This supersedes the independent macOS primary-host direction in ADR 0012 and the macOS host/page convergence queue in ADR 0013. Preserve the existing native candidate, profiles, credentials, drafts and acceptance evidence; no profile or public-link migration is implied.
