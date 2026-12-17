@@ -1,0 +1,84 @@
+import SwiftUI
+import YunleAuth
+
+struct NativeYunleAccountSettings: View {
+  @Bindable var model: NativeYunleAuthModel
+  @State private var confirmSignOut = false
+  private var text: L10n { .text }
+
+  var body: some View {
+    Section(text.copy("云乐坊账号", "YunLeFun Account")) {
+      LabeledContent(text.copy("登录状态", "Status"), value: statusTitle)
+      if let displayName = model.snapshot.displayName, !displayName.isEmpty {
+        LabeledContent(text.copy("账号", "Account"), value: displayName).textSelection(.enabled)
+      }
+      if let uid = model.snapshot.uid, !uid.isEmpty {
+        LabeledContent("UID", value: uid).font(.caption.monospaced()).textSelection(.enabled)
+      }
+      LabeledContent("Client ID", value: model.config.clientID).font(.caption.monospaced()).textSelection(.enabled)
+      if let error = model.errorMessage, !error.isEmpty {
+        NativeErrorView(message: error)
+      }
+      Text(
+        text.copy(
+          "通过云乐坊官方 OAuth 2.1 + PKCE 原生授权登录，令牌保存在 macOS 钥匙串中，用于云待办同步与快速记录。",
+          "Signs in with YunLeFun OAuth 2.1 + PKCE via system browser session; tokens are stored in macOS Keychain for YunLeFun To-Do sync and Quick Capture."
+        )
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      HStack {
+        if model.isBusy || model.snapshot.busy {
+          ProgressView().controlSize(.small)
+        }
+        switch model.snapshot.status {
+        case .guest:
+          Button(text.copy("登录云乐坊账号…", "Sign in with YunLeFun…")) {
+            Task { await model.signIn(mode: .standard) }
+          }
+        case .reauthRequired:
+          Button(text.copy("重新授权云乐坊账号…", "Re-sign in with YunLeFun…")) {
+            Task { await model.signIn(mode: .standard) }
+          }
+          Button(text.copy("退出登录…", "Sign Out…")) {
+            confirmSignOut = true
+          }
+        case .authenticated:
+          Button(text.copy("切换账号…", "Switch Account…")) {
+            Task { await model.signIn(mode: .switchAccount) }
+          }
+          Button(text.copy("退出登录…", "Sign Out…")) {
+            confirmSignOut = true
+          }
+        }
+      }
+      .disabled(model.isBusy || model.snapshot.busy)
+    }
+    .confirmationDialog(
+      text.copy("退出云乐坊账号？", "Sign out of YunLeFun Account?"),
+      isPresented: $confirmSignOut,
+      titleVisibility: .visible
+    ) {
+      Button(text.copy("退出登录", "Sign Out"), role: .destructive) {
+        Task { await model.signOut() }
+      }
+    } message: {
+      Text(
+        text.copy(
+          "将清除本机钥匙串中的云乐坊授权令牌并断开云待办同步；重新登录后即可恢复。",
+          "Clears the YunLeFun OAuth session from macOS Keychain and disconnects YunLeFun To-Do sync until you sign in again."
+        ))
+    }
+  }
+
+  private var statusTitle: String {
+    switch model.snapshot.status {
+    case .guest:
+      return text.copy("未登录", "Signed Out")
+    case .authenticated:
+      return text.copy("已登录", "Signed In")
+    case .reauthRequired:
+      return text.copy("需要重新登录", "Re-authentication Required")
+    }
+  }
+}

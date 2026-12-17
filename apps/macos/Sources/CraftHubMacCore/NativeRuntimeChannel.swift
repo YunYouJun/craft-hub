@@ -78,9 +78,12 @@ public final class NativeRuntimeChannel: @unchecked Sendable {
   private let writer: NativePipeWriter
   private let failed: @Sendable () -> Void
 
-  public init(input: FileHandle, vault: KeychainDeviceVault?, failed: @escaping @Sendable () -> Void) throws {
+  public init(
+    input: FileHandle, vault: KeychainDeviceVault?, yunleAuth: (any NativeYunleAuthProvider)? = nil,
+    failed: @escaping @Sendable () -> Void
+  ) throws {
     writer = try NativePipeWriter(handle: input)
-    server = NativeVaultServer(vault: vault)
+    server = NativeVaultServer(vault: vault, yunleAuth: yunleAuth)
     self.failed = failed
   }
 

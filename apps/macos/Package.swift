@@ -12,6 +12,7 @@ let package = Package(
   dependencies: [
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
     .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.19.0"),
+    .package(url: "https://github.com/YunLeFun/ylf.git", revision: "933d3e0ac7953fa5a70c75cdb8914cba7f5bbe27"),
   ],
   targets: [
     .target(name: "CraftHubMacCore", swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -20,6 +21,8 @@ let package = Package(
       dependencies: [
         "CraftHubMacCore", .product(name: "Sparkle", package: "Sparkle"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
+        .product(name: "YunleAuth", package: "ylf"),
+        .product(name: "YunleAuthBrowser", package: "ylf"),
       ],
       resources: [
         .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"),
@@ -30,7 +33,10 @@ let package = Package(
       name: "CraftHubMacCoreTests", dependencies: ["CraftHubMacCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
     .testTarget(
       name: "CraftHubMacTests",
-      dependencies: ["CraftHubMac", "CraftHubMacCore", .product(name: "SwiftTerm", package: "SwiftTerm")],
+      dependencies: [
+        "CraftHubMac", "CraftHubMacCore", .product(name: "SwiftTerm", package: "SwiftTerm"),
+        .product(name: "YunleAuth", package: "ylf"),
+      ],
       swiftSettings: [.swiftLanguageMode(.v5)]),
   ]
 )

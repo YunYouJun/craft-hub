@@ -10,6 +10,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
   private let workbench: WorkbenchModel
   var showMainWindow: () -> Void = {}
   var onSurfaceOpened: () -> Void = {}
+  var signInYunleFun: (() -> Void)?
   private var palettePanel: NSPanel?
   private var capturePanel: NSPanel?
   private var hotKey: EventHotKeyRef?
@@ -49,6 +50,15 @@ final class NativePanels: NSObject, NSWindowDelegate {
             self?.capturePanel?.close()
             self?.showMainWindow()
             self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
+          },
+          signInYunleFun: { [weak self] in
+            if let signIn = self?.signInYunleFun {
+              signIn()
+            } else {
+              self?.capturePanel?.close()
+              self?.showMainWindow()
+              self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
+            }
           }))
     }
     capture.opened()

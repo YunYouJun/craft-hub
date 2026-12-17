@@ -1,5 +1,5 @@
 {
-  "originHash" : "d8d79a6900784e86fbe8257cf35ce056748aba23756603dff39b38bde80bf57b",
+  "originHash" : "dcd22231bdaf473b3982a300254eb69bac2165025c79df835f9197d70f5cc98f",
   "pins" : [
     {
       "identity" : "sparkle",
@@ -26,6 +26,14 @@
       "state" : {
         "revision" : "464df5207fc2432e16c9a23abe538187196daf5f",
         "version" : "1.19.0"
+      }
+    },
+    {
+      "identity" : "ylf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/YunLeFun/ylf.git",
+      "state" : {
+        "revision" : "933d3e0ac7953fa5a70c75cdb8914cba7f5bbe27"
       }
     }
   ],

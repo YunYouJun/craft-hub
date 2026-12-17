@@ -18,6 +18,9 @@ public struct NativeVaultRequest: Sendable {
     case load, create
     case register(CloudDeviceIdentity, String)
     case clear(CloudDeviceIdentity)
+    case yunleAuthStatus
+    case yunleAuthToken(forceRefresh: Bool)
+    case yunleAuthSignOut
   }
   public let id: String
   public let operation: Operation
@@ -47,6 +50,22 @@ public struct NativeVaultRequest: Sendable {
       case "vault.clear":
         guard Set(payload.keys) == ["expected"] else { throw NativeHostChannelError.invalidFrame }
         operation = .clear(try Self.identity(payload["expected"]))
+      case "yunleAuth.status":
+        guard payload.isEmpty else { throw NativeHostChannelError.invalidFrame }
+        operation = .yunleAuthStatus
+      case "yunleAuth.token":
+        guard Set(payload.keys).isSubset(of: ["forceRefresh"]) else { throw NativeHostChannelError.invalidFrame }
+        var forceRefresh = false
+        if let rawFlag = payload["forceRefresh"] {
+          guard let flag = rawFlag as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+            throw NativeHostChannelError.invalidFrame
+          }
+          forceRefresh = flag.boolValue
+        }
+        operation = .yunleAuthToken(forceRefresh: forceRefresh)
+      case "yunleAuth.signOut":
+        guard payload.isEmpty else { throw NativeHostChannelError.invalidFrame }
+        operation = .yunleAuthSignOut
       default: throw NativeHostChannelError.invalidFrame
       }
     } catch { throw NativeHostChannelError.invalidFrame }
@@ -110,12 +129,16 @@ public struct NativeHostOutputDecoder: Sendable {
 /// Handles one sidecar generation. Closing it discards pending replies; failed mutations must be re-read.
 public actor NativeVaultServer {
   private let vault: KeychainDeviceVault?
+  private let yunleAuth: (any NativeYunleAuthProvider)?
   private var closed = false
   private var pending = Set<String>()
   private var recent: [String] = []
   private var closeWaiters: [CheckedContinuation<Void, Never>] = []
 
-  public init(vault: KeychainDeviceVault?) { self.vault = vault }
+  public init(vault: KeychainDeviceVault?, yunleAuth: (any NativeYunleAuthProvider)? = nil) {
+    self.vault = vault
+    self.yunleAuth = yunleAuth
+  }
 
   public func close() async {
     closed = true
@@ -138,32 +161,69 @@ public actor NativeVaultServer {
       }
     }
     var response: [String: Any] = ["hostBridge": 1, "id": request.id]
-    if let vault {
-      do {
-        let identity: CloudDeviceIdentity?
-        switch request.operation {
-        case .load: identity = try await vault.load()
-        case .create: identity = try await vault.loadOrCreate()
-        case .register(let expected, let deviceId):
-          identity = try await vault.register(expected: expected, deviceId: deviceId)
-        case .clear(let expected):
-          try await vault.clear(expected: expected)
-          identity = nil
+    switch request.operation {
+    case .load, .create, .register, .clear:
+      if let vault {
+        do {
+          let identity: CloudDeviceIdentity?
+          switch request.operation {
+          case .load: identity = try await vault.load()
+          case .create: identity = try await vault.loadOrCreate()
+          case .register(let expected, let deviceId):
+            identity = try await vault.register(expected: expected, deviceId: deviceId)
+          case .clear(let expected):
+            try await vault.clear(expected: expected)
+            identity = nil
+          case .yunleAuthStatus, .yunleAuthToken, .yunleAuthSignOut:
+            identity = nil
+          }
+          response["ok"] = true
+          response["value"] =
+            try identity.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull()
+        } catch {
+          response["ok"] = false
+          switch error {
+          case DeviceVaultError.invalidIdentity: response["error"] = "invalidIdentity"
+          case DeviceVaultError.identityChanged: response["error"] = "identityChanged"
+          default: response["error"] = "unavailable"
+          }
         }
-        response["ok"] = true
-        response["value"] =
-          try identity.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull()
-      } catch {
+      } else {
         response["ok"] = false
-        switch error {
-        case DeviceVaultError.invalidIdentity: response["error"] = "invalidIdentity"
-        case DeviceVaultError.identityChanged: response["error"] = "identityChanged"
-        default: response["error"] = "unavailable"
-        }
+        response["error"] = "unconfigured"
       }
-    } else {
-      response["ok"] = false
-      response["error"] = "unconfigured"
+    case .yunleAuthStatus, .yunleAuthToken, .yunleAuthSignOut:
+      if let yunleAuth {
+        do {
+          switch request.operation {
+          case .yunleAuthStatus:
+            let status = await yunleAuth.status()
+            response["ok"] = true
+            response["value"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(status))
+          case .yunleAuthToken(let forceRefresh):
+            let token = try await yunleAuth.accessToken(forceRefresh: forceRefresh)
+            response["ok"] = true
+            response["value"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(token))
+          case .yunleAuthSignOut:
+            try await yunleAuth.signOut()
+            response["ok"] = true
+            response["value"] = NSNull()
+          case .load, .create, .register, .clear:
+            break
+          }
+        } catch {
+          response["ok"] = false
+          switch error {
+          case NativeYunleAuthBridgeError.notAuthenticated: response["error"] = "notAuthenticated"
+          case NativeYunleAuthBridgeError.reauthRequired: response["error"] = "reauthRequired"
+          case NativeYunleAuthBridgeError.unconfigured: response["error"] = "unconfigured"
+          default: response["error"] = "unavailable"
+          }
+        }
+      } else {
+        response["ok"] = false
+        response["error"] = "unconfigured"
+      }
     }
     guard !closed else { throw NativeHostChannelError.closed }
     return try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]) + Data([10])

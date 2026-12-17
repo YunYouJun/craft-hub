@@ -6,6 +6,7 @@ struct QuickCaptureView: View {
   @Bindable var model: QuickCaptureModel
   let dismiss: () -> Void
   let openIntegrations: () -> Void
+  var signInYunleFun: (() -> Void)? = nil
   @FocusState private var focused: Bool
   private var text: L10n { L10n.text }
 
@@ -53,7 +54,7 @@ struct QuickCaptureView: View {
           model.busy || model.loading)
       }.font(.caption)
       if !model.writable && !model.loading {
-        Button(text.copy("连接云乐坊待办", "Connect YunLeFun To-Do"), action: openIntegrations)
+        Button(text.copy("连接云乐坊待办", "Connect YunLeFun To-Do"), action: signInYunleFun ?? openIntegrations)
       }
       Form {
         TextField(text.copy("标题", "Title"), text: draft(\.title))

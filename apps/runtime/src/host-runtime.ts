@@ -1,3 +1,4 @@
+import type { YunleTodoHostAuth } from '@craft-hub/craft-hub-plugin-yunlefun-todo'
 import type { CraftHubPlugin, DistributionConfig, HostExtensionManager, HostExtensionStatus, ProfileLease, WorkbenchCodexSetting } from 'craft-hub'
 import { dirname, resolve } from 'node:path'
 import codexConfigurationPlugin from '@craft-hub/craft-hub-plugin-codex'
@@ -49,7 +50,7 @@ export interface DesktopHostRuntimeOptions {
   logError: (message: string) => void
 }
 
-export function createBuiltinHostPlugins(options: { workstationDirectory: string, workstationExecutable?: string, dataDir: string, configurationEnvironment?: NodeJS.ProcessEnv }): BuiltinHostPlugins {
+export function createBuiltinHostPlugins(options: { workstationDirectory: string, workstationExecutable?: string, dataDir: string, configurationEnvironment?: NodeJS.ProcessEnv, yunleTodoHostAuth?: YunleTodoHostAuth }): BuiltinHostPlugins {
   const connections: Array<{ close: () => Promise<void> }> = []
   let xiaomiCloud: Promise<CraftHubPlugin> | undefined
   const workstation = desktopWorkstation({ directory: options.workstationDirectory, executable: options.workstationExecutable, configurationEnvironment: options.configurationEnvironment })
@@ -60,7 +61,7 @@ export function createBuiltinHostPlugins(options: { workstationDirectory: string
     return plugin
   })()
   return {
-    plugins: [codexConfigurationPlugin, workstation.plugin, createYunlefunTodoPlugin({ dataDir: options.dataDir })],
+    plugins: [codexConfigurationPlugin, workstation.plugin, createYunlefunTodoPlugin({ dataDir: options.dataDir, hostAuth: options.yunleTodoHostAuth })],
     optionalPlugins: [
       { id: 'xiaomi-cloud', name: 'Xiaomi Cloud', version: xiaomiCloudManifest.version, load: loadXiaomiCloud, enabledByDefault: async () => false },
     ],

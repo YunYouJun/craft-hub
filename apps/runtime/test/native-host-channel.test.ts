@@ -1,7 +1,7 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { NativeDeviceVault, NativeHostChannel } from '../src/native-host-channel'
+import { NativeDeviceVault, NativeHostChannel, NativeYunleAuthClient } from '../src/native-host-channel'
 
 function fixture(timeoutMs?: number) {
   const incoming = new PassThrough()
@@ -159,6 +159,52 @@ describe('native private host channel', () => {
       await expect(vault.register(value, 'bad\r\nheader')).rejects.toMatchObject({ code: 'invalid' })
       await vault.clear()
       expect(f.frames).toHaveLength(count)
+    }
+    finally { f.close() }
+  })
+
+  it('proxies YunleAuth status, token, signOut, and rejects malformed responses', async () => {
+    const f = fixture()
+    const auth = new NativeYunleAuthClient(f.channel)
+    try {
+      const statusPromise = auth.getStatus()
+      expect(f.frames.at(-1)?.method).toBe('yunleAuth.status')
+      f.reply({
+        signedIn: true,
+        reauthRequired: false,
+        uid: 'uid-1',
+        displayName: 'Alice',
+        issuer: 'https://auth.yunle.fun/api/auth',
+        clientId: 'craft-hub-macos',
+        resource: 'https://todo-api.yunle.fun',
+        accountLabel: 'Alice',
+      })
+      await expect(statusPromise).resolves.toMatchObject({ signedIn: true, uid: 'uid-1', clientId: 'craft-hub-macos' })
+
+      const tokenPromise = auth.getAccessToken({ forceRefresh: true })
+      expect(f.frames.at(-1)).toMatchObject({ method: 'yunleAuth.token', payload: { forceRefresh: true } })
+      f.reply({
+        accessToken: 'jwt-token',
+        tokenType: 'Bearer',
+        uid: 'uid-1',
+        resource: 'https://todo-api.yunle.fun',
+      })
+      await expect(tokenPromise).resolves.toMatchObject({ accessToken: 'jwt-token', tokenType: 'Bearer' })
+
+      const reauthPromise = auth.getAccessToken()
+      const errId = f.frames.at(-1)!.id
+      f.incoming.write(`${JSON.stringify({ hostBridge: 1, id: errId, ok: false, error: 'reauthRequired' })}\n`)
+      await expect(reauthPromise).rejects.toMatchObject({ code: 'reauthRequired' })
+
+      const signOutPromise = auth.signOut()
+      expect(f.frames.at(-1)?.method).toBe('yunleAuth.signOut')
+      f.reply(null)
+      await expect(signOutPromise).resolves.toBeUndefined()
+
+      const badStatus = auth.getStatus()
+      f.reply({ signedIn: 'yes' })
+      await expect(badStatus).rejects.toMatchObject({ code: 'unavailable' })
+      await expect(auth.getStatus()).rejects.toMatchObject({ code: 'unavailable' })
     }
     finally { f.close() }
   })

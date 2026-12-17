@@ -95,7 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   let instance: NativeInstance?
   let launchError: String?
   var isPrimary: Bool { instance?.isPrimary == true }
-  lazy var sidecar = RuntimeSidecar()
+  lazy var yunleAuth = NativeYunleAuthModel()
+  lazy var sidecar = RuntimeSidecar(yunleAuth: yunleAuth.makeBridge())
   lazy var model = WorkbenchModel()
   lazy var updater = NativeUpdater()
   lazy var defaultLinks = DefaultLinkModel()
@@ -164,6 +165,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     PerformanceTrace.mark(.appLaunched)
     NSApp.setActivationPolicy(.regular)
     NativePreferences.shared.start()
+    yunleAuth.ensurePresentationWindow = { [weak self] in self?.showMainWindow() }
+    yunleAuth.onAuthStateChanged = { [weak self] in
+      guard let self else { return }
+      Task {
+        await self.model.today.load()
+        if self.panels.capture.isOpen { await self.panels.capture.load() }
+      }
+    }
+    yunleAuth.start()
+    panels.signInYunleFun = { [weak self] in
+      guard let self else { return }
+      Task { await self.yunleAuth.signIn() }
+    }
     shortcuts.openProject = { [weak self] project, capability in
       guard let self else { return }
       panels.showMainWindow()
@@ -257,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let files = urls.filter(\.isFileURL)
     if !files.isEmpty { acceptProjectURLs(files) }
     for url in urls where !url.isFileURL {
+      if isPrimary, yunleAuth.handleCallbackURL(url) { continue }
       showMainWindow()
       model.acceptDesktopLink(url)
     }
@@ -419,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private var nativeOperationPending: Bool {
     model.webOperationPending || model.webDraftDirty || panels.capture.busy || model.plugins.busy
-      || model.cloud.operating
+      || model.cloud.operating || yunleAuth.isBusy
       || model.codexActivity.busy || defaultLinks.busy
       || model.machine?.installations.installing == true
       || model.machine?.installations.uncertain != nil

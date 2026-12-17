@@ -33,6 +33,7 @@ struct NativeSettingsView: View {
       }.disabled(!settings.available || settings.saving)
       if settings.saving { ProgressView().controlSize(.small) }
       if let error = settings.error { NativeErrorView(message: error) }
+      NativeYunleAccountSettings(model: delegate.yunleAuth)
       NativeCloudSettings(model: delegate.model.cloud)
       CodexActivitySettings(model: delegate.model.codexActivity)
       DefaultLinkSettings(model: delegate.defaultLinks)

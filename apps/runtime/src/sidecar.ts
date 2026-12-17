@@ -13,7 +13,7 @@ import { bundledHostExtensionControls, createBuiltinHostPlugins, createDesktopHo
 import { NativeCloudService } from './native-cloud.ts'
 import { NativeCodexActivity } from './native-codex-activity.ts'
 import { createNativeExtensionHandler, NativeExtensionControls } from './native-extensions.ts'
-import { NativeDeviceVault, NativeHostChannel } from './native-host-channel.ts'
+import { NativeDeviceVault, NativeHostChannel, NativeYunleAuthClient } from './native-host-channel.ts'
 import { createNativeNavigationService } from './native-navigation.ts'
 import { createProjectLaunchService } from './project-launch.ts'
 import { createSessionGuard, createSidecarRequestHandler } from './sidecar-host.ts'
@@ -50,7 +50,16 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
 
   const manifestPath = fileURLToPath(new URL('../distribution.json', import.meta.url))
   const distribution = loadDesktopDistributionManifest(manifestPath)
-  const builtinPlugins = createBuiltinHostPlugins({ workstationDirectory: fileURLToPath(new URL('../workstation-runtime', import.meta.url)), dataDir, configurationEnvironment })
+  // The private channel is negotiated by the owning native app. Legacy/preflight sidecars keep host auth/cloud disabled.
+  const nativeChannel = process.env.CRAFT_HUB_NATIVE_HOST_CHANNEL === '1'
+    ? new NativeHostChannel(process.stdin, process.stdout)
+    : undefined
+  const builtinPlugins = createBuiltinHostPlugins({
+    workstationDirectory: fileURLToPath(new URL('../workstation-runtime', import.meta.url)),
+    dataDir,
+    configurationEnvironment,
+    yunleTodoHostAuth: nativeChannel ? new NativeYunleAuthClient(nativeChannel) : undefined,
+  })
   const hostExtensions = new HostExtensionManager(dataDir)
   const runtime = await createDesktopHostRuntime({
     builtinPlugins: builtinPlugins.plugins,
@@ -70,10 +79,6 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
   const guard = createSessionGuard(secret, nativeApiToken)
   const activity = new NativeCodexActivity({ dataDir })
   await activity.start()
-  // The private channel is negotiated by the owning native app. Legacy/preflight sidecars keep cloud disabled.
-  const nativeChannel = process.env.CRAFT_HUB_NATIVE_HOST_CHANNEL === '1'
-    ? new NativeHostChannel(process.stdin, process.stdout)
-    : undefined
   const cloud = nativeChannel
     ? new NativeCloudService({
         endpoint: process.env.CRAFT_HUB_CLOUD_ENDPOINT,

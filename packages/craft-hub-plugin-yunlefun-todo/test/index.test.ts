@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CraftHubRuntime, startCraftHubServer } from 'craft-hub'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createYunlefunTodoPlugin } from '../src'
+import { createYunlefunTodoPlugin, YunleTodoHostAuthError } from '../src'
 
 const listId = '025fbd90-89cb-4be0-a4df-608838680c0c'
 const taskId = '00711f77-c47e-8a17-a421-1e1fe6a2d06f'
@@ -206,4 +206,91 @@ it('does not try to open the vault or send requests on a hosted runtime', async 
   await expect(provider.connectionStatus({ hostEnvironment: 'hosted' })).rejects.toThrow('local desktop')
   expect(vault.load).not.toHaveBeenCalled()
   expect(remote).not.toHaveBeenCalled()
+})
+
+it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isolates account cache, and avoids local OTP vault', async () => {
+  const remote = vi.fn<typeof fetch>()
+  const vault = {
+    load: vi.fn(),
+    save: vi.fn(),
+    clear: vi.fn(),
+  }
+  let signedIn = false
+  let reauthRequired = false
+  let uid = 'uid-owner-1'
+  let displayName = 'Owner One'
+  let currentToken = 'initial-access-token'
+
+  const hostAuth = {
+    getStatus: vi.fn(async () => ({
+      signedIn,
+      reauthRequired,
+      uid: signedIn ? uid : undefined,
+      displayName: signedIn ? displayName : undefined,
+      issuer: 'https://auth.yunle.fun/api/auth',
+      clientId: 'craft-hub-macos',
+      resource: 'https://todo-api.yunle.fun',
+      accountLabel: signedIn ? displayName : undefined,
+    })),
+    getAccessToken: vi.fn(async (options?: { forceRefresh?: boolean }) => {
+      if (reauthRequired)
+        throw new YunleTodoHostAuthError('reauthRequired')
+      if (!signedIn)
+        throw new YunleTodoHostAuthError('notAuthenticated')
+      if (options?.forceRefresh)
+        currentToken = 'refreshed-access-token'
+      return {
+        accessToken: currentToken,
+        tokenType: 'Bearer',
+        uid,
+        displayName,
+        resource: 'https://todo-api.yunle.fun',
+      }
+    }),
+    signOut: vi.fn(async () => {
+      signedIn = false
+      reauthRequired = false
+    }),
+  }
+
+  const plugin = createYunlefunTodoPlugin({ dataDir: '/unused', vault, hostAuth, fetch: remote })
+  const provider = plugin.integrationProviders![0]!
+  const context = { hostEnvironment: 'local', locale: 'en', confirmed: true } as const
+  const serverPage = (cursor = '0', records: unknown[] = [], hasMore = false) => Response.json({ cursor, records, hasMore })
+
+  // Signed-out status shows native sign-in guidance with no manual OTP forms and never touches vault.
+  const guestStatus = await provider.connectionStatus(context)
+  expect(guestStatus).toMatchObject({ connected: false, forms: [] })
+  expect(vault.load).not.toHaveBeenCalled()
+
+  // Signed-in status and 401 -> forceRefresh retry works cleanly.
+  signedIn = true
+  remote.mockResolvedValueOnce(Response.json({ message: 'expired' }, { status: 401 }))
+  remote.mockResolvedValueOnce(serverPage('1', [task]))
+  const page = await provider.workItems!.list(context, {})
+  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(1, { forceRefresh: false })
+  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true })
+  expect(page.items).toHaveLength(1)
+  expect(hostAuth.signOut).not.toHaveBeenCalled()
+
+  // Switching to another UID resets cached records cleanly.
+  uid = 'uid-owner-2'
+  displayName = 'Owner Two'
+  remote.mockResolvedValueOnce(serverPage('2', []))
+  const secondPage = await provider.workItems!.list(context, {})
+  expect(secondPage.items).toHaveLength(0)
+
+  // Reauth required degrades connectionStatus gracefully without throwing.
+  reauthRequired = true
+  const expiredStatus = await provider.connectionStatus(context)
+  expect(expiredStatus).toMatchObject({ connected: false, forms: [] })
+
+  // Disconnecting calls hostAuth.signOut cleanly.
+  reauthRequired = false
+  await provider.connectionStatus(context)
+  const afterDisconnect = await provider.connection!.update(context, { method: 'disconnect' })
+  expect(afterDisconnect).toMatchObject({ connected: false, forms: [] })
+  expect(hostAuth.signOut).toHaveBeenCalledTimes(1)
+  expect(vault.load).not.toHaveBeenCalled()
+  expect(vault.save).not.toHaveBeenCalled()
 })

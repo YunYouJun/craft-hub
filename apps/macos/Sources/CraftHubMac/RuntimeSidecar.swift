@@ -38,6 +38,7 @@ final class RuntimeSidecar {
     }
   }
   let privateNode = PrivateNodeModel()
+  private let yunleAuth: (any NativeYunleAuthProvider)?
   private var process: Process?
   private var drainingProcess: Process?
   private var input: Pipe?
@@ -56,6 +57,10 @@ final class RuntimeSidecar {
   /// The user's explicit Node choice; it wins over the machine search while it stays compatible.
   var explicitNodePath: String? = NativeStorage.defaults.string(forKey: "nodeExecutablePath") {
     didSet { NativeStorage.defaults.set(explicitNodePath, forKey: "nodeExecutablePath") }
+  }
+
+  init(yunleAuth: (any NativeYunleAuthProvider)? = nil) {
+    self.yunleAuth = yunleAuth
   }
 
   func start(resetRecovery: Bool = true) {
@@ -227,7 +232,8 @@ final class RuntimeSidecar {
       let vault = try configuration.map {
         try KeychainDeviceVault(profile: NativeStorage.directory, endpoint: $0.endpoint, webOrigin: $0.webOrigin)
       }
-      channel = try NativeRuntimeChannel(input: input.fileHandleForWriting, vault: vault) { [weak self] in
+      channel = try NativeRuntimeChannel(input: input.fileHandleForWriting, vault: vault, yunleAuth: yunleAuth) {
+        [weak self] in
         Task { @MainActor in self?.fail(NativeHostChannelError.closed.localizedDescription, attempt: attempt) }
       }
       self.channel = channel

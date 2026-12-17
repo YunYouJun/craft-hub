@@ -31,12 +31,60 @@ const captureInput = z.object({
 })
 const sourceRef = z.object({ providerId: z.literal(id), instanceId: z.string(), accountId: z.string(), containerId: z.string(), kind: z.literal('task'), itemId: recordId })
 
+/** Auth status snapshot reported by the native host SDK (`YunleAuth`). */
+export interface YunleTodoHostAuthStatus {
+  signedIn: boolean
+  reauthRequired: boolean
+  uid?: string
+  displayName?: string
+  issuer: string
+  clientId: string
+  resource: string
+  accountLabel?: string
+}
+
+/** OAuth access token returned by the native host SDK (`YunleAuth`). */
+export interface YunleTodoHostAuthToken {
+  accessToken: string
+  tokenType: string
+  uid?: string
+  displayName?: string
+  resource: string
+}
+
+export type YunleTodoHostAuthErrorCode = 'notAuthenticated' | 'reauthRequired' | 'unavailable' | 'unconfigured'
+
+/** Fixed-code error thrown when host-managed YunLeFun auth cannot supply a token. */
+export class YunleTodoHostAuthError extends Error {
+  readonly code: YunleTodoHostAuthErrorCode
+
+  constructor(code: YunleTodoHostAuthErrorCode) {
+    super(`YunLeFun host auth ${code}`)
+    this.code = code
+  }
+}
+
+/** Native host authentication contract replacing per-device OTP vaults inside desktop hosts. */
+export interface YunleTodoHostAuth {
+  getStatus: () => Promise<YunleTodoHostAuthStatus>
+  getAccessToken: (options?: { forceRefresh?: boolean }) => Promise<YunleTodoHostAuthToken>
+  signOut: () => Promise<void>
+}
+
+interface ActiveAccount {
+  uid: string
+  label: string
+}
+
 /** Build the desktop To-Do provider. Every credential and snapshot belongs to the current runtime profile. */
-export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: TodoCredentialVault, fetch?: typeof fetch }): CraftHubPlugin {
+export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: TodoCredentialVault, hostAuth?: YunleTodoHostAuth, fetch?: typeof fetch }): CraftHubPlugin {
+  const hostAuth = options.hostAuth
   const vault = options.vault ?? createTodoVault(options.dataDir)
   const client = createTodoClient(options.fetch ?? fetch)
   const deviceId = randomUUID()
   let credential: TodoCredential | undefined
+  let hostAccount: ActiveAccount | undefined
+  let hostReauthRequired = false
   let loaded = false
   let access: { token: string, expiresAt: number } | undefined
   let verification: { id: string, expiresAt: number } | undefined
@@ -47,11 +95,41 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   let queue = Promise.resolve()
 
   // Rotation, synchronization and writes share the same account lifecycle. A disconnect drains prior operations.
+  function currentAccount(): ActiveAccount | undefined {
+    if (hostAuth)
+      return hostAccount
+    return credential ? { uid: credential.uid, label: credential.label } : undefined
+  }
+
+  function resetSyncState(): void {
+    cursor = '0'
+    records.clear()
+  }
+
+  async function syncHostAccount(): Promise<void> {
+    if (!hostAuth)
+      return
+    const status = await hostAuth.getStatus()
+    hostReauthRequired = status.reauthRequired
+    if (status.signedIn && status.uid) {
+      if (hostAccount?.uid !== status.uid)
+        resetSyncState()
+      hostAccount = { uid: status.uid, label: status.accountLabel ?? status.displayName ?? status.uid }
+      return
+    }
+    if (hostAccount)
+      resetSyncState()
+    hostAccount = undefined
+  }
+
   function run<T>(context: IntegrationProviderContext, operation: () => Promise<T>): Promise<T> {
     if (context.hostEnvironment === 'hosted')
       return Promise.reject(new Error('YunLeFun To-Do is available on the local desktop.'))
     const next = queue.then(async () => {
-      if (!loaded) {
+      if (hostAuth) {
+        await syncHostAccount()
+      }
+      else if (!loaded) {
         credential = await vault.load()
         loaded = true
       }
@@ -78,11 +156,17 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   }
 
   async function clearAccount(): Promise<void> {
+    if (hostAuth) {
+      await hostAuth.signOut()
+      hostAccount = undefined
+      hostReauthRequired = false
+      resetSyncState()
+      return
+    }
     await vault.clear()
     credential = undefined
     access = undefined
-    cursor = '0'
-    records.clear()
+    resetSyncState()
   }
 
   async function remember(session: TodoCredential, token: string, expiresIn: number): Promise<string> {
@@ -93,6 +177,32 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   }
 
   async function accessToken(force = false): Promise<string> {
+    if (hostAuth) {
+      if (!hostAccount)
+        throw new TodoRequestError(401)
+      try {
+        const result = await hostAuth.getAccessToken({ forceRefresh: force })
+        hostReauthRequired = false
+        if (result.uid) {
+          if (hostAccount.uid !== result.uid)
+            resetSyncState()
+          hostAccount = { uid: result.uid, label: result.displayName ?? hostAccount.label }
+        }
+        return result.accessToken
+      }
+      catch (error) {
+        if (error instanceof YunleTodoHostAuthError) {
+          if (error.code === 'reauthRequired' || error.code === 'notAuthenticated') {
+            hostReauthRequired = error.code === 'reauthRequired'
+            hostAccount = undefined
+            resetSyncState()
+            throw new TodoRequestError(401)
+          }
+          throw new TodoRequestError(503)
+        }
+        throw error
+      }
+    }
     if (!credential)
       throw new TodoRequestError(401)
     if (!force && access && access.expiresAt > Date.now() + 60_000)
@@ -124,21 +234,38 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       return await request(renewed)
     }
     catch (error) {
-      if (error instanceof TodoRequestError && error.status === 401)
-        await clearAccount()
+      if (error instanceof TodoRequestError && error.status === 401) {
+        if (hostAuth) {
+          hostAccount = undefined
+          resetSyncState()
+        }
+        else {
+          await clearAccount()
+        }
+      }
       throw error
     }
   }
 
   function connection(context: IntegrationProviderContext): IntegrationConnectionStatus {
-    if (credential) {
+    const account = currentAccount()
+    if (account) {
       return {
         connected: true,
-        accountLabel: credential.label,
-        session: { cacheKey: accountKey(credential.uid), renewal: 'automatic', cacheReads: false },
+        accountLabel: account.label,
+        session: { cacheKey: accountKey(account.uid), renewal: 'automatic', cacheReads: false },
         capabilities: { create: true },
         message: copy(context, '已连接 · 可同步、新增和完成待办。', 'Connected · Sync, create and complete tasks.'),
         forms: [{ id: 'disconnect', title: copy(context, '断开连接', 'Disconnect'), submitLabel: copy(context, '断开连接', 'Disconnect'), fields: [] }],
+      }
+    }
+    if (hostAuth) {
+      return {
+        connected: false,
+        message: hostReauthRequired
+          ? copy(context, '云乐坊账号授权已过期，请在「设置 → 云乐坊账号」或快速记录中重新登录。', 'YunLeFun authorization expired. Sign in again in Settings → YunLeFun Account.')
+          : copy(context, '请在「设置 → 云乐坊账号」或快速记录中登录云乐坊账号，以同步清单和待办。', 'Sign in with YunLeFun in Settings → YunLeFun Account to sync lists and tasks.'),
+        forms: [],
       }
     }
     if (verification && verification.expiresAt <= Date.now()) {
@@ -176,10 +303,13 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   async function connect(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationConnectionStatus> {
     if (!context.confirmed)
       throw new Error('Confirm the connection action on the local host.')
-    if (input.method === 'disconnect' && credential) {
+    const account = currentAccount()
+    if (input.method === 'disconnect' && account) {
       await clearAccount()
       return connection(context)
     }
+    if (hostAuth)
+      throw new Error('Sign in with YunLeFun in Settings → YunLeFun Account or Quick Capture.')
     if (credential)
       throw new Error('Disconnect the current account before signing in again.')
     if (input.method === 'reset') {
@@ -278,7 +408,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
 
   function entity(context: IntegrationProviderContext, record: ActiveTask): IntegrationEntity {
     const { value } = record
-    const accountId = credential!.uid
+    const accountId = currentAccount()!.uid
     const containerId = value.listId ?? inbox
     const list = records.get(containerId)
     const listTitle = list?.value?.title ?? (containerId === inbox ? inboxTitle(context) : copy(context, '清单', 'List'))
@@ -307,7 +437,8 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   }
 
   async function list(context: IntegrationProviderContext, query: IntegrationEntityQuery): Promise<IntegrationEntityPage> {
-    if (query.captureAccountKey !== undefined && (!credential || query.captureAccountKey !== accountKey(credential.uid)))
+    const account = currentAccount()
+    if (query.captureAccountKey !== undefined && (!account || query.captureAccountKey !== accountKey(account.uid)))
       throw new Error('The source account changed. Refresh before continuing.')
     await pull()
     const collections = [{ id: inbox, title: inboxTitle(context) }]
@@ -318,12 +449,14 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       if (record.kind === 'task' && record.value)
         items.push(entity(context, record))
     }
-    return { collections, items, currentUser: { id: credential!.uid, label: credential!.label }, coverage: 'complete' as const, fetchedAt: new Date().toISOString() }
+    const active = currentAccount()!
+    return { collections, items, currentUser: { id: active.uid, label: active.label }, coverage: 'complete' as const, fetchedAt: new Date().toISOString() }
   }
 
   async function getTask(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<ActiveTask> {
     const ref = sourceRef.safeParse(input.sourceRef).data
-    if (!ref || !credential || ref.accountId !== credential.uid || ref.instanceId !== (context.integrationId ?? id))
+    const account = currentAccount()
+    if (!ref || !account || ref.accountId !== account.uid || ref.instanceId !== (context.integrationId ?? id))
       throw new Error('The source account changed. Refresh before continuing.')
     await pull()
     const task = records.get(ref.itemId)
@@ -344,7 +477,8 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     const draft = captureInput.safeParse(input).data
     if (!context.confirmed || !draft || (draft.reminderAt && !draft.dueDate))
       throw new Error('Review the task title, list and date before saving.')
-    if (!credential || draft.accountId !== accountKey(credential.uid))
+    const account = currentAccount()
+    if (!account || draft.accountId !== accountKey(account.uid))
       throw new Error('The source account changed. Refresh before continuing.')
     // The durable capture request ID is both the task ID and the cloud idempotency key.
     return mutate(context, { id: draft.requestId, mutationId: draft.requestId, version: 0, kind: 'task', value: {
@@ -389,12 +523,12 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       id,
       apiVersion: '1.0.0',
       connectionStatus: context => run(context, async () => {
-        if (credential) {
+        if (currentAccount()) {
           try {
             await accessToken()
           }
           catch (error) {
-            if (credential)
+            if (currentAccount())
               throw error
           }
         }
