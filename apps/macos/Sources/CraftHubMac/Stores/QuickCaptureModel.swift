@@ -71,6 +71,7 @@ final class QuickCaptureModel {
     document.requestID = nil
     document.fingerprint = nil
     document.receipt = nil
+    document.ownerAccountID = nil
     error = nil
     if busy {
       pendingReload = true
@@ -92,19 +93,13 @@ final class QuickCaptureModel {
       guard !trimmed.isEmpty else { return nil }
       return SHA256.hash(data: Data(trimmed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
-    if let attemptAccount = document.attemptAccountID {
-      if attemptAccount != restoredAccountKey {
-        document.draft.listId = nil
-        document.requestID = nil
-        document.fingerprint = nil
-        document.receipt = nil
-      }
-    } else if restoredAccountKey == nil {
+    if restoredAccountKey == nil || document.effectiveOwnerAccountID != restoredAccountKey {
       document.draft.listId = nil
       document.requestID = nil
       document.fingerprint = nil
       document.receipt = nil
     }
+    document.ownerAccountID = restoredAccountKey
     error = nil
     if busy {
       pendingReload = true
@@ -210,12 +205,13 @@ final class QuickCaptureModel {
       connection = status
       lists = []
       if status.connected, let account = status.session?.cacheKey {
-        if let attemptAccount = document.attemptAccountID, attemptAccount != account {
+        if document.effectiveOwnerAccountID != account {
           document.draft.listId = nil
           document.requestID = nil
           document.fingerprint = nil
           document.receipt = nil
         }
+        document.ownerAccountID = account
         let loaded = try await client.captureLists(locale: locale, accountKey: account)
         guard version == connectionRevision, self.client === client else { return }
         lists = loaded
@@ -280,6 +276,7 @@ final class QuickCaptureModel {
       cleared.preferredLists = document.preferredLists
       cleared.preferredLists[account] = listID
       cleared.draft.listId = listID
+      cleared.ownerAccountID = account
       cleared.receipt = text.copy("已保存到云乐坊待办：", "Saved to YunLeFun To-Do: ") + item.title
       // If this write fails, retain the old request ID and draft so a retry can recover the receipt safely.
       try store.save(cleared)

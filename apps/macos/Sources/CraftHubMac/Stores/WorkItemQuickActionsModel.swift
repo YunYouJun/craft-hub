@@ -88,6 +88,11 @@ import Observation
     error = nil
   }
   func close() { if !pending { reset() } }
+  /// Clears both active completion notices and any open work-item detail/review sheet when the source account changes.
+  func invalidateAccountState() {
+    completion.invalidateAccountState()
+    reset()
+  }
   func invalidate() {
     completion.invalidate()
     revision += 1

@@ -151,7 +151,7 @@ private struct NativeYunleAuthBridgeAdapter: NativeYunleAuthProvider {
       accountLabel: label)
   }
 
-  func accessToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?) async throws
+  func accessToken(forceRefresh: Bool, expectedUID: String, expectedSessionId: String) async throws
     -> NativeYunleAuthToken
   {
     guard !coordinator.configurationMismatch else {
@@ -167,10 +167,7 @@ private struct NativeYunleAuthBridgeAdapter: NativeYunleAuthProvider {
     else {
       throw NativeYunleAuthBridgeError.notAuthenticated
     }
-    if let expectedUID, expectedUID != targetUID {
-      throw NativeYunleAuthBridgeError.accountChanged
-    }
-    if let expectedSessionId, expectedSessionId != targetSessionID {
+    guard expectedUID == targetUID, expectedSessionId == targetSessionID else {
       throw NativeYunleAuthBridgeError.accountChanged
     }
 
@@ -205,7 +202,7 @@ private struct NativeYunleAuthBridgeAdapter: NativeYunleAuthProvider {
     }
   }
 
-  func markReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async throws {
+  func markReauthRequired(expectedUID: String, expectedSessionId: String, message: String?) async throws {
     guard !coordinator.configurationMismatch else {
       throw NativeYunleAuthBridgeError.unconfigured
     }
@@ -343,17 +340,9 @@ final class NativeYunleAuthModel {
     guard observerTask == nil else { return }
     let coordinator = self.coordinator
     observerTask = Task {
-      let stream = await coordinator.snapshots()
       await coordinator.ensureInitialized()
       guard !Task.isCancelled else { return }
-      let initial = await coordinator.currentSnapshot()
-      guard !Task.isCancelled else { return }
-      let aliveAtStart = await MainActor.run { [weak self] () -> Bool in
-        guard let self else { return false }
-        self.applySnapshot(initial)
-        return true
-      }
-      guard aliveAtStart else { return }
+      let stream = await coordinator.snapshots()
       for await next in stream {
         if Task.isCancelled { break }
         let stillAlive = await MainActor.run { [weak self] () -> Bool in
@@ -421,15 +410,21 @@ final class NativeYunleAuthModel {
     }
   }
 
-  func signOut() async {
+  func signOut(expectedUID: String? = nil, expectedSessionId: String? = nil) async {
     guard !isBusy else { return }
     isBusy = true
     errorMessage = nil
     defer { isBusy = false }
     do {
       let latest = try await coordinator.performSignOut(
-        expectedUID: snapshot.uid, expectedSessionId: snapshot.sessionID)
+        expectedUID: expectedUID ?? snapshot.uid, expectedSessionId: expectedSessionId ?? snapshot.sessionID)
       applySnapshot(latest)
+    } catch NativeYunleAuthBridgeError.accountChanged {
+      errorMessage = L10n.text.copy(
+        "当前账号已切换，已取消退出操作。",
+        "The signed-in account changed; sign-out was canceled.")
+      let actual = await coordinator.currentSnapshot()
+      applySnapshot(actual)
     } catch {
       errorMessage = L10n.text.copy(
         "未能清除本机钥匙串登录态，当前仍保持已登录状态。",

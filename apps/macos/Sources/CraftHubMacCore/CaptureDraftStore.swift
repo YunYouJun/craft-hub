@@ -8,6 +8,7 @@ public struct CaptureDocument: Codable, Equatable {
   public var fingerprint: String?
   public var preferredLists: [String: String] = [:]
   public var receipt: String?
+  public var ownerAccountID: String?
   public init() {}
 
   public var attemptAccountID: String? {
@@ -20,8 +21,16 @@ public struct CaptureDocument: Codable, Equatable {
     return accountId
   }
 
+  public var effectiveOwnerAccountID: String? {
+    if let ownerAccountID, !ownerAccountID.isEmpty { return ownerAccountID }
+    return attemptAccountID
+  }
+
   /// Reuse the same ID after a timeout or restart, including when the runtime accepted an unseen response.
   public mutating func prepareAttempt(payload: [String: String], important: Bool) throws -> String {
+    if let accountId = payload["accountId"], !accountId.isEmpty {
+      ownerAccountID = accountId
+    }
     var fields: [String: Any] = payload
     fields["important"] = important
     let fingerprint = String(

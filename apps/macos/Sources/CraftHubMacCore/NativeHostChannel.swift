@@ -308,7 +308,7 @@ public actor NativeHostServer {
     guard !token.accessToken.isEmpty, token.accessToken.count <= 8192,
       !token.tokenType.isEmpty, token.tokenType.count <= 64,
       !token.uid.isEmpty, token.uid.count <= 128,
-      let sessionId = token.sessionId, !sessionId.isEmpty, sessionId.count <= 128,
+      !token.sessionId.isEmpty, token.sessionId.count <= 128,
       !token.resource.isEmpty, token.resource.count <= 512
     else { return false }
     if let displayName = token.displayName, displayName.count > 256 { return false }

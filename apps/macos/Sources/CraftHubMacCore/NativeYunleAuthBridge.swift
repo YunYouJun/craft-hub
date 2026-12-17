@@ -32,12 +32,12 @@ public struct NativeYunleAuthToken: Codable, Equatable, Sendable {
   public let accessToken: String
   public let tokenType: String
   public let uid: String
-  public let sessionId: String?
+  public let sessionId: String
   public let displayName: String?
   public let resource: String
 
   public init(
-    accessToken: String, tokenType: String = "Bearer", uid: String, sessionId: String? = nil,
+    accessToken: String, tokenType: String = "Bearer", uid: String, sessionId: String,
     displayName: String?, resource: String
   ) {
     self.accessToken = accessToken
@@ -59,9 +59,9 @@ public enum NativeYunleAuthBridgeError: Error, Sendable {
 
 public protocol NativeYunleAuthProvider: Sendable {
   func status() async -> NativeYunleAuthStatus
-  func accessToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?) async throws
+  func accessToken(forceRefresh: Bool, expectedUID: String, expectedSessionId: String) async throws
     -> NativeYunleAuthToken
-  func markReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async throws
+  func markReauthRequired(expectedUID: String, expectedSessionId: String, message: String?) async throws
   func signOut(expectedUID: String, expectedSessionId: String) async throws
 }
 
@@ -70,17 +70,8 @@ public enum NativeYunleAuthNamespace {
   public static let officialTodoResource = "https://todo-api.yunle.fun"
 
   public static func normalizeIssuerURL(_ raw: String) -> String {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return trimmed }
-    if var components = URLComponents(string: trimmed) {
-      components.scheme = components.scheme?.lowercased()
-      components.host = components.host?.lowercased()
-      components.path = components.path.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
-      if let formatted = components.string {
-        return formatted
-      }
-    }
-    return trimmed.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
   }
 
   public static func derive(directory: URL, issuerURL: String, clientID: String, resource: String) -> String {

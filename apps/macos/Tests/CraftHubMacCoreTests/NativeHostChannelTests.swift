@@ -156,7 +156,7 @@ private func handshakeFrame() throws -> Data {
       resource: "https://todo-api.yunle.fun")
     let nsA2 = NativeYunleAuthNamespace.derive(
       directory: URL(fileURLWithPath: "/tmp/craft-profile-a/data"),
-      issuerURL: "HTTPS://AUTH.YUNLE.FUN/api/auth",
+      issuerURL: "  https://auth.yunle.fun/api/auth/  ",
       clientID: "craft-hub-macos",
       resource: "https://todo-api.yunle.fun")
     let nsB = NativeYunleAuthNamespace.derive(
@@ -202,14 +202,14 @@ private func handshakeFrame() throws -> Data {
           accountLabel: signedIn ? displayName : nil)
       }
 
-      func accessToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?) async throws
+      func accessToken(forceRefresh: Bool, expectedUID: String, expectedSessionId: String) async throws
         -> NativeYunleAuthToken
       {
         lastForceRefresh = forceRefresh
         if reauthRequired { throw NativeYunleAuthBridgeError.reauthRequired }
         if !signedIn { throw NativeYunleAuthBridgeError.notAuthenticated }
-        if let expectedUID, expectedUID != uid { throw NativeYunleAuthBridgeError.accountChanged }
-        if let expectedSessionId, expectedSessionId != sessionId { throw NativeYunleAuthBridgeError.accountChanged }
+        if expectedUID != uid { throw NativeYunleAuthBridgeError.accountChanged }
+        if expectedSessionId != sessionId { throw NativeYunleAuthBridgeError.accountChanged }
         return NativeYunleAuthToken(
           accessToken: forceRefresh ? "refreshed-token" : "cached-token",
           tokenType: "Bearer",
@@ -219,8 +219,8 @@ private func handshakeFrame() throws -> Data {
           resource: "https://todo-api.yunle.fun")
       }
 
-      func markReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async throws {
-        if (expectedUID == nil || expectedUID == uid) && (expectedSessionId == nil || expectedSessionId == sessionId) {
+      func markReauthRequired(expectedUID: String, expectedSessionId: String, message: String?) async throws {
+        if expectedUID == uid && expectedSessionId == sessionId {
           reauthRequired = true
         }
       }
@@ -343,18 +343,21 @@ private func handshakeFrame() throws -> Data {
     #expect(signOutObj["ok"] as? Bool == true)
     #expect(await provider.signOutCount == 1)
 
-    // Issuer normalization lowercases scheme & host while preserving path casing.
+    // Issuer normalization trims whitespace & trailing slashes while matching SDK OAuthProtocol (preserving case/percent-encoding).
+    #expect(
+      NativeYunleAuthNamespace.normalizeIssuerURL("  https://Auth.Example.COM/API/%7ETenant///  ")
+        == "https://Auth.Example.COM/API/%7ETenant")
     let dir = URL(fileURLWithPath: "/tmp/craft-hub-ns-test")
-    let nsUpperHost = NativeYunleAuthNamespace.derive(
-      directory: dir, issuerURL: "HTTPS://Auth.Example.COM/API/TenantA/", clientID: "c-1",
+    let nsTrailing = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "https://Auth.Example.COM/API/%7ETenant/", clientID: "c-1",
       resource: "https://todo-api.yunle.fun")
-    let nsCanonicalHost = NativeYunleAuthNamespace.derive(
-      directory: dir, issuerURL: "https://auth.example.com/API/TenantA", clientID: "c-1",
+    let nsCanonical = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "https://Auth.Example.COM/API/%7ETenant", clientID: "c-1",
       resource: "https://todo-api.yunle.fun")
-    let nsLowerPath = NativeYunleAuthNamespace.derive(
-      directory: dir, issuerURL: "https://auth.example.com/api/tenanta", clientID: "c-1",
+    let nsLowerHost = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "https://auth.example.com/API/%7ETenant", clientID: "c-1",
       resource: "https://todo-api.yunle.fun")
-    #expect(nsUpperHost == nsCanonicalHost)
-    #expect(nsCanonicalHost != nsLowerPath)
+    #expect(nsTrailing == nsCanonical)
+    #expect(nsCanonical != nsLowerHost)
   }
 }

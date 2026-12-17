@@ -1,9 +1,16 @@
 import SwiftUI
 import YunleAuth
 
+private struct PendingYunleSignOut: Identifiable {
+  let uid: String
+  let sessionID: String
+  let label: String
+  var id: String { "\(uid):\(sessionID)" }
+}
+
 struct NativeYunleAccountSettings: View {
   @Bindable var model: NativeYunleAuthModel
-  @State private var confirmSignOut = false
+  @State private var pendingSignOut: PendingYunleSignOut?
   private var text: L10n { .text }
 
   var body: some View {
@@ -41,14 +48,14 @@ struct NativeYunleAccountSettings: View {
             Task { await model.signIn(mode: .standard) }
           }
           Button(text.copy("退出登录…", "Sign Out…")) {
-            confirmSignOut = true
+            capturePendingSignOut()
           }
         case .authenticated:
           Button(text.copy("切换账号…", "Switch Account…")) {
             Task { await model.signIn(mode: .switchAccount) }
           }
           Button(text.copy("退出登录…", "Sign Out…")) {
-            confirmSignOut = true
+            capturePendingSignOut()
           }
         }
       }
@@ -56,19 +63,33 @@ struct NativeYunleAccountSettings: View {
     }
     .confirmationDialog(
       text.copy("退出云乐坊账号？", "Sign out of YunLeFun Account?"),
-      isPresented: $confirmSignOut,
-      titleVisibility: .visible
-    ) {
+      isPresented: Binding(
+        get: { pendingSignOut != nil },
+        set: { isPresented in
+          if !isPresented { pendingSignOut = nil }
+        }),
+      titleVisibility: .visible,
+      presenting: pendingSignOut
+    ) { target in
       Button(text.copy("退出登录", "Sign Out"), role: .destructive) {
-        Task { await model.signOut() }
+        pendingSignOut = nil
+        Task { await model.signOut(expectedUID: target.uid, expectedSessionId: target.sessionID) }
       }
-    } message: {
+    } message: { target in
       Text(
         text.copy(
-          "将清除本机钥匙串中的云乐坊授权令牌并断开云待办同步；重新登录后即可恢复。",
-          "Clears the YunLeFun OAuth session from macOS Keychain and disconnects YunLeFun To-Do sync until you sign in again."
+          "将清除账号 \(target.label) 在本机钥匙串中的云乐坊授权令牌并断开云待办同步；重新登录后即可恢复。",
+          "Clears the YunLeFun OAuth session for \(target.label) from macOS Keychain and disconnects YunLeFun To-Do sync until you sign in again."
         ))
     }
+  }
+
+  private func capturePendingSignOut() {
+    guard let uid = model.snapshot.uid, !uid.isEmpty,
+      let sessionID = model.snapshot.sessionID, !sessionID.isEmpty
+    else { return }
+    let label = model.snapshot.displayName ?? uid
+    pendingSignOut = PendingYunleSignOut(uid: uid, sessionID: sessionID, label: label)
   }
 
   private var statusTitle: String {

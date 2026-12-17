@@ -1,7 +1,7 @@
 import type { CraftHubPlugin, IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, IntegrationEntityQuery, IntegrationProviderContext } from 'craft-hub'
 import type { ActiveTask, TodoCredential, TodoMutation, TodoRecord } from './client'
 import type { TodoCredentialVault } from './vault'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { createTodoClient, dateTime, OFFICIAL_TODO_RESOURCE, recordId, statuses, TodoRequestError } from './client'
 import { createTodoVault } from './vault'
@@ -100,6 +100,8 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   let cursor = '0'
   let records = new Map<string, TodoRecord>()
   let queue = Promise.resolve()
+  const disconnectNonce = randomBytes(16).toString('hex')
+  const disconnectTargets = new Map<string, { uid: string, sessionId: string }>()
 
   // Rotation, synchronization and writes share the same account lifecycle. A disconnect drains prior operations.
   function currentAccount(): { uid: string, sessionId?: string, label: string } | undefined {
@@ -191,9 +193,25 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     return createHash('sha256').update(uid).digest('hex')
   }
 
-  async function clearAccount(): Promise<void> {
+  function disconnectMethodFor(account: { uid: string, sessionId?: string }): string {
+    if (!hostAuth || !account.sessionId)
+      return 'disconnect'
+    const token = createHash('sha256')
+      .update(`${disconnectNonce}:${account.uid}:${account.sessionId}`)
+      .digest('hex')
+      .slice(0, 24)
+    if (!disconnectTargets.has(token) && disconnectTargets.size >= 32) {
+      const oldest = disconnectTargets.keys().next().value
+      if (oldest !== undefined)
+        disconnectTargets.delete(oldest)
+    }
+    disconnectTargets.set(token, { uid: account.uid, sessionId: account.sessionId })
+    return `disconnect:${token}`
+  }
+
+  async function clearAccount(expectedTarget?: { uid: string, sessionId: string }): Promise<void> {
     if (hostAuth) {
-      const target = hostAccount ?? rejectedSession
+      const target = expectedTarget ?? hostAccount ?? rejectedSession
       if (!target) {
         hostReauthRequired = false
         resetSyncState()
@@ -334,7 +352,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         session: { cacheKey: accountKey(account.uid), renewal: 'automatic', cacheReads: false },
         capabilities: { create: true },
         message: copy(context, '已连接 · 可同步、新增和完成待办。', 'Connected · Sync, create and complete tasks.'),
-        forms: [{ id: 'disconnect', title: copy(context, '断开连接', 'Disconnect'), submitLabel: copy(context, '断开连接', 'Disconnect'), fields: [] }],
+        forms: [{ id: disconnectMethodFor(account), title: copy(context, '断开连接', 'Disconnect'), submitLabel: copy(context, '断开连接', 'Disconnect'), fields: [] }],
       }
     }
     if (hostAuth) {
@@ -381,13 +399,36 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   async function connect(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationConnectionStatus> {
     if (!context.confirmed)
       throw new Error('Confirm the connection action on the local host.')
+    const method = typeof input.method === 'string' ? input.method : ''
+    if (hostAuth) {
+      if (method === 'disconnect' || method.startsWith('disconnect:')) {
+        const token = method.startsWith('disconnect:') ? method.slice('disconnect:'.length) : ''
+        const reviewedTarget = token ? disconnectTargets.get(token) : undefined
+        if (!reviewedTarget)
+          throw new Error('The source account changed. Refresh before continuing.')
+        const currentTarget = hostAccount ?? rejectedSession
+        if (!currentTarget || currentTarget.uid !== reviewedTarget.uid || currentTarget.sessionId !== reviewedTarget.sessionId) {
+          disconnectTargets.delete(token)
+          throw new Error('The source account changed. Refresh before continuing.')
+        }
+        try {
+          await clearAccount(reviewedTarget)
+        }
+        catch (error) {
+          if (error instanceof Error && error.message === 'The source account changed. Refresh before continuing.')
+            disconnectTargets.delete(token)
+          throw error
+        }
+        disconnectTargets.delete(token)
+        return connection(context)
+      }
+      throw new Error('Sign in with YunLeFun in Settings → YunLeFun Account or Quick Capture.')
+    }
     const account = currentAccount()
-    if (input.method === 'disconnect' && account) {
+    if (method === 'disconnect' && account) {
       await clearAccount()
       return connection(context)
     }
-    if (hostAuth)
-      throw new Error('Sign in with YunLeFun in Settings → YunLeFun Account or Quick Capture.')
     if (credential)
       throw new Error('Disconnect the current account before signing in again.')
     if (input.method === 'reset') {

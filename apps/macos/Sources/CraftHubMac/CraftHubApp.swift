@@ -170,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     yunleAuth.onAuthStateChanged = { [weak self] isInitialRestore, currentUID in
       guard let self else { return }
       self.model.today.invalidate()
-      self.model.workItemActions.completion.invalidateAccountState()
+      self.model.workItemActions.invalidateAccountState()
       if isInitialRestore {
         self.panels.capture.reconcileRestoredAccount(uid: currentUID)
       } else {

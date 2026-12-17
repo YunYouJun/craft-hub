@@ -6,6 +6,40 @@ import YunleAuth
 
 @testable import CraftHubMac
 
+@MainActor
+private final class AuthSignalWaiter {
+  private(set) var events: [(isInitialRestore: Bool, uid: String?)] = []
+  private var waiters: [(targetCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+  func record(isInitialRestore: Bool, uid: String?) {
+    events.append((isInitialRestore, uid))
+    let ready = waiters.filter { events.count >= $0.targetCount }
+    waiters.removeAll { events.count >= $0.targetCount }
+    for waiter in ready {
+      waiter.continuation.resume()
+    }
+  }
+
+  func wait(forCount targetCount: Int) async {
+    while events.count < targetCount {
+      await withCheckedContinuation { continuation in
+        waiters.append((targetCount, continuation))
+      }
+    }
+  }
+}
+
+@MainActor
+private func waitForCondition(
+  attempts: Int = 200,
+  _ condition: @MainActor () -> Bool
+) async {
+  for _ in 0..<attempts {
+    if condition() { return }
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+}
+
 private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable {
   private let lock = NSLock()
   private var sessions: [String: PersistedAuthSession] = [:]
@@ -77,14 +111,39 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
       displayName: "Prod User"),
     namespace: prodModel.config.storageNamespace)
 
-  var prodChanges = 0
-  var lastInitialRestore: Bool?
-  prodModel.onAuthStateChanged = { isInitialRestore, _ in
-    prodChanges += 1
-    lastInitialRestore = isInitialRestore
+  let prodSignals = AuthSignalWaiter()
+  prodModel.onAuthStateChanged = { isInitialRestore, uid in
+    prodSignals.record(isInitialRestore: isInitialRestore, uid: uid)
   }
-  var testChanges = 0
-  testModel.onAuthStateChanged = { _, _ in testChanges += 1 }
+  let testSignals = AuthSignalWaiter()
+  testModel.onAuthStateChanged = { isInitialRestore, uid in
+    testSignals.record(isInitialRestore: isInitialRestore, uid: uid)
+  }
+
+  // Cold-start persisted retry identity for uid-prod-1 must survive observer startup (never wiped by a .guest replay).
+  let startupStoreDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: startupStoreDir) }
+  let startupStore = CaptureDraftStore(url: startupStoreDir.appendingPathComponent("startup-draft.json"))
+  let startupCapture = QuickCaptureModel(store: startupStore)
+  startupCapture.document.text = "Retry cold start"
+  startupCapture.document.draft.title = "Retry cold start"
+  startupCapture.document.draft.listId = "list-cold"
+  let coldReqID = try startupCapture.document.prepareAttempt(
+    payload: [
+      "accountId": SHA256.hash(data: Data("uid-prod-1".utf8)).map { String(format: "%02x", $0) }.joined(),
+      "listId": "list-cold", "title": "Retry cold start", "notes": "",
+    ],
+    important: false)
+  try startupStore.save(startupCapture.document)
+  let restoredOnStart = QuickCaptureModel(store: startupStore)
+  prodModel.onAuthStateChanged = { isInitialRestore, uid in
+    prodSignals.record(isInitialRestore: isInitialRestore, uid: uid)
+    if isInitialRestore {
+      restoredOnStart.reconcileRestoredAccount(uid: uid)
+    } else {
+      restoredOnStart.invalidateAccountState()
+    }
+  }
 
   prodModel.start()
   testModel.start()
@@ -93,23 +152,22 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
     testModel.stop()
   }
 
+  await prodSignals.wait(forCount: 1)
   let prodStatus = await prodModel.makeBridge().status()
   let testStatus = await testModel.makeBridge().status()
   #expect(prodStatus.signedIn)
   #expect(prodStatus.uid == "uid-prod-1")
   #expect(prodStatus.sessionId == "sid-prod-1")
   #expect(!testStatus.signedIn)
-  #expect(testChanges == 0)
-
-  // Deterministic synchronization for startup observer restoration (no sleep).
-  for _ in 0..<200 where prodChanges == 0 {
-    await Task.yield()
-  }
+  #expect(testSignals.events.isEmpty)
   #expect(prodModel.snapshot.status == .authenticated)
-  #expect(prodChanges == 1)
-  #expect(lastInitialRestore == true)
+  #expect(prodSignals.events.count == 1)
+  #expect(prodSignals.events.first?.isInitialRestore == true)
+  #expect(prodSignals.events.first?.uid == "uid-prod-1")
+  #expect(restoredOnStart.document.requestID == coldReqID)
+  #expect(restoredOnStart.document.draft.listId == "list-cold")
 
-  // Mismatched expectedUID or expectedSessionId must fail with .accountChanged across both accessToken and signOut.
+  // Mismatched expectedUID or expectedSessionId must fail with .accountChanged across both bridge and model signOut.
   await #expect(throws: NativeYunleAuthBridgeError.self) {
     try await prodModel.makeBridge().accessToken(
       forceRefresh: false, expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
@@ -124,6 +182,9 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   await #expect(throws: NativeYunleAuthBridgeError.self) {
     try await prodModel.makeBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-other")
   }
+  await prodModel.signOut(expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
+  #expect(prodModel.snapshot.status == .authenticated)
+  #expect(prodModel.errorMessage != nil)
   #expect(try storage.readSession(namespace: prodModel.config.storageNamespace) != nil)
 
   // Keychain deletion failure must surface via both bridge signOut and model signOut, retaining session.
@@ -146,11 +207,9 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   // Observer restart after session sign-out must reflect the current snapshot instead of a stale init snapshot.
   prodModel.stop()
   try await prodModel.makeBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
-  let restartCountBefore = prodChanges
+  let restartCountBefore = prodSignals.events.count
   prodModel.start()
-  for _ in 0..<200 where prodChanges == restartCountBefore {
-    await Task.yield()
-  }
+  await prodSignals.wait(forCount: restartCountBefore + 1)
   #expect(prodModel.snapshot.status == .guest)
 
   // Resource mismatch override fails closed.
@@ -161,7 +220,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(mismatchedModel.errorMessage != nil)
   await #expect(throws: NativeYunleAuthBridgeError.self) {
     try await mismatchedModel.makeBridge().accessToken(
-      forceRefresh: false, expectedUID: nil, expectedSessionId: nil)
+      forceRefresh: false, expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
   }
 }
 
@@ -215,9 +274,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(
     model.handleCallbackURL(
       URL(string: "craft-hub:/oauth/callback?code=code-1&state=st-dpop&iss=https://auth.yunle.fun/api/auth")!))
-  for _ in 0..<200 where model.hasActiveWork {
-    await Task.yield()
-  }
+  await waitForCondition { !model.hasActiveWork }
   #expect(await transportMode.tokenCalls == 1)
   #expect(try storage.readSession(namespace: model.config.storageNamespace) == nil)
   #expect(model.snapshot.status == .guest)
@@ -241,9 +298,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   refreshModel.start()
   defer { refreshModel.stop() }
   _ = await refreshModel.makeBridge().status()
-  for _ in 0..<200 where refreshModel.snapshot.status != .authenticated {
-    await Task.yield()
-  }
+  await waitForCondition { refreshModel.snapshot.status == .authenticated }
 
   await #expect(throws: NativeYunleAuthBridgeError.self) {
     try await refreshModel.makeBridge().accessToken(
@@ -256,10 +311,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(
     refreshModel.handleCallbackURL(
       URL(string: "craft-hub:/oauth/callback?code=stale&state=missing-state&iss=https://auth.yunle.fun/api/auth")!))
-  for _ in 0..<200 where refreshModel.hasActiveWork {
-    await Task.yield()
-  }
-  for _ in 0..<20 { await Task.yield() }
+  await waitForCondition { !refreshModel.hasActiveWork }
   #expect(refreshModel.snapshot.status == .authenticated)
   #expect(refreshModel.errorMessage == nil)
 }
@@ -298,11 +350,31 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(restoredSame.document.fingerprint == nil)
   #expect(restoredSame.document.draft.listId == nil)
 
-  // 2. Account switch during suspended QuickCapture.save() discards stale receipt & destination.
+  // 2. Ownerless or foreign-account persisted CaptureDocument receipts are cleared on startup restore & load().
+  var legacyDoc = CaptureDocument()
+  legacyDoc.draft.listId = "list-legacy"
+  legacyDoc.receipt = "Saved under previous account"
+  try store.save(legacyDoc)
+  let ownerlessModel = QuickCaptureModel(store: store)
+  ownerlessModel.reconcileRestoredAccount(uid: "uid-same")
+  #expect(ownerlessModel.document.receipt == nil)
+  #expect(ownerlessModel.document.draft.listId == nil)
+
+  // 3. Account switch during suspended QuickCapture.save() discards stale receipt & destination.
   actor CaptureSwitchGate {
     private var parked: CheckedContinuation<Void, Never>?
-    var isParked: Bool { parked != nil }
-    func park() async { await withCheckedContinuation { parked = $0 } }
+    private var parkWaiter: CheckedContinuation<Void, Never>?
+    func park() async {
+      await withCheckedContinuation { continuation in
+        parked = continuation
+        parkWaiter?.resume()
+        parkWaiter = nil
+      }
+    }
+    func waitUntilParked() async {
+      if parked != nil { return }
+      await withCheckedContinuation { parkWaiter = $0 }
+    }
     func release() {
       parked?.resume()
       parked = nil
@@ -331,9 +403,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   savingModel.document.draft.title = "Task for A"
   savingModel.document.draft.listId = "list-a"
   let saveTask = Task { await savingModel.save() }
-  for _ in 0..<200 where await !gate.isParked {
-    await Task.yield()
-  }
+  await gate.waitUntilParked()
   savingModel.invalidateAccountState()
   #expect(savingModel.document.draft.listId == nil)
   await gate.release()
@@ -341,15 +411,34 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(savingModel.document.receipt == nil)
   #expect(savingModel.document.draft.listId == nil)
 
-  // 3. Account transition synchronously clears WorkItemCompletionModel banner, error, and uncertain state.
+  // Persisted ownerless receipt is also cleared by QuickCapture.load() once a connected session is known.
+  var orphanReceipt = CaptureDocument()
+  orphanReceipt.draft.listId = "list-orphan"
+  orphanReceipt.receipt = "Stale receipt"
+  try store.save(orphanReceipt)
+  let orphanLoadModel = QuickCaptureModel(store: store)
+  orphanLoadModel.connect(captureClient)
+  await orphanLoadModel.load()
+  #expect(orphanLoadModel.document.receipt == nil)
+  #expect(orphanLoadModel.document.ownerAccountID == "acc-a")
+
+  // 4. Account transition synchronously clears both WorkItemCompletionModel and open WorkItemQuickActionsModel sheets.
   let fixture = CompletionFixture()
-  let completion = try completionModel(fixture)
+  let actions = try completionModel(fixture)
   let target = try completionTarget()
-  await completion.completion.complete(target)
-  #expect(completion.completion.notice != nil)
-  completion.completion.invalidateAccountState()
-  #expect(completion.completion.notice == nil)
-  #expect(completion.completion.error == nil)
-  #expect(!completion.completion.uncertain)
-  #expect(completion.completion.activeTarget == nil)
+  await actions.completion.complete(target)
+  #expect(actions.completion.notice != nil)
+  actions.invalidateAccountState()
+  #expect(actions.completion.notice == nil)
+  await actions.open(target, mode: .detail)
+  #expect(actions.target != nil)
+  #expect(actions.item != nil)
+  actions.invalidateAccountState()
+  #expect(actions.target == nil)
+  #expect(actions.item == nil)
+  #expect(actions.review == nil)
+  #expect(actions.completion.notice == nil)
+  #expect(actions.completion.error == nil)
+  #expect(!actions.completion.uncertain)
+  #expect(actions.completion.activeTarget == nil)
 }
