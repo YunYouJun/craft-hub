@@ -59,11 +59,11 @@ async function rejectAlteredAsar(): Promise<void> {
   await execute('/usr/bin/codesign', ['--verify', '--deep', '--strict', copy])
   const executable = (await execute('/usr/bin/plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', join(copy, 'Contents/Info.plist')])).trim()
   const rejection = await new Promise<{ failed: boolean, signal?: string | null, stderr: string }>((resolveResult) => {
-    const child = execFile(join(copy, 'Contents/MacOS', executable), ['--craft-hub-native-identity-transfer'], { cwd: root, env, timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, _stdout, stderr) => {
+    const child = execFile(join(copy, 'Contents/MacOS', executable), ['--craft-hub-native-migration'], { cwd: root, env, timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, _stdout, stderr) => {
       resolveResult({ failed: !!error, signal: error?.signal, stderr })
     })
     child.stdin?.on('error', () => {})
-    child.stdin?.end('{"version":1,"action":"preview"}')
+    child.stdin?.end()
   })
   assert(rejection.failed && rejection.signal !== 'SIGKILL', 'The altered archive must fail before the timeout')
   assert.match(rejection.stderr, /integrity.*(?:fail|mismatch)|(?:fail|mismatch).*integrity/i, 'Require ASAR integrity failure, not an unrelated startup refusal')

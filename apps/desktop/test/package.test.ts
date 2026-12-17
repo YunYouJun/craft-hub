@@ -70,7 +70,7 @@ describe('desktop package scripts', () => {
     const packageMacSource = await readFile(new URL('../../../scripts/package-macos.ts', import.meta.url), 'utf8')
     const nodePtyPatch = await readFile(new URL('../../../patches/node-pty@1.1.0.patch', import.meta.url), 'utf8')
 
-    expect(packageMacSource).toContain('asar: { unpack: \'**/{node-pty,keytar,@openai/codex*,workstation-runtime,identity-launcher}/**\' }')
+    expect(packageMacSource).toContain('asar: { unpack: \'**/{node-pty,keytar,@openai/codex*,workstation-runtime}/**\' }')
     expect(packageMacSource).toContain('options.codexMode ?? process.env.CRAFT_HUB_DESKTOP_CODEX_MODE ?? \'external\'')
     expect(nodePtyPatch).toContain('fs.chmodSync(spawnHelper, 0o755)')
   })

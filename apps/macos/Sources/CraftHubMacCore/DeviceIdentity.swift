@@ -44,10 +44,6 @@ public struct CloudDeviceIdentity: Codable, Equatable, Sendable, CustomStringCon
     else { throw DeviceVaultError.invalidIdentity }
   }
 
-  static func validatePublicKey(_ publicKey: String) throws {
-    _ = try Curve25519.Signing.PublicKey(rawRepresentation: raw(publicKey, label: "PUBLIC KEY", prefix: publicPrefix))
-  }
-
   private static let privatePrefix: [UInt8] = [
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
   ]
@@ -71,14 +67,13 @@ public struct CloudDeviceIdentity: Codable, Equatable, Sendable, CustomStringCon
 }
 
 public enum DeviceVaultError: Error, LocalizedError, Equatable {
-  case unavailable, invalidIdentity, identityChanged, invalidScope, migrationPending
+  case unavailable, invalidIdentity, identityChanged, invalidScope
   public var errorDescription: String? {
     switch self {
     case .unavailable: return "Secure storage is locked or unavailable. Read its state again before continuing."
     case .invalidIdentity: return "The stored device identity is invalid. Preserve it for recovery."
     case .identityChanged: return "The device identity changed. Refresh before continuing."
     case .invalidScope: return "The secure-storage scope is invalid."
-    case .migrationPending: return "A device identity transfer needs recovery before this account can be used."
     }
   }
 }

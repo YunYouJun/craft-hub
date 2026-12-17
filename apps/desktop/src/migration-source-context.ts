@@ -7,7 +7,7 @@ import { app } from 'electron'
 import { resolveDesktopDataDirectories } from './data-directories.ts'
 
 /** Source-owned paths shared by maintenance and the pre-runtime migration gate. Never supplied by a dialog or pipe. */
-export function identitySourceContext(): { name: string, sourceData: string, sourceConfig: string } {
+export function migrationSourceContext(): { name: string, sourceData: string, sourceConfig: string } {
   const manifestPath = process.env.CRAFT_HUB_DESKTOP_DISTRIBUTION_CONFIG
     ? resolve(process.env.CRAFT_HUB_DESKTOP_DISTRIBUTION_CONFIG)
     : fileURLToPath(new URL('../distribution.json', import.meta.url))

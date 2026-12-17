@@ -16,7 +16,7 @@ afterEach(async () => {
 const signal = (): AbortSignal => new AbortController().signal
 const review: DataMigrationReview = {
   kind: 'migrate-data',
-  profile: { version: 1, paths: { sourceData: resolve('/fixture/source'), sourceConfig: resolve('/fixture/config'), target: resolve('/fixture/native') }, revision: 'a'.repeat(64), sourceRevision: 'b'.repeat(64), targetRevision: 'c'.repeat(64), runtime: [], config: [], target: [], excluded: ['Cookies'], blockers: [], bytes: 0 },
+  profile: { version: 1, paths: { sourceData: resolve('/fixture/source'), sourceConfig: resolve('/fixture/config'), target: resolve('/fixture/native') }, revision: 'a'.repeat(64), sourceRevision: 'b'.repeat(64), targetRevision: 'c'.repeat(64), runtime: [], config: [], target: [], excluded: ['Cookies'], blockers: [], notices: [], bytes: 0 },
 }
 
 it.each([1, 2, 3])('selects data-only navigation %s without an approval or source override', async (response) => {
@@ -39,6 +39,12 @@ it('cancels late selectors and requires explicit stopped-host acknowledgement fo
   dialogs.message.mockResolvedValue({ response: 2, checkboxChecked: true })
   expect(await confirmDataMigration(review, signal())).toBe(true)
   expect(dialogs.message).toHaveBeenLastCalledWith(expect.objectContaining({ defaultId: 0, cancelId: 0, checkboxChecked: false, detail: expect.stringContaining(resolve('/fixture/source')) }))
+  const withNotice: DataMigrationReview = {
+    kind: 'migrate-data',
+    profile: { ...review.profile, excluded: ['Cookies', 'personal-cloud-device.json'], notices: ['The encrypted device identity (personal-cloud-device.json) is excluded from migration; sign in again on the native host.'] },
+  }
+  expect(await confirmDataMigration(withNotice, signal())).toBe(true)
+  expect(dialogs.message).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.stringContaining('personal-cloud-device.json') }))
 })
 
 it('saves only private review metadata without overwriting files and returns to a fresh unchecked confirmation', async () => {

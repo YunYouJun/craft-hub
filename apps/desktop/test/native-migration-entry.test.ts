@@ -4,7 +4,7 @@ import { createNativeMigrationEntry, inspectDesktopMigrationGate, nativeMigratio
 const native = vi.hoisted(() => ({ inspect: vi.fn(), message: vi.fn() }))
 vi.mock('craft-hub', () => ({ inspectProfileMigrationGuard: native.inspect }))
 vi.mock('electron', () => ({ dialog: { showMessageBox: native.message } }))
-vi.mock('../src/identity-source-context.ts', () => ({ identitySourceContext: () => ({ name: 'Fixture', sourceData: '/fixture/data', sourceConfig: '/fixture/config' }) }))
+vi.mock('../src/migration-source-context.ts', () => ({ migrationSourceContext: () => ({ name: 'Fixture', sourceData: '/fixture/data', sourceConfig: '/fixture/config' }) }))
 afterEach(() => vi.resetAllMocks())
 
 it('enters normal startup only when both source roots have no migration guard', async () => {
@@ -23,12 +23,9 @@ it('pins a shared recovery transaction and refuses conflicting or unreadable gua
   expect(await inspectDesktopMigrationGate()).toEqual({ status: 'unavailable' })
 })
 
-it('keeps private maintenance available for recovery and rejects conflicting modes', async () => {
-  expect(await selectDesktopHostMode(['--craft-hub-native-identity-transfer'], 'darwin')).toEqual({ kind: 'identity-transfer' })
-  expect(native.inspect).not.toHaveBeenCalled()
-  await expect(selectDesktopHostMode(['--craft-hub-native-identity-transfer', nativeMigrationArgument], 'darwin')).rejects.toThrow('Conflicting')
-  expect(native.inspect).not.toHaveBeenCalled()
+it('enters the migration wizard when requested interactively on macOS', async () => {
   expect(await selectDesktopHostMode([nativeMigrationArgument], 'darwin')).toEqual({ kind: 'migration', gate: { status: 'clear' } })
+  expect(native.inspect).toHaveBeenCalledTimes(2)
 })
 
 it.each(['linux', 'win32'] as const)('preserves ordinary %s startup and refuses the macOS-only wizard', async (platform) => {

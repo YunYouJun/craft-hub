@@ -16,7 +16,6 @@ import {
   resolveDesktopDistributionAsset,
 } from '../apps/runtime/src/index.ts'
 import { loadCraftHubPlugins } from '../packages/craft-hub/src/plugins.ts'
-import { buildIdentityLauncher } from './build-identity-launcher.ts'
 import { hardenDesktopFuses, verifyDesktopFuses } from './desktop-fuses.ts'
 import { parseLocalSigningIdentities, resolveLocalSigningIdentity } from './macos-local-signing.ts'
 import { packageDesktopNode } from './package-desktop-node.ts'
@@ -373,16 +372,14 @@ export async function packageMacos(options: MacosPackageOptions = {}): Promise<M
           throw new Error(`Unsupported desktop native target: ${platform}-${arch}`)
         await prepareDesktopArchitecture(join(buildPath, 'apps/desktop'), arch, codexMode)
         await packageDesktopNode(join(buildPath, 'apps/desktop/workstation-runtime/node'), arch)
-        await buildIdentityLauncher(join(buildPath, 'apps/desktop/identity-launcher/launcher.node'), arch)
       }],
       appBundleId,
       appCategoryType: 'public.app-category.developer-tools',
       arch: architectures,
       appVersion: macosApplicationVersion(desktopVersion),
-      asar: { unpack: '**/{node-pty,keytar,@openai/codex*,workstation-runtime,identity-launcher}/**' },
+      asar: { unpack: '**/{node-pty,keytar,@openai/codex*,workstation-runtime}/**' },
       dir: stagingDirectory,
       electronVersion: electronPackage.version,
-      extendInfo: { CraftHubIdentityTransferVersion: 1, CraftHubIdentityTransferCapabilities: ['preview', 'recipient-preflight'] },
       icon: macosApplicationIcon,
       name: productName,
       out: outputDirectory,

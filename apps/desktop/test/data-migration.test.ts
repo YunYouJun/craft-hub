@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { acquireProfileLease } from 'craft-hub'
+import { acquireProfileLease, personalCloudReauthNotice } from 'craft-hub'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { assertDataMigrationHostsStopped, coordinateDataMigration } from '../src/data-migration.ts'
 
@@ -85,13 +85,20 @@ macTest('copies without changing trust or source, and reviews recovery and rollb
   expect(JSON.parse(await readFile(join(f.sourceData, 'projects.json'), 'utf8'))).toEqual(f.projects)
 })
 
-macTest('blocks encrypted identities and changed profiles without trusting callback edits', async () => {
+macTest('excludes personal-cloud-device.json with a reauth notice and rejects unknown files or changed profiles without trusting callback edits', async () => {
   const f = await fixture()
   await writeFile(join(f.sourceData, 'personal-cloud-device.json'), '{"encryptedPrivateKey":"fixture-do-not-read"}')
+  f.confirm.mockImplementation(async (review) => {
+    expect(review.kind === 'migrate-data' && review.profile.notices).toEqual([personalCloudReauthNotice])
+    expect(JSON.stringify(review)).not.toContain('fixture-do-not-read')
+    return false
+  })
+  expect(await coordinateDataMigration(f.command, f.options)).toEqual({ status: 'cancelled' })
+  await writeFile(join(f.sourceData, 'unknown.bin'), 'unknown')
   const blocked = await coordinateDataMigration(f.command, f.options)
-  expect(blocked).toMatchObject({ status: 'blocked', blockers: [expect.stringContaining('Keychain')] })
+  expect(blocked).toMatchObject({ status: 'blocked', blockers: [expect.stringContaining('Unclassified')] })
   expect(JSON.stringify(blocked)).not.toContain('fixture-do-not-read')
-  expect(f.confirm).not.toHaveBeenCalled()
+  await rm(join(f.sourceData, 'unknown.bin'))
   await rm(join(f.sourceData, 'personal-cloud-device.json'))
   f.confirm.mockImplementation(async () => {
     await writeFile(join(f.sourceData, 'settings.json'), '{}')

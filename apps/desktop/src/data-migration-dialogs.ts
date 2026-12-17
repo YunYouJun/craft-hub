@@ -11,8 +11,8 @@ export async function chooseDataMigration(signal: AbortSignal): Promise<DataMigr
   const choice = await dialog.showMessageBox({
     type: 'info',
     title: 'Craft Hub · 普通资料迁移',
-    message: '迁移不含设备身份的资料',
-    detail: '复制项目、设置和便携配置，保留源资料及原生版已有资料。包含加密设备身份或身份迁移保护的资料必须使用身份迁移流程，不能通过这里绕过。',
+    message: '迁移资料到原生版',
+    detail: '复制项目、设置和便携配置，保留源资料及原生版已有资料。Personal Cloud 设备凭据不会迁移，请在原生版重新登录。',
     buttons: ['取消', '复制到原生版…', '恢复已有复制…', '回退已有复制…'],
     defaultId: 0,
     cancelId: 0,
@@ -53,6 +53,9 @@ export async function confirmDataMigration(review: DataMigrationReview, signal: 
       : review.kind === 'rollback-data'
         ? '归档当前原生资料及后续编辑，再恢复之前的原生资料。后续编辑不会合并回源宿主。'
         : '根据已有事务和目录状态完成复制或恢复之前的原生资料。无法确认的状态将保留供人工处理。',
+    ...(copying && review.profile.notices.length
+      ? review.profile.notices.slice(0, 8).map(value => `提示：${value.slice(0, 500).replace(/\p{Cc}/gu, ' ')}`)
+      : []),
     '不会转移设备身份、启动账号同步、加载插件、运行命令、改变项目信任或接管默认应用。保存审阅报告可查看完整条目和版本。',
   ].join('\n\n')
   while (!signal.aborted) {
@@ -96,7 +99,7 @@ export async function showDataMigrationResult(result: DataMigrationResult, signa
     await dialog.showMessageBox({
       type: 'warning',
       message: '资料尚不能复制',
-      detail: `只读检查发现 ${result.blockers.length} 项需处理的问题，尚未修改资料：\n\n${result.blockers.slice(0, 8).map(value => value.slice(0, 500).replace(/\p{Cc}/gu, ' ')).join('\n\n')}\n\n加密设备身份请使用身份迁移流程；修复其他问题后重新审阅。`,
+      detail: `只读检查发现 ${result.blockers.length} 项需处理的问题，尚未修改资料：\n\n${result.blockers.slice(0, 8).map(value => value.slice(0, 500).replace(/\p{Cc}/gu, ' ')).join('\n\n')}\n\n请修复上述问题后重新审阅；云设备凭据会自动排除并在原生版重新登录。`,
       buttons: ['关闭'],
       signal,
     })

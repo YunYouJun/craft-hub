@@ -3,7 +3,8 @@ import AppKit
 import CraftHubMacCore
 import SwiftUI
 
-/// Native macOS prototype of the primary desktop host (ADR 0012).
+/// Native macOS primary host (ADR 0017).
+@main
 struct CraftHubApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @Environment(\.openWindow) private var openWindow

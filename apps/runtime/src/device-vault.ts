@@ -1,12 +1,36 @@
-import type { DeviceIdentity, IdentityTransferEnvelope, IdentityTransferReview } from '@craft-hub/personal-cloud'
+import type { DeviceIdentity } from '@craft-hub/personal-cloud'
 import { Buffer } from 'node:buffer'
-import { createHash, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { IdentityTransferError, personalCloudOrigin, sealIdentityTransfer, validateDeviceIdentity, validateIdentityTransferRequest } from '@craft-hub/personal-cloud'
-import { canonicalProfilePath } from 'craft-hub'
+
+const invalidDeviceIdentityMessage = 'Stored personal-cloud device identity is invalid or unavailable'
+
+function validateDeviceIdentity(value: unknown): DeviceIdentity {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error(invalidDeviceIdentityMessage)
+    const identity = value as DeviceIdentity
+    if (Object.keys(value).some(key => !['deviceId', 'privateKey', 'publicKey'].includes(key))
+      || typeof identity.privateKey !== 'string' || identity.privateKey.length > 1024
+      || typeof identity.publicKey !== 'string' || identity.publicKey.length > 1024
+      || (identity.deviceId !== undefined && (typeof identity.deviceId !== 'string' || !/^[\w.-]{1,128}$/.test(identity.deviceId)))) {
+      throw new Error(invalidDeviceIdentityMessage)
+    }
+    const secret = createPrivateKey(identity.privateKey)
+    const publicKey = createPublicKey(identity.publicKey)
+    if (secret.asymmetricKeyType !== 'ed25519' || publicKey.asymmetricKeyType !== 'ed25519'
+      || !createPublicKey(secret).equals(publicKey)
+      || secret.export({ format: 'pem', type: 'pkcs8' }) !== identity.privateKey
+      || publicKey.export({ format: 'pem', type: 'spki' }) !== identity.publicKey) {
+      throw new Error(invalidDeviceIdentityMessage)
+    }
+    return { ...(identity.deviceId === undefined ? {} : { deviceId: identity.deviceId }), privateKey: identity.privateKey, publicKey: identity.publicKey }
+  }
+  catch { throw new Error(invalidDeviceIdentityMessage) }
+}
 
 export interface SecureStorage {
   decryptString: (encrypted: Buffer) => string
@@ -37,53 +61,12 @@ export class DeviceVault {
   async load(): Promise<DeviceIdentity | undefined> {
     this.assertSecureStorage()
     try {
-      const snapshot = await this.readSnapshot()
-      if (!snapshot)
+      const stored = await this.readSnapshot()
+      if (!stored)
         return undefined
-      return this.decrypt(snapshot.stored)
+      return this.decrypt(stored)
     }
-    catch { throw new IdentityTransferError() }
-  }
-
-  /** Read-only review. Does not decrypt, create an identity or ask for system authentication. */
-  async previewTransfer(): Promise<IdentityTransferReview | undefined> {
-    try {
-      const snapshot = await this.readSnapshot()
-      if (!snapshot)
-        return undefined
-      return {
-        sourceData: await canonicalProfilePath(dirname(this.path)),
-        sourceRevision: snapshot.revision,
-        publicKey: snapshot.stored.publicKey,
-        ...(snapshot.stored.deviceId === undefined ? {} : { deviceId: snapshot.stored.deviceId }),
-      }
-    }
-    catch { throw new IdentityTransferError() }
-  }
-
-  /** Host-only transfer after explicit review, while the coordinator holds exclusive source/target leases. */
-  async sealTransfer(input: unknown, configured: { endpoint: string, webOrigin: string }): Promise<IdentityTransferEnvelope> {
-    try {
-      const request = validateIdentityTransferRequest(input)
-      const source = await canonicalProfilePath(dirname(this.path))
-      const target = await canonicalProfilePath(request.targetProfile)
-      if (source === sep || target === sep || request.sourceData !== source || request.targetProfile !== target || source === target
-        || source.startsWith(target + sep) || target.startsWith(source + sep)
-        || personalCloudOrigin(configured.endpoint) !== request.endpoint || personalCloudOrigin(configured.webOrigin) !== request.webOrigin) {
-        throw new IdentityTransferError()
-      }
-      const snapshot = await this.readSnapshot()
-      if (!snapshot || snapshot.revision !== request.sourceRevision
-        || snapshot.stored.publicKey !== request.publicKey || snapshot.stored.deviceId !== request.deviceId) {
-        throw new IdentityTransferError()
-      }
-      this.assertSecureStorage()
-      const identity = this.decrypt(snapshot.stored)
-      if ((await this.readSnapshot())?.revision !== request.sourceRevision)
-        throw new IdentityTransferError()
-      return sealIdentityTransfer(request, identity)
-    }
-    catch { throw new IdentityTransferError() }
+    catch { throw new Error(invalidDeviceIdentityMessage) }
   }
 
   private decrypt(stored: StoredDeviceIdentity): DeviceIdentity {
@@ -94,7 +77,7 @@ export class DeviceVault {
     })
   }
 
-  private async readSnapshot(): Promise<{ stored: StoredDeviceIdentity, revision: string } | undefined> {
+  private async readSnapshot(): Promise<StoredDeviceIdentity | undefined> {
     // O_NOFOLLOW is unavailable on Windows. Verify the pathname and opened identity on every host.
     const entry = await lstat(this.path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT')
@@ -103,7 +86,7 @@ export class DeviceVault {
     if (!entry)
       return undefined
     if (!entry.isFile() || entry.isSymbolicLink())
-      throw new IdentityTransferError()
+      throw new Error(invalidDeviceIdentityMessage)
     const file = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT')
         throw error
@@ -113,13 +96,13 @@ export class DeviceVault {
     try {
       const info = await file.stat()
       if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino || info.nlink !== 1 || info.size > 16 * 1024 || (process.getuid && info.uid !== process.getuid()))
-        throw new IdentityTransferError()
+        throw new Error(invalidDeviceIdentityMessage)
       // Bound the read even if a non-cooperating writer grows the file after stat.
       const buffer = Buffer.alloc(16 * 1024 + 1)
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
       const current = await lstat(this.path)
       if (bytesRead > 16 * 1024 || !current.isFile() || current.isSymbolicLink() || current.dev !== info.dev || current.ino !== info.ino || current.ctimeMs !== info.ctimeMs)
-        throw new IdentityTransferError()
+        throw new Error(invalidDeviceIdentityMessage)
       const bytes = buffer.subarray(0, bytesRead)
       const stored = JSON.parse(bytes.toString('utf8')) as StoredDeviceIdentity
       if (!stored || typeof stored !== 'object' || Array.isArray(stored)
@@ -129,9 +112,9 @@ export class DeviceVault {
         || (stored.deviceId !== undefined && (typeof stored.deviceId !== 'string' || !/^[\w.-]{1,128}$/.test(stored.deviceId)))
         || typeof stored.encryptedPrivateKey !== 'string' || !stored.encryptedPrivateKey
         || Buffer.from(stored.encryptedPrivateKey, 'base64').toString('base64') !== stored.encryptedPrivateKey) {
-        throw new IdentityTransferError()
+        throw new Error(invalidDeviceIdentityMessage)
       }
-      return { stored, revision: createHash('sha256').update(bytes).digest('hex') }
+      return stored
     }
     finally { await file.close() }
   }

@@ -6,12 +6,7 @@ import '@craft-hub/runtime/node-network-bootstrap'
 try {
   const { selectDesktopHostMode } = await import('./native-migration-entry.ts')
   const mode = await selectDesktopHostMode(process.argv)
-  if (mode.kind === 'identity-transfer') {
-    const { prepareIdentityTransferHost } = await import('./identity-transfer-host.ts')
-    const run = await prepareIdentityTransferHost()
-    void run()
-  }
-  else if (mode.kind === 'migration') {
+  if (mode.kind === 'migration') {
     const { prepareNativeMigrationHost } = await import('./native-migration-host.ts')
     const run = await prepareNativeMigrationHost(mode.gate)
     void run()

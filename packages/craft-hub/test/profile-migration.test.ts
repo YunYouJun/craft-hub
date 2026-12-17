@@ -5,14 +5,12 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, expect, it } from 'vitest'
 import { acquireProfileLease } from '../src/profile-lease'
-import { applyProfileMigration, previewProfileMigration, previewProfileRecovery, previewProfileRollback, ProfileMigrationRecoveryError, recoverProfileMigration, rollbackProfileMigration } from '../src/profile-migration'
+import { applyProfileMigration, personalCloudReauthNotice, previewProfileMigration, previewProfileRecovery, previewProfileRollback, ProfileMigrationRecoveryError, recoverProfileMigration, rollbackProfileMigration } from '../src/profile-migration'
 import { CraftHubRuntime } from '../src/runtime'
 import { startCraftHubServer } from '../src/server'
 import { stopMigrationFixture, waitForMigrationCheckpoint } from './fixtures/migration-process'
 
 const roots: string[] = []
-// Complete durable filesystem transactions can exceed the default deadline on hosted Windows disks.
-const transactionTimeout = process.platform === 'win32' ? 15_000 : 5000
 async function stopped() {}
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })))
@@ -21,10 +19,11 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'craft-hub-migration-fixture-'))
   roots.push(root)
   const paths = { sourceData: join(root, 'electron'), sourceConfig: join(root, 'portable'), target: join(root, 'native') }
-  await Promise.all([paths.sourceData, paths.sourceConfig, join(paths.target, 'runtime'), join(paths.target, 'native')].map(path => mkdir(path, { recursive: true })))
+  await Promise.all([paths.sourceData, paths.sourceConfig, join(paths.target, 'runtime'), join(paths.target, 'native'), join(root, 'notes')].map(path => mkdir(path, { recursive: true })))
   const projects = [{ id: 'project-one', path: join(root, 'project'), name: 'Fixture', trust: 'untrusted', addedAt: '2026-01-01T00:00:00Z' }]
   await writeFile(join(paths.sourceData, 'projects.json'), JSON.stringify(projects))
   await writeFile(join(paths.sourceData, 'settings.json'), '{"workbench.locale":"en"}')
+  await writeFile(join(paths.sourceData, 'document-spaces.json'), JSON.stringify({ schemaVersion: 1, spaces: [{ id: 'space-1', title: 'Notes', rootPath: join(root, 'notes') }] }))
   await writeFile(join(paths.sourceData, 'Cookies'), 'browser session must stay behind')
   await writeFile(join(paths.sourceConfig, 'config.jsonc'), '// keep comments\n{"schemaVersion":1,"workspaceOrder":[],"groups":[],"workspaceGroups":{}}\n')
   await writeFile(join(paths.target, 'runtime/projects.json'), '[]')
@@ -41,22 +40,28 @@ it('keeps preflight read-only and copies reviewed state with backups, native dra
   const preview = await previewProfileMigration(paths)
   expect(await readdir(root)).toEqual(before)
   expect(preview.blockers).toEqual([])
+  expect(preview.notices).toEqual([])
   expect(preview.excluded).toEqual(['Cookies'])
   expect(JSON.stringify(preview)).not.toContain('unsent native draft')
   const receipt = await applyProfileMigration(paths, preview.revision, stopped)
   expect(receipt.phase).toBe('complete')
   expect(await readFile(join(paths.target, 'config/config.jsonc'), 'utf8')).toContain('// keep comments')
+  expect(JSON.parse(await readFile(join(paths.target, 'runtime/document-spaces.json'), 'utf8'))).toEqual({ schemaVersion: 1, spaces: [{ id: 'space-1', title: 'Notes', rootPath: join(root, 'notes') }] })
+  expect(JSON.parse(await readFile(join(paths.sourceData, 'document-spaces.json'), 'utf8'))).toEqual({ schemaVersion: 1, spaces: [{ id: 'space-1', title: 'Notes', rootPath: join(root, 'notes') }] })
   expect(await readFile(join(paths.target, 'native/capture-draft.json'), 'utf8')).toContain('unsent native draft')
   expect(JSON.parse(await readFile(join(paths.target, 'runtime/plugins.json'), 'utf8')).installed[0].packagePath).toBe(join(preview.paths.target, 'runtime/plugins/packages/fixture/1'))
   expect(await readFile(join(receipt.transaction, 'previous/runtime/projects.json'), 'utf8')).toBe('[]')
   expect(JSON.parse(await readFile(join(receipt.transaction, 'source/runtime/projects.json'), 'utf8'))).toEqual(projects)
   expect(JSON.parse(await readFile(join(paths.sourceData, 'projects.json'), 'utf8'))).toEqual(projects)
   await expect(stat(join(paths.target, 'runtime/Cookies'))).rejects.toMatchObject({ code: 'ENOENT' })
-  if (process.platform !== 'win32')
+  if (process.platform !== 'win32') {
     expect((await stat(join(paths.target, 'runtime/projects.json'))).mode & 0o777).toBe(0o600)
+    expect((await stat(join(paths.target, 'runtime/document-spaces.json'))).mode & 0o777).toBe(0o600)
+  }
   const runtime = new CraftHubRuntime({ dataDir: join(paths.target, 'runtime'), configDir: join(paths.target, 'config') })
   try {
     expect(await runtime.store.listProjects()).toEqual(projects)
+    expect(await runtime.documentSpaces.listSpaces()).toMatchObject([{ id: 'space-1', title: 'Notes', rootPath: join(root, 'notes') }])
     expect(await runtime.store.listRuns()).toEqual([])
     expect(await runtime.store.listAgentTasks()).toEqual([])
     expect((await applyProfileMigration(paths, preview.revision, stopped)).alreadyApplied).toBe(true)
@@ -72,7 +77,7 @@ it('keeps preflight read-only and copies reviewed state with backups, native dra
   expect((await rollbackProfileMigration(receipt.transaction, rollback.revision, stopped)).alreadyApplied).toBe(true)
 })
 
-it('blocks changed reviews, active hosts, unknown files, encrypted identities and unresolved native retries', async () => {
+it('excludes personal-cloud-device.json with a reauth notice and still blocks unknown files, active hosts and unresolved native retries', async () => {
   const { paths } = await fixture()
   const original = await previewProfileMigration(paths)
   await writeFile(join(paths.sourceData, 'settings.json'), '{"workbench.locale":"zh-CN"}')
@@ -88,10 +93,20 @@ it('blocks changed reviews, active hosts, unknown files, encrypted identities an
   }
   finally { await app.close() }
   await writeFile(join(paths.sourceData, 'personal-cloud-device.json'), '{"encryptedPrivateKey":"do-not-display"}')
+  const withCloudIdentity = await previewProfileMigration(paths)
+  expect(withCloudIdentity.blockers).toEqual([])
+  expect(withCloudIdentity.excluded).toContain('personal-cloud-device.json')
+  expect(withCloudIdentity.notices).toEqual([personalCloudReauthNotice])
+  expect(JSON.stringify(withCloudIdentity)).not.toContain('do-not-display')
+  const migrated = await applyProfileMigration(paths, withCloudIdentity.revision, stopped)
+  expect(migrated.phase).toBe('complete')
+  await expect(stat(join(paths.target, 'runtime/personal-cloud-device.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(paths.sourceData, 'personal-cloud-device.json'), 'utf8')).toBe('{"encryptedPrivateKey":"do-not-display"}')
   await writeFile(join(paths.sourceData, 'unknown.bin'), 'unknown')
   await writeFile(join(paths.target, 'native/capture-draft.json'), '{"requestID":"pending"}')
   const blocked = await previewProfileMigration(paths)
-  expect(blocked.blockers.join(' ')).toMatch(/Keychain.*Unclassified.*retry/)
+  expect(blocked.blockers.join(' ')).toMatch(/Unclassified.*retry/)
+  expect(blocked.notices).toEqual([personalCloudReauthNotice])
   expect(JSON.stringify(blocked)).not.toContain('do-not-display')
   await expect(applyProfileMigration(paths, blocked.revision, stopped)).rejects.toThrow('unresolved blockers')
 })
@@ -223,25 +238,6 @@ it('returns an explicit retained recovery path when copying fails after journal 
   const recovery = await previewProfileRecovery(retained!.transaction)
   expect((await recoverProfileMigration(recovery.transaction, stopped, recovery.reviewRevision)).phase).toBe('aborted')
   expect(await readFile(join(paths.target, 'runtime/projects.json'), 'utf8')).toBe('[]')
-})
-
-it('refuses identity journals before offering a data-only recovery review', { timeout: transactionTimeout }, async () => {
-  const { paths } = await fixture()
-  const review = await previewProfileMigration(paths)
-  const receipt = await applyProfileMigration(paths, review.revision, stopped)
-  const path = join(receipt.transaction, 'journal.json')
-  const journal = JSON.parse(await readFile(path, 'utf8'))
-  journal.identity = {
-    binding: { id: 'd'.repeat(64), sourceRevision: review.sourceRevision, publicKey: 'public-fixture', endpoint: 'https://api.example.com', webOrigin: 'https://cloud.example.com' },
-    decision: 'commit',
-    settled: true,
-  }
-  await writeFile(path, JSON.stringify(journal), { mode: 0o600 })
-  const before = await readFile(path)
-  await expect(previewProfileRecovery(receipt.transaction)).rejects.toThrow('authenticated profile and identity recovery')
-  await expect(recoverProfileMigration(receipt.transaction, stopped)).rejects.toThrow('authenticated profile and identity recovery')
-  await expect(rollbackProfileMigration(receipt.transaction, 'unreviewed', stopped)).rejects.toThrow('authenticated profile and identity recovery')
-  expect(await readFile(path)).toEqual(before)
 })
 
 it('rejects malformed configuration and journals without displaying their contents', async () => {

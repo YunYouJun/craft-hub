@@ -14,8 +14,7 @@ let package = Package(
     .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.19.0"),
   ],
   targets: [
-    .target(name: "CraftHubIdentityIPC", linkerSettings: [.linkedLibrary("bsm")]),
-    .target(name: "CraftHubMacCore", dependencies: ["CraftHubIdentityIPC"], swiftSettings: [.swiftLanguageMode(.v5)]),
+    .target(name: "CraftHubMacCore", swiftSettings: [.swiftLanguageMode(.v5)]),
     .executableTarget(
       name: "CraftHubMac",
       dependencies: [
