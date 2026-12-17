@@ -1,7 +1,8 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { NativeDeviceVault, NativeHostChannel, NativeYunleAuthClient } from '../src/native-host-channel'
+import { NativeDeviceVault, NativeHostChannel } from '../src/native-host-channel'
+import { NativeYunleAuthClient } from '../src/native-yunle-auth'
 
 function fixture(timeoutMs?: number) {
   const incoming = new PassThrough()
@@ -173,23 +174,35 @@ describe('native private host channel', () => {
         signedIn: true,
         reauthRequired: false,
         uid: 'uid-1',
+        sessionId: 'sid-1',
         displayName: 'Alice',
         issuer: 'https://auth.yunle.fun/api/auth',
         clientId: 'craft-hub-macos',
         resource: 'https://todo-api.yunle.fun',
         accountLabel: 'Alice',
       })
-      await expect(statusPromise).resolves.toMatchObject({ signedIn: true, uid: 'uid-1', clientId: 'craft-hub-macos' })
+      await expect(statusPromise).resolves.toMatchObject({ signedIn: true, uid: 'uid-1', sessionId: 'sid-1', clientId: 'craft-hub-macos' })
 
-      const tokenPromise = auth.getAccessToken({ forceRefresh: true })
-      expect(f.frames.at(-1)).toMatchObject({ method: 'yunleAuth.token', payload: { forceRefresh: true } })
+      const tokenPromise = auth.getAccessToken({ forceRefresh: true, expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
+      expect(f.frames.at(-1)).toMatchObject({ method: 'yunleAuth.token', payload: { forceRefresh: true, expectedUID: 'uid-1', expectedSessionId: 'sid-1' } })
       f.reply({
         accessToken: 'jwt-token',
         tokenType: 'Bearer',
         uid: 'uid-1',
+        sessionId: 'sid-1',
         resource: 'https://todo-api.yunle.fun',
       })
-      await expect(tokenPromise).resolves.toMatchObject({ accessToken: 'jwt-token', tokenType: 'Bearer' })
+      await expect(tokenPromise).resolves.toMatchObject({ accessToken: 'jwt-token', tokenType: 'Bearer', sessionId: 'sid-1' })
+
+      const markPromise = auth.markReauthRequired({ expectedUID: 'uid-1', expectedSessionId: 'sid-1', message: 'Expired' })
+      expect(f.frames.at(-1)).toMatchObject({ method: 'yunleAuth.markReauthRequired', payload: { expectedUID: 'uid-1', expectedSessionId: 'sid-1', message: 'Expired' } })
+      f.reply(null)
+      await expect(markPromise).resolves.toBeUndefined()
+
+      const switchedPromise = auth.getAccessToken({ expectedUID: 'uid-1' })
+      const switchedId = f.frames.at(-1)!.id
+      f.incoming.write(`${JSON.stringify({ hostBridge: 1, id: switchedId, ok: false, error: 'accountChanged' })}\n`)
+      await expect(switchedPromise).rejects.toMatchObject({ code: 'accountChanged' })
 
       const reauthPromise = auth.getAccessToken()
       const errId = f.frames.at(-1)!.id
@@ -201,10 +214,48 @@ describe('native private host channel', () => {
       f.reply(null)
       await expect(signOutPromise).resolves.toBeUndefined()
 
+      // Mismatched resource, non-Bearer tokenType, or malformed provider response must fail WITHOUT closing vault channel!
+      const badResource = auth.getStatus()
+      f.reply({
+        signedIn: true,
+        reauthRequired: false,
+        issuer: 'https://auth.yunle.fun/api/auth',
+        clientId: 'craft-hub-macos',
+        resource: 'https://wrong-resource.example',
+      })
+      await expect(badResource).rejects.toMatchObject({ code: 'unavailable' })
+
+      const badTokenType = auth.getAccessToken()
+      f.reply({
+        accessToken: 'jwt-token',
+        tokenType: 'MAC',
+        uid: 'uid-1',
+        resource: 'https://todo-api.yunle.fun',
+      })
+      await expect(badTokenType).rejects.toMatchObject({ code: 'unavailable' })
+
       const badStatus = auth.getStatus()
       f.reply({ signedIn: 'yes' })
       await expect(badStatus).rejects.toMatchObject({ code: 'unavailable' })
-      await expect(auth.getStatus()).rejects.toMatchObject({ code: 'unavailable' })
+
+      const vault = new NativeDeviceVault(f.channel)
+      const vaultLoad = vault.load()
+      f.reply(null)
+      await expect(vaultLoad).resolves.toBeUndefined()
+    }
+    finally { f.close() }
+  })
+
+  it('keeps the shared pipe healthy when an auth request opts out of retireOnTimeout', async () => {
+    const f = fixture(15)
+    try {
+      const stalledAuth = f.channel.request('yunleAuth.status', {}, { timeoutMs: 15, retireOnTimeout: false })
+      await expect(stalledAuth).rejects.toMatchObject({ code: 'timeout' })
+
+      const vault = new NativeDeviceVault(f.channel)
+      const vaultLoad = vault.load()
+      f.reply(null)
+      await expect(vaultLoad).resolves.toBeUndefined()
     }
     finally { f.close() }
   })

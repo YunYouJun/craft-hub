@@ -165,13 +165,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     PerformanceTrace.mark(.appLaunched)
     NSApp.setActivationPolicy(.regular)
     NativePreferences.shared.start()
+    panels.yunleAuth = yunleAuth
     yunleAuth.ensurePresentationWindow = { [weak self] in self?.showMainWindow() }
     yunleAuth.onAuthStateChanged = { [weak self] in
       guard let self else { return }
-      Task {
-        await self.model.today.load()
-        if self.panels.capture.isOpen { await self.panels.capture.load() }
-      }
+      self.model.today.invalidate()
+      self.panels.capture.invalidateAccountState()
+      Task { await self.model.today.load(force: true) }
+      Task { if self.panels.capture.isOpen { await self.panels.capture.load() } }
     }
     yunleAuth.start()
     panels.signInYunleFun = { [weak self] in
@@ -434,7 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private var nativeOperationPending: Bool {
     model.webOperationPending || model.webDraftDirty || panels.capture.busy || model.plugins.busy
-      || model.cloud.operating || yunleAuth.isBusy
+      || model.cloud.operating || yunleAuth.hasActiveWork
       || model.codexActivity.busy || defaultLinks.busy
       || model.machine?.installations.installing == true
       || model.machine?.installations.uncertain != nil
@@ -586,6 +587,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         },
         shutdown: {
           self.stopResidency()
+          self.yunleAuth.stop()
           self.snapshotRefresh?.cancel()
           self.projectImportTask?.cancel()
           self.panels.stop()
@@ -603,6 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     guard isPrimary else { return }
     stopResidency()
+    yunleAuth.stop()
     snapshotRefresh?.cancel()
     projectImportTask?.cancel()
     panels.stop()

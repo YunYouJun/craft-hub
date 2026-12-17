@@ -11,6 +11,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
   var showMainWindow: () -> Void = {}
   var onSurfaceOpened: () -> Void = {}
   var signInYunleFun: (() -> Void)?
+  var yunleAuth: NativeYunleAuthModel?
   private var palettePanel: NSPanel?
   private var capturePanel: NSPanel?
   private var hotKey: EventHotKeyRef?
@@ -59,7 +60,8 @@ final class NativePanels: NSObject, NSWindowDelegate {
               self?.showMainWindow()
               self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
             }
-          }))
+          },
+          yunleAuth: yunleAuth))
     }
     capture.opened()
     capturePanel?.title = L10n.text.copy("快速记录", "Quick Capture")

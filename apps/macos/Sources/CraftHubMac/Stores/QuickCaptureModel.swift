@@ -24,6 +24,7 @@ final class QuickCaptureModel {
   @ObservationIgnored private var revision = 0
   @ObservationIgnored private var parsedDraft: CaptureDraft?
   @ObservationIgnored private var connectionRevision = 0
+  @ObservationIgnored private var pendingReload = false
   private var text: L10n { L10n.text }
   private var locale: String { text.chinese ? "zh-CN" : "en" }
   var busy: Bool { saving || analyzing }
@@ -53,6 +54,31 @@ final class QuickCaptureModel {
     loading = false
     aiAvailable = false
     if isOpen { Task { await load() } }
+  }
+  /// Clears account-specific connection and destination state while preserving unsaved draft content.
+  func invalidateAccountState() {
+    connectionRevision += 1
+    revision += 1
+    previewing = false
+    previewTask?.cancel()
+    connection = nil
+    lists = []
+    aiAvailable = false
+    document.draft.listId = nil
+    document.requestID = nil
+    document.fingerprint = nil
+    document.receipt = nil
+    error = nil
+    if busy {
+      pendingReload = true
+      loading = false
+    }
+  }
+  private func flushPendingReloadIfIdle() {
+    if pendingReload && !busy && isOpen {
+      pendingReload = false
+      Task { await load() }
+    }
   }
   func opened() {
     isOpen = true
@@ -121,6 +147,7 @@ final class QuickCaptureModel {
     defer {
       if ai { analyzing = false }
       if version == revision { previewing = false }
+      if ai { flushPendingReloadIfIdle() }
     }
     do {
       var result = try await client.previewCapture(text: document.text, lists: lists, ai: ai, locale: locale)
@@ -182,7 +209,10 @@ final class QuickCaptureModel {
     revision += 1
     saving = true
     error = nil
-    defer { saving = false }
+    defer {
+      saving = false
+      flushPendingReloadIfIdle()
+    }
     do {
       let draft = document.draft
       var payload = [

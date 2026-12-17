@@ -74,7 +74,7 @@ public final class NativeRuntimeChannel: @unchecked Sendable {
   private var decoder = NativeHostOutputDecoder()
   private var closed = false
   private var pending = 0
-  private let server: NativeVaultServer
+  private let server: NativeHostServer
   private let writer: NativePipeWriter
   private let failed: @Sendable () -> Void
 
@@ -83,7 +83,7 @@ public final class NativeRuntimeChannel: @unchecked Sendable {
     failed: @escaping @Sendable () -> Void
   ) throws {
     writer = try NativePipeWriter(handle: input)
-    server = NativeVaultServer(vault: vault, yunleAuth: yunleAuth)
+    server = NativeHostServer(vault: vault, yunleAuth: yunleAuth)
     self.failed = failed
   }
 
@@ -93,7 +93,7 @@ public final class NativeRuntimeChannel: @unchecked Sendable {
     for message in messages {
       switch message {
       case .connection(let value): connection = value
-      case .vault(let request):
+      case .request(let request):
         Task {
           defer { finished() }
           do { try await writer.send(server.reply(to: request)) } catch { if isOpen { failed() } }
@@ -131,7 +131,7 @@ public final class NativeRuntimeChannel: @unchecked Sendable {
     guard !closed else { throw NativeHostChannelError.closed }
     let messages = try decoder.append(data)
     let incoming = messages.filter {
-      if case .vault = $0 { return true }
+      if case .request = $0 { return true }
       return false
     }.count
     guard pending + incoming <= 8 else { throw NativeHostChannelError.busy }

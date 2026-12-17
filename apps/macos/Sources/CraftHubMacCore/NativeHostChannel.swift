@@ -13,13 +13,14 @@ public enum NativeHostChannelError: LocalizedError {
 }
 
 /// Versioned and strictly bounded child-to-parent messages. This contract is never a web bridge method.
-public struct NativeVaultRequest: Sendable {
+public struct NativeHostRequest: Sendable {
   public enum Operation: Sendable {
     case load, create
     case register(CloudDeviceIdentity, String)
     case clear(CloudDeviceIdentity)
     case yunleAuthStatus
-    case yunleAuthToken(forceRefresh: Bool)
+    case yunleAuthToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?)
+    case yunleAuthMarkReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?)
     case yunleAuthSignOut
   }
   public let id: String
@@ -54,7 +55,9 @@ public struct NativeVaultRequest: Sendable {
         guard payload.isEmpty else { throw NativeHostChannelError.invalidFrame }
         operation = .yunleAuthStatus
       case "yunleAuth.token":
-        guard Set(payload.keys).isSubset(of: ["forceRefresh"]) else { throw NativeHostChannelError.invalidFrame }
+        guard Set(payload.keys).isSubset(of: ["forceRefresh", "expectedUID", "expectedSessionId"]) else {
+          throw NativeHostChannelError.invalidFrame
+        }
         var forceRefresh = false
         if let rawFlag = payload["forceRefresh"] {
           guard let flag = rawFlag as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
@@ -62,13 +65,33 @@ public struct NativeVaultRequest: Sendable {
           }
           forceRefresh = flag.boolValue
         }
-        operation = .yunleAuthToken(forceRefresh: forceRefresh)
+        let expectedUID = try Self.optionalText(payload["expectedUID"], maxLength: 128)
+        let expectedSessionId = try Self.optionalText(payload["expectedSessionId"], maxLength: 128)
+        operation = .yunleAuthToken(
+          forceRefresh: forceRefresh, expectedUID: expectedUID, expectedSessionId: expectedSessionId)
+      case "yunleAuth.markReauthRequired":
+        guard Set(payload.keys).isSubset(of: ["expectedUID", "expectedSessionId", "message"]) else {
+          throw NativeHostChannelError.invalidFrame
+        }
+        let expectedUID = try Self.optionalText(payload["expectedUID"], maxLength: 128)
+        let expectedSessionId = try Self.optionalText(payload["expectedSessionId"], maxLength: 128)
+        let message = try Self.optionalText(payload["message"], maxLength: 256)
+        operation = .yunleAuthMarkReauthRequired(
+          expectedUID: expectedUID, expectedSessionId: expectedSessionId, message: message)
       case "yunleAuth.signOut":
         guard payload.isEmpty else { throw NativeHostChannelError.invalidFrame }
         operation = .yunleAuthSignOut
       default: throw NativeHostChannelError.invalidFrame
       }
     } catch { throw NativeHostChannelError.invalidFrame }
+  }
+
+  private static func optionalText(_ value: Any?, maxLength: Int) throws -> String? {
+    guard let value, !(value is NSNull) else { return nil }
+    guard let text = value as? String, !text.isEmpty, text.count <= maxLength else {
+      throw NativeHostChannelError.invalidFrame
+    }
+    return text
   }
 
   private static func identity(_ value: Any?) throws -> CloudDeviceIdentity {
@@ -87,7 +110,7 @@ public struct NativeVaultRequest: Sendable {
 public struct NativeHostOutputDecoder: Sendable {
   public enum Message: Sendable {
     case connection(RuntimeConnection)
-    case vault(NativeVaultRequest)
+    case request(NativeHostRequest)
   }
   private var buffer = Data()
   private var receivedHandshake = false
@@ -109,7 +132,7 @@ public struct NativeHostOutputDecoder: Sendable {
         guard let newline else { break }
         guard messages.count < 32 else { throw NativeHostChannelError.busy }
         if receivedHandshake {
-          messages.append(.vault(try NativeVaultRequest(frame: buffer)))
+          messages.append(.request(try NativeHostRequest(frame: buffer)))
         } else {
           messages.append(.connection(try RuntimeConnection(handshake: buffer)))
           receivedHandshake = true
@@ -127,7 +150,9 @@ public struct NativeHostOutputDecoder: Sendable {
 }
 
 /// Handles one sidecar generation. Closing it discards pending replies; failed mutations must be re-read.
-public actor NativeVaultServer {
+public actor NativeHostServer {
+  private static let maxFrameBytesWithNewline = 16 * 1024 + 1
+
   private let vault: KeychainDeviceVault?
   private let yunleAuth: (any NativeYunleAuthProvider)?
   private var closed = false
@@ -145,7 +170,7 @@ public actor NativeVaultServer {
     if !pending.isEmpty { await withCheckedContinuation { closeWaiters.append($0) } }
   }
 
-  public func reply(to request: NativeVaultRequest) async throws -> Data {
+  public func reply(to request: NativeHostRequest) async throws -> Data {
     guard !closed else { throw NativeHostChannelError.closed }
     let key = request.id.lowercased()
     guard !pending.contains(key), !recent.contains(key) else { throw NativeHostChannelError.invalidFrame }
@@ -161,6 +186,7 @@ public actor NativeVaultServer {
       }
     }
     var response: [String: Any] = ["hostBridge": 1, "id": request.id]
+    var isAuthOperation = false
     switch request.operation {
     case .load, .create, .register, .clear:
       if let vault {
@@ -174,7 +200,7 @@ public actor NativeVaultServer {
           case .clear(let expected):
             try await vault.clear(expected: expected)
             identity = nil
-          case .yunleAuthStatus, .yunleAuthToken, .yunleAuthSignOut:
+          case .yunleAuthStatus, .yunleAuthToken, .yunleAuthMarkReauthRequired, .yunleAuthSignOut:
             identity = nil
           }
           response["ok"] = true
@@ -192,18 +218,31 @@ public actor NativeVaultServer {
         response["ok"] = false
         response["error"] = "unconfigured"
       }
-    case .yunleAuthStatus, .yunleAuthToken, .yunleAuthSignOut:
+    case .yunleAuthStatus, .yunleAuthToken, .yunleAuthMarkReauthRequired, .yunleAuthSignOut:
+      isAuthOperation = true
       if let yunleAuth {
         do {
           switch request.operation {
           case .yunleAuthStatus:
             let status = await yunleAuth.status()
+            guard Self.withinStatusLimits(status) else {
+              throw NativeYunleAuthBridgeError.unavailable
+            }
             response["ok"] = true
             response["value"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(status))
-          case .yunleAuthToken(let forceRefresh):
-            let token = try await yunleAuth.accessToken(forceRefresh: forceRefresh)
+          case .yunleAuthToken(let forceRefresh, let expectedUID, let expectedSessionId):
+            let token = try await yunleAuth.accessToken(
+              forceRefresh: forceRefresh, expectedUID: expectedUID, expectedSessionId: expectedSessionId)
+            guard Self.withinTokenLimits(token) else {
+              throw NativeYunleAuthBridgeError.unavailable
+            }
             response["ok"] = true
             response["value"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(token))
+          case .yunleAuthMarkReauthRequired(let expectedUID, let expectedSessionId, let message):
+            try await yunleAuth.markReauthRequired(
+              expectedUID: expectedUID, expectedSessionId: expectedSessionId, message: message)
+            response["ok"] = true
+            response["value"] = NSNull()
           case .yunleAuthSignOut:
             try await yunleAuth.signOut()
             response["ok"] = true
@@ -216,6 +255,7 @@ public actor NativeVaultServer {
           switch error {
           case NativeYunleAuthBridgeError.notAuthenticated: response["error"] = "notAuthenticated"
           case NativeYunleAuthBridgeError.reauthRequired: response["error"] = "reauthRequired"
+          case NativeYunleAuthBridgeError.accountChanged: response["error"] = "accountChanged"
           case NativeYunleAuthBridgeError.unconfigured: response["error"] = "unconfigured"
           default: response["error"] = "unavailable"
           }
@@ -226,6 +266,36 @@ public actor NativeVaultServer {
       }
     }
     guard !closed else { throw NativeHostChannelError.closed }
-    return try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]) + Data([10])
+    let encoded = try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]) + Data([10])
+    if isAuthOperation && encoded.count > Self.maxFrameBytesWithNewline {
+      let fallback: [String: Any] = [
+        "hostBridge": 1, "id": request.id, "ok": false, "error": "unavailable",
+      ]
+      return try JSONSerialization.data(withJSONObject: fallback, options: [.sortedKeys]) + Data([10])
+    }
+    return encoded
+  }
+
+  private static func withinStatusLimits(_ status: NativeYunleAuthStatus) -> Bool {
+    guard !status.issuer.isEmpty, status.issuer.count <= 512,
+      !status.clientId.isEmpty, status.clientId.count <= 128,
+      !status.resource.isEmpty, status.resource.count <= 512
+    else { return false }
+    if let uid = status.uid, uid.count > 128 { return false }
+    if let sessionId = status.sessionId, sessionId.count > 128 { return false }
+    if let displayName = status.displayName, displayName.count > 256 { return false }
+    if let accountLabel = status.accountLabel, accountLabel.count > 256 { return false }
+    return true
+  }
+
+  private static func withinTokenLimits(_ token: NativeYunleAuthToken) -> Bool {
+    guard !token.accessToken.isEmpty, token.accessToken.count <= 8192,
+      !token.tokenType.isEmpty, token.tokenType.count <= 64,
+      !token.uid.isEmpty, token.uid.count <= 128,
+      !token.resource.isEmpty, token.resource.count <= 512
+    else { return false }
+    if let sessionId = token.sessionId, sessionId.count > 128 { return false }
+    if let displayName = token.displayName, displayName.count > 256 { return false }
+    return true
   }
 }

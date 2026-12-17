@@ -1,17 +1,51 @@
-import type { YunleTodoHostAuth, YunleTodoHostAuthStatus, YunleTodoHostAuthToken } from '@craft-hub/craft-hub-plugin-yunlefun-todo'
 import type { DeviceIdentity, DeviceIdentityVault } from '@craft-hub/personal-cloud'
 import type { Readable, Writable } from 'node:stream'
 import { Buffer } from 'node:buffer'
 import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto'
-import { YunleTodoHostAuthError } from '@craft-hub/craft-hub-plugin-yunlefun-todo'
 
 const maximumFrameBytes = 16 * 1024
 const maximumPending = 8
 const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-type VaultMethod = 'vault.load' | 'vault.create' | 'vault.register' | 'vault.clear' | 'yunleAuth.status' | 'yunleAuth.token' | 'yunleAuth.signOut'
-type NativeHostProviderError = 'unavailable' | 'invalidIdentity' | 'identityChanged' | 'unconfigured' | 'notAuthenticated' | 'reauthRequired'
-const providerErrorCodes = new Set<string>(['unavailable', 'invalidIdentity', 'identityChanged', 'unconfigured', 'notAuthenticated', 'reauthRequired'])
-interface Pending { resolve: (value: unknown) => void, reject: (error: Error) => void, timer: NodeJS.Timeout }
+
+export type NativeHostMethod
+  = | 'vault.load'
+    | 'vault.create'
+    | 'vault.register'
+    | 'vault.clear'
+    | 'yunleAuth.status'
+    | 'yunleAuth.token'
+    | 'yunleAuth.markReauthRequired'
+    | 'yunleAuth.signOut'
+
+export type NativeHostProviderError
+  = | 'unavailable'
+    | 'invalidIdentity'
+    | 'identityChanged'
+    | 'unconfigured'
+    | 'notAuthenticated'
+    | 'reauthRequired'
+    | 'accountChanged'
+
+const providerErrorCodes = new Set<string>([
+  'unavailable',
+  'invalidIdentity',
+  'identityChanged',
+  'unconfigured',
+  'notAuthenticated',
+  'reauthRequired',
+  'accountChanged',
+])
+
+interface Pending {
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  timer: NodeJS.Timeout
+}
+
+export interface NativeHostRequestOptions {
+  timeoutMs?: number
+  retireOnTimeout?: boolean
+}
 
 /** Fixed messages only: neither pipe contents nor provider errors may enter diagnostics. */
 export class NativeHostChannelError extends Error {
@@ -48,7 +82,7 @@ export class NativeHostChannel {
     output.once('close', this.ended)
   }
 
-  request(method: VaultMethod, payload: Record<string, unknown> = {}): Promise<unknown> {
+  request(method: NativeHostMethod, payload: Record<string, unknown> = {}, options: NativeHostRequestOptions = {}): Promise<unknown> {
     if (this.closed)
       return Promise.reject(new NativeHostChannelError('closed'))
     if (this.pending.size >= maximumPending)
@@ -57,9 +91,21 @@ export class NativeHostChannel {
     const frame = Buffer.from(`${JSON.stringify({ hostBridge: 1, id, method, payload })}\n`)
     if (frame.length > maximumFrameBytes + 1)
       return Promise.reject(new NativeHostChannelError('invalid'))
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs
+    const retireOnTimeout = options.retireOnTimeout ?? true
     return new Promise((resolve, reject) => {
-      // A timed-out mutation has an unknown outcome. Retire this channel; never retry on a later host generation.
-      const timer = setTimeout(() => this.close('timeout'), this.timeoutMs)
+      // Timed-out storage mutations have an unknown outcome and retire the channel; read/refresh callers can opt out.
+      const timer = setTimeout(() => {
+        if (retireOnTimeout) {
+          this.close('timeout')
+          return
+        }
+        const entry = this.pending.get(id)
+        if (!entry)
+          return
+        this.pending.delete(id)
+        entry.reject(new NativeHostChannelError('timeout'))
+      }, timeoutMs)
       timer.unref()
       this.pending.set(id, { resolve, reject, timer })
       this.output.write(frame, (error) => {
@@ -217,128 +263,4 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
-}
-
-function optionalString(value: unknown): { ok: true, value: string | undefined } | { ok: false } {
-  if (value === undefined || value === null)
-    return { ok: true, value: undefined }
-  if (typeof value === 'string')
-    return { ok: true, value }
-  return { ok: false }
-}
-
-const yunleStatusKeys = new Set(['signedIn', 'reauthRequired', 'uid', 'displayName', 'issuer', 'clientId', 'resource', 'accountLabel'])
-const yunleTokenKeys = new Set(['accessToken', 'tokenType', 'uid', 'displayName', 'resource'])
-
-function decodeYunleAuthStatus(value: unknown): YunleTodoHostAuthStatus {
-  if (!record(value) || Object.keys(value).some(key => !yunleStatusKeys.has(key))
-    || typeof value.signedIn !== 'boolean' || typeof value.reauthRequired !== 'boolean'
-    || typeof value.issuer !== 'string' || !value.issuer || value.issuer.length > 512
-    || typeof value.clientId !== 'string' || !value.clientId || value.clientId.length > 128
-    || typeof value.resource !== 'string' || !value.resource || value.resource.length > 512) {
-    throw new NativeHostChannelError('invalid')
-  }
-  const uid = optionalString(value.uid)
-  const displayName = optionalString(value.displayName)
-  const accountLabel = optionalString(value.accountLabel)
-  if (!uid.ok || !displayName.ok || !accountLabel.ok)
-    throw new NativeHostChannelError('invalid')
-  if ((uid.value && uid.value.length > 128) || (displayName.value && displayName.value.length > 256) || (accountLabel.value && accountLabel.value.length > 256))
-    throw new NativeHostChannelError('invalid')
-  return {
-    signedIn: value.signedIn,
-    reauthRequired: value.reauthRequired,
-    ...(uid.value ? { uid: uid.value } : {}),
-    ...(displayName.value ? { displayName: displayName.value } : {}),
-    issuer: value.issuer,
-    clientId: value.clientId,
-    resource: value.resource,
-    ...(accountLabel.value ? { accountLabel: accountLabel.value } : {}),
-  }
-}
-
-function decodeYunleAuthToken(value: unknown): YunleTodoHostAuthToken {
-  if (!record(value) || Object.keys(value).some(key => !yunleTokenKeys.has(key))
-    || typeof value.accessToken !== 'string' || !value.accessToken || value.accessToken.length > 8192
-    || typeof value.tokenType !== 'string' || !value.tokenType || value.tokenType.length > 64
-    || typeof value.resource !== 'string' || !value.resource || value.resource.length > 512) {
-    throw new NativeHostChannelError('invalid')
-  }
-  const uid = optionalString(value.uid)
-  const displayName = optionalString(value.displayName)
-  if (!uid.ok || !displayName.ok)
-    throw new NativeHostChannelError('invalid')
-  if ((uid.value && uid.value.length > 128) || (displayName.value && displayName.value.length > 256))
-    throw new NativeHostChannelError('invalid')
-  return {
-    accessToken: value.accessToken,
-    tokenType: value.tokenType,
-    ...(uid.value ? { uid: uid.value } : {}),
-    ...(displayName.value ? { displayName: displayName.value } : {}),
-    resource: value.resource,
-  }
-}
-
-function mapYunleAuthError(error: unknown): YunleTodoHostAuthError {
-  if (error instanceof YunleTodoHostAuthError)
-    return error
-  if (error instanceof NativeHostChannelError) {
-    if (error.providerError === 'notAuthenticated' || error.providerError === 'reauthRequired' || error.providerError === 'unconfigured')
-      return new YunleTodoHostAuthError(error.providerError)
-  }
-  return new YunleTodoHostAuthError('unavailable')
-}
-
-/** Host-owned YunLeFun OAuth adapter backed exclusively by the native parent's YunleAuth Keychain session. */
-export class NativeYunleAuthClient implements YunleTodoHostAuth {
-  private readonly channel: NativeHostChannel
-
-  constructor(channel: NativeHostChannel) {
-    this.channel = channel
-  }
-
-  async getStatus(): Promise<YunleTodoHostAuthStatus> {
-    try {
-      const value = await this.channel.request('yunleAuth.status')
-      try {
-        return decodeYunleAuthStatus(value)
-      }
-      catch {
-        this.channel.close('invalid')
-        throw new NativeHostChannelError('invalid')
-      }
-    }
-    catch (error) {
-      throw mapYunleAuthError(error)
-    }
-  }
-
-  async getAccessToken(options?: { forceRefresh?: boolean }): Promise<YunleTodoHostAuthToken> {
-    try {
-      const value = await this.channel.request('yunleAuth.token', options?.forceRefresh ? { forceRefresh: true } : {})
-      try {
-        return decodeYunleAuthToken(value)
-      }
-      catch {
-        this.channel.close('invalid')
-        throw new NativeHostChannelError('invalid')
-      }
-    }
-    catch (error) {
-      throw mapYunleAuthError(error)
-    }
-  }
-
-  async signOut(): Promise<void> {
-    try {
-      const value = await this.channel.request('yunleAuth.signOut')
-      if (value !== null) {
-        this.channel.close('invalid')
-        throw new NativeHostChannelError('invalid')
-      }
-    }
-    catch (error) {
-      throw mapYunleAuthError(error)
-    }
-  }
 }

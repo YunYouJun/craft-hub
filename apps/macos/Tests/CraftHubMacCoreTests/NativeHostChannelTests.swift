@@ -24,7 +24,7 @@ private func handshakeFrame() throws -> Data {
     #expect(try decoder.append(handshake.prefix(11)).isEmpty)
     let messages = try decoder.append(handshake.dropFirst(11) + Data([10]) + requestFrame() + Data([10]))
     #expect(messages.count == 2)
-    guard case .connection(let connection) = messages[0], case .vault(let request) = messages[1] else {
+    guard case .connection(let connection) = messages[0], case .request(let request) = messages[1] else {
       Issue.record("Expected one handshake and one vault request")
       return
     }
@@ -42,7 +42,7 @@ private func handshakeFrame() throws -> Data {
       Data(#"{"hostBridge":2,"id":"00000000-0000-0000-0000-000000000000","method":"vault.load","payload":{}}"#.utf8),
       Data("private-fixture-invalid".utf8), Data(repeating: 120, count: 16 * 1024 + 1),
     ] {
-      #expect(throws: NativeHostChannelError.self) { try NativeVaultRequest(frame: frame) }
+      #expect(throws: NativeHostChannelError.self) { try NativeHostRequest(frame: frame) }
     }
     var decoder = NativeHostOutputDecoder()
     #expect(throws: NativeHostChannelError.self) { try decoder.append(Data(repeating: 120, count: 16 * 1024 + 1)) }
@@ -54,8 +54,8 @@ private func handshakeFrame() throws -> Data {
   }
 
   @Test func unconfiguredVaultFailsClosedAndRejectsReplayAndClosedGeneration() async throws {
-    let server = NativeVaultServer(vault: nil)
-    let request = try NativeVaultRequest(frame: requestFrame("vault.create"))
+    let server = NativeHostServer(vault: nil)
+    let request = try NativeHostRequest(frame: requestFrame("vault.create"))
     let reply = try await server.reply(to: request)
     let value = try #require(JSONSerialization.jsonObject(with: reply) as? [String: Any])
     #expect(value["error"] as? String == "unconfigured")
@@ -64,7 +64,7 @@ private func handshakeFrame() throws -> Data {
     await #expect(throws: NativeHostChannelError.self) { try await server.reply(to: request) }
     await server.close()
     await #expect(throws: NativeHostChannelError.self) {
-      try await server.reply(to: NativeVaultRequest(frame: requestFrame()))
+      try await server.reply(to: NativeHostRequest(frame: requestFrame()))
     }
   }
 
@@ -146,40 +146,83 @@ private func handshakeFrame() throws -> Data {
     await channel.close()
   }
 
+  @Test func namespacesIsolateProfilesWhileMatchingSymlinks() {
+    let profileA = URL(fileURLWithPath: "/tmp/craft-profile-a/sub/../data")
+    let profileB = URL(fileURLWithPath: "/tmp/craft-profile-b/data")
+    let nsA1 = NativeYunleAuthNamespace.derive(
+      directory: profileA,
+      issuerURL: "https://auth.yunle.fun/api/auth",
+      clientID: "craft-hub-macos",
+      resource: "https://todo-api.yunle.fun")
+    let nsA2 = NativeYunleAuthNamespace.derive(
+      directory: URL(fileURLWithPath: "/tmp/craft-profile-a/data"),
+      issuerURL: "HTTPS://AUTH.YUNLE.FUN/api/auth",
+      clientID: "craft-hub-macos",
+      resource: "https://todo-api.yunle.fun")
+    let nsB = NativeYunleAuthNamespace.derive(
+      directory: profileB,
+      issuerURL: "https://auth.yunle.fun/api/auth",
+      clientID: "craft-hub-macos",
+      resource: "https://todo-api.yunle.fun")
+    #expect(nsA1 == nsA2)
+    #expect(nsA1 != nsB)
+  }
+
   @Test func servesAndValidatesYunleAuthBridgeRequests() async throws {
     actor MockYunleAuthProvider: NativeYunleAuthProvider {
       var signedIn = false
       var reauthRequired = false
+      var uid = "uid-1"
+      var sessionId = "sid-1"
+      var displayName = "Alice"
       var lastForceRefresh = false
       var signOutCount = 0
 
-      func setState(signedIn: Bool, reauthRequired: Bool = false) {
+      func setState(
+        signedIn: Bool, reauthRequired: Bool = false, uid: String = "uid-1", sessionId: String = "sid-1",
+        displayName: String = "Alice"
+      ) {
         self.signedIn = signedIn
         self.reauthRequired = reauthRequired
+        self.uid = uid
+        self.sessionId = sessionId
+        self.displayName = displayName
       }
 
       func status() async -> NativeYunleAuthStatus {
         NativeYunleAuthStatus(
           signedIn: signedIn,
           reauthRequired: reauthRequired,
-          uid: signedIn ? "uid-1" : nil,
-          displayName: signedIn ? "Alice" : nil,
+          uid: signedIn ? uid : nil,
+          sessionId: signedIn ? sessionId : nil,
+          displayName: signedIn ? displayName : nil,
           issuer: "https://auth.yunle.fun/api/auth",
           clientId: "craft-hub-macos",
           resource: "https://todo-api.yunle.fun",
-          accountLabel: signedIn ? "Alice" : nil)
+          accountLabel: signedIn ? displayName : nil)
       }
 
-      func accessToken(forceRefresh: Bool) async throws -> NativeYunleAuthToken {
+      func accessToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?) async throws
+        -> NativeYunleAuthToken
+      {
         lastForceRefresh = forceRefresh
         if reauthRequired { throw NativeYunleAuthBridgeError.reauthRequired }
         if !signedIn { throw NativeYunleAuthBridgeError.notAuthenticated }
+        if let expectedUID, expectedUID != uid { throw NativeYunleAuthBridgeError.accountChanged }
+        if let expectedSessionId, expectedSessionId != sessionId { throw NativeYunleAuthBridgeError.accountChanged }
         return NativeYunleAuthToken(
           accessToken: forceRefresh ? "refreshed-token" : "cached-token",
           tokenType: "Bearer",
-          uid: "uid-1",
-          displayName: "Alice",
+          uid: uid,
+          sessionId: sessionId,
+          displayName: displayName,
           resource: "https://todo-api.yunle.fun")
+      }
+
+      func markReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async throws {
+        if (expectedUID == nil || expectedUID == uid) && (expectedSessionId == nil || expectedSessionId == sessionId) {
+          reauthRequired = true
+        }
       }
 
       func signOut() async throws {
@@ -189,9 +232,9 @@ private func handshakeFrame() throws -> Data {
       }
     }
 
-    let unconfigured = NativeVaultServer(vault: nil, yunleAuth: nil)
+    let unconfigured = NativeHostServer(vault: nil, yunleAuth: nil)
     let unconfiguredReply = try await unconfigured.reply(
-      to: try NativeVaultRequest(frame: requestFrame("yunleAuth.status")))
+      to: try NativeHostRequest(frame: requestFrame("yunleAuth.status")))
     let unconfiguredObj = try #require(JSONSerialization.jsonObject(with: unconfiguredReply) as? [String: Any])
     #expect(unconfiguredObj["ok"] as? Bool == false)
     #expect(unconfiguredObj["error"] as? String == "unconfigured")
@@ -200,40 +243,74 @@ private func handshakeFrame() throws -> Data {
       try requestFrame("yunleAuth.status", payload: ["extra": true]),
       try requestFrame("yunleAuth.signOut", payload: ["extra": true]),
       try requestFrame("yunleAuth.token", payload: ["forceRefresh": 1]),
+      try requestFrame("yunleAuth.token", payload: ["expectedUID": 123]),
       try requestFrame("yunleAuth.token", payload: ["extra": true]),
+      try requestFrame("yunleAuth.markReauthRequired", payload: ["extra": true]),
     ] {
-      #expect(throws: NativeHostChannelError.self) { try NativeVaultRequest(frame: invalid) }
+      #expect(throws: NativeHostChannelError.self) { try NativeHostRequest(frame: invalid) }
     }
 
     let provider = MockYunleAuthProvider()
-    let server = NativeVaultServer(vault: nil, yunleAuth: provider)
+    let server = NativeHostServer(vault: nil, yunleAuth: provider)
 
-    let guestTokenReply = try await server.reply(to: try NativeVaultRequest(frame: requestFrame("yunleAuth.token")))
+    let guestTokenReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.token")))
     let guestTokenObj = try #require(JSONSerialization.jsonObject(with: guestTokenReply) as? [String: Any])
     #expect(guestTokenObj["error"] as? String == "notAuthenticated")
 
     await provider.setState(signedIn: false, reauthRequired: true)
-    let reauthReply = try await server.reply(to: try NativeVaultRequest(frame: requestFrame("yunleAuth.token")))
+    let reauthReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.token")))
     let reauthObj = try #require(JSONSerialization.jsonObject(with: reauthReply) as? [String: Any])
     #expect(reauthObj["error"] as? String == "reauthRequired")
 
     await provider.setState(signedIn: true, reauthRequired: false)
-    let statusReply = try await server.reply(to: try NativeVaultRequest(frame: requestFrame("yunleAuth.status")))
+    let statusReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.status")))
     let statusObj = try #require(JSONSerialization.jsonObject(with: statusReply) as? [String: Any])
     let statusValue = try #require(statusObj["value"] as? [String: Any])
     #expect(statusObj["ok"] as? Bool == true)
     #expect(statusValue["signedIn"] as? Bool == true)
+    #expect(statusValue["sessionId"] as? String == "sid-1")
     #expect(statusValue["clientId"] as? String == "craft-hub-macos")
 
+    let switchedTokenReply = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame(
+          "yunleAuth.token", payload: ["forceRefresh": true, "expectedUID": "uid-other", "expectedSessionId": "sid-1"]))
+    )
+    let switchedObj = try #require(JSONSerialization.jsonObject(with: switchedTokenReply) as? [String: Any])
+    #expect(switchedObj["ok"] as? Bool == false)
+    #expect(switchedObj["error"] as? String == "accountChanged")
+
     let tokenReply = try await server.reply(
-      to: try NativeVaultRequest(frame: requestFrame("yunleAuth.token", payload: ["forceRefresh": true])))
+      to: try NativeHostRequest(
+        frame: requestFrame(
+          "yunleAuth.token", payload: ["forceRefresh": true, "expectedUID": "uid-1", "expectedSessionId": "sid-1"])))
     let tokenObj = try #require(JSONSerialization.jsonObject(with: tokenReply) as? [String: Any])
     let tokenValue = try #require(tokenObj["value"] as? [String: Any])
     #expect(tokenObj["ok"] as? Bool == true)
     #expect(tokenValue["accessToken"] as? String == "refreshed-token")
+    #expect(tokenValue["sessionId"] as? String == "sid-1")
     #expect(await provider.lastForceRefresh == true)
 
-    let signOutReply = try await server.reply(to: try NativeVaultRequest(frame: requestFrame("yunleAuth.signOut")))
+    // Oversized multibyte display name returns a bounded unavailable frame and preserves subsequent vault calls.
+    await provider.setState(signedIn: true, displayName: String(repeating: "测", count: 300))
+    let oversizedReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.status")))
+    #expect(oversizedReply.count <= 16 * 1024 + 1)
+    let oversizedObj = try #require(JSONSerialization.jsonObject(with: oversizedReply) as? [String: Any])
+    #expect(oversizedObj["ok"] as? Bool == false)
+    #expect(oversizedObj["error"] as? String == "unavailable")
+    let vaultAfterOversize = try await server.reply(to: try NativeHostRequest(frame: requestFrame("vault.load")))
+    let vaultObj = try #require(JSONSerialization.jsonObject(with: vaultAfterOversize) as? [String: Any])
+    #expect(vaultObj["error"] as? String == "unconfigured")
+
+    await provider.setState(signedIn: true, displayName: "Alice")
+    _ = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame(
+          "yunleAuth.markReauthRequired",
+          payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1", "message": "Expired"])))
+    #expect(await provider.reauthRequired == true)
+
+    let signOutReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.signOut")))
     let signOutObj = try #require(JSONSerialization.jsonObject(with: signOutReply) as? [String: Any])
     #expect(signOutObj["ok"] as? Bool == true)
     #expect(await provider.signOutCount == 1)

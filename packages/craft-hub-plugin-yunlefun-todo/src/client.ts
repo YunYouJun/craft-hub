@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 const identityOrigin = 'https://yunlefun-8g7ybcxc7345c490.api.tcloudbasegateway.com'
-const todoOrigin = 'https://todo-api.yunle.fun'
+export const OFFICIAL_TODO_RESOURCE = 'https://todo-api.yunle.fun'
+const todoOrigin = OFFICIAL_TODO_RESOURCE
 const token = z.string().regex(/^[\w.~+/-]{16,8192}={0,2}$/)
 const uid = z.string().regex(/^[\w#@~=*(){}[\]:.,<>+-]{4,64}$/)
 export const recordId = z.uuid()

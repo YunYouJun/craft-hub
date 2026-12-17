@@ -7,6 +7,7 @@ struct QuickCaptureView: View {
   let dismiss: () -> Void
   let openIntegrations: () -> Void
   var signInYunleFun: (() -> Void)? = nil
+  var yunleAuth: NativeYunleAuthModel? = nil
   @FocusState private var focused: Bool
   private var text: L10n { L10n.text }
 
@@ -54,7 +55,18 @@ struct QuickCaptureView: View {
           model.busy || model.loading)
       }.font(.caption)
       if !model.writable && !model.loading {
-        Button(text.copy("连接云乐坊待办", "Connect YunLeFun To-Do"), action: signInYunleFun ?? openIntegrations)
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 8) {
+            Button(text.copy("连接云乐坊待办", "Connect YunLeFun To-Do"), action: signInYunleFun ?? openIntegrations)
+              .disabled(yunleAuth?.isBusy == true)
+            if yunleAuth?.isBusy == true {
+              ProgressView().controlSize(.small)
+            }
+          }
+          if let authError = yunleAuth?.errorMessage, !authError.isEmpty {
+            Text(authError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+          }
+        }
       }
       Form {
         TextField(text.copy("标题", "Title"), text: draft(\.title))

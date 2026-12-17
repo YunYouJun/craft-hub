@@ -218,36 +218,61 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   let signedIn = false
   let reauthRequired = false
   let uid = 'uid-owner-1'
+  let sessionId = 'sid-owner-1'
   let displayName = 'Owner One'
   let currentToken = 'initial-access-token'
+  let failNextSignOut = false
+  let switchOnNextToken: { uid: string, sessionId: string } | undefined
 
   const hostAuth = {
     getStatus: vi.fn(async () => ({
       signedIn,
       reauthRequired,
       uid: signedIn ? uid : undefined,
+      sessionId: signedIn ? sessionId : undefined,
       displayName: signedIn ? displayName : undefined,
       issuer: 'https://auth.yunle.fun/api/auth',
       clientId: 'craft-hub-macos',
       resource: 'https://todo-api.yunle.fun',
       accountLabel: signedIn ? displayName : undefined,
     })),
-    getAccessToken: vi.fn(async (options?: { forceRefresh?: boolean }) => {
+    getAccessToken: vi.fn(async (options?: { forceRefresh?: boolean, expectedUID?: string, expectedSessionId?: string }) => {
+      if (switchOnNextToken) {
+        uid = switchOnNextToken.uid
+        sessionId = switchOnNextToken.sessionId
+        switchOnNextToken = undefined
+        throw new YunleTodoHostAuthError('accountChanged')
+      }
       if (reauthRequired)
         throw new YunleTodoHostAuthError('reauthRequired')
       if (!signedIn)
         throw new YunleTodoHostAuthError('notAuthenticated')
+      if (options?.expectedUID && options.expectedUID !== uid)
+        throw new YunleTodoHostAuthError('accountChanged')
+      if (options?.expectedSessionId && options.expectedSessionId !== sessionId)
+        throw new YunleTodoHostAuthError('accountChanged')
       if (options?.forceRefresh)
         currentToken = 'refreshed-access-token'
       return {
         accessToken: currentToken,
         tokenType: 'Bearer',
         uid,
+        sessionId,
         displayName,
         resource: 'https://todo-api.yunle.fun',
       }
     }),
+    markReauthRequired: vi.fn(async (options?: { expectedUID?: string, expectedSessionId?: string }) => {
+      if ((!options?.expectedUID || options.expectedUID === uid)
+        && (!options?.expectedSessionId || options.expectedSessionId === sessionId)) {
+        reauthRequired = true
+      }
+    }),
     signOut: vi.fn(async () => {
+      if (failNextSignOut) {
+        failNextSignOut = false
+        throw new YunleTodoHostAuthError('unavailable')
+      }
       signedIn = false
       reauthRequired = false
     }),
@@ -268,29 +293,88 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   remote.mockResolvedValueOnce(Response.json({ message: 'expired' }, { status: 401 }))
   remote.mockResolvedValueOnce(serverPage('1', [task]))
   const page = await provider.workItems!.list(context, {})
-  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(1, { forceRefresh: false })
-  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true })
+  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(1, { forceRefresh: false, expectedUID: 'uid-owner-1', expectedSessionId: 'sid-owner-1' })
+  expect(hostAuth.getAccessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true, expectedUID: 'uid-owner-1', expectedSessionId: 'sid-owner-1' })
   expect(page.items).toHaveLength(1)
   expect(hostAuth.signOut).not.toHaveBeenCalled()
 
+  // Switching account during create between status validation and token acquisition must block HTTP mutation!
+  const ownerOneAccountHash = (await provider.connectionStatus(context)).session!.cacheKey!
+  const callsBeforeSwitch = remote.mock.calls.length
+  switchOnNextToken = { uid: 'uid-owner-2', sessionId: 'sid-owner-2' }
+  await expect(provider.workItems!.create!(context, {
+    requestId: '550e8400-e29b-41d4-a716-446655440001',
+    accountId: ownerOneAccountHash,
+    listId: 'inbox',
+    title: 'Should stay in A',
+  })).rejects.toThrow(/source account changed/)
+  expect(remote.mock.calls.length).toBe(callsBeforeSwitch)
+
+  // Switching account during 401 retry must also abort with zero second HTTP mutation!
+  uid = 'uid-owner-1'
+  sessionId = 'sid-owner-1'
+  await provider.connectionStatus(context)
+  remote.mockResolvedValueOnce(Response.json({ message: 'expired' }, { status: 401 }))
+  const callsBeforeRetrySwitch = remote.mock.calls.length
+  const baseGetAccessToken = hostAuth.getAccessToken.getMockImplementation()!
+  hostAuth.getAccessToken.mockImplementationOnce(baseGetAccessToken).mockImplementationOnce(async () => {
+    uid = 'uid-owner-2'
+    sessionId = 'sid-owner-2'
+    throw new YunleTodoHostAuthError('accountChanged')
+  })
+  await expect(provider.workItems!.create!(context, {
+    requestId: '550e8400-e29b-41d4-a716-446655440002',
+    accountId: ownerOneAccountHash,
+    listId: 'inbox',
+    title: 'Retry must not hit B',
+  })).rejects.toThrow(/source account changed/)
+  expect(remote.mock.calls.length).toBe(callsBeforeRetrySwitch + 1)
+
+  // Resource mismatch rejects with zero outbound HTTP calls.
+  hostAuth.getStatus.mockResolvedValueOnce({
+    signedIn: true,
+    reauthRequired: false,
+    uid: 'uid-owner-2',
+    sessionId: 'sid-owner-2',
+    displayName: 'Owner Two',
+    issuer: 'https://auth.yunle.fun/api/auth',
+    clientId: 'craft-hub-macos',
+    resource: 'https://other-api.example',
+    accountLabel: 'Owner Two',
+  })
+  const callsBeforeMismatch = remote.mock.calls.length
+  await expect(provider.connectionStatus(context)).rejects.toThrow(/resource/i)
+  expect(remote.mock.calls.length).toBe(callsBeforeMismatch)
+
   // Switching to another UID resets cached records cleanly.
   uid = 'uid-owner-2'
+  sessionId = 'sid-owner-2'
   displayName = 'Owner Two'
   remote.mockResolvedValueOnce(serverPage('2', []))
   const secondPage = await provider.workItems!.list(context, {})
   expect(secondPage.items).toHaveLength(0)
 
-  // Reauth required degrades connectionStatus gracefully without throwing.
-  reauthRequired = true
+  // Persistent double-401 calls markReauthRequired so subsequent connectionStatus stays disconnected!
+  remote.mockResolvedValueOnce(Response.json({ message: 'expired' }, { status: 401 }))
+  remote.mockResolvedValueOnce(Response.json({ message: 'still expired' }, { status: 401 }))
+  await expect(provider.workItems!.list(context, {})).rejects.toThrow(/Sign in/)
+  expect(hostAuth.markReauthRequired).toHaveBeenCalledWith(expect.objectContaining({
+    expectedUID: 'uid-owner-2',
+    expectedSessionId: 'sid-owner-2',
+  }))
   const expiredStatus = await provider.connectionStatus(context)
   expect(expiredStatus).toMatchObject({ connected: false, forms: [] })
 
-  // Disconnecting calls hostAuth.signOut cleanly.
+  // Failed sign-out propagates error and retains signed-in state; succeeding sign-out clears cleanly.
   reauthRequired = false
   await provider.connectionStatus(context)
+  failNextSignOut = true
+  await expect(provider.connection!.update(context, { method: 'disconnect' })).rejects.toThrow()
+  const stillConnected = await provider.connectionStatus(context)
+  expect(stillConnected.connected).toBe(true)
+
   const afterDisconnect = await provider.connection!.update(context, { method: 'disconnect' })
   expect(afterDisconnect).toMatchObject({ connected: false, forms: [] })
-  expect(hostAuth.signOut).toHaveBeenCalledTimes(1)
   expect(vault.load).not.toHaveBeenCalled()
   expect(vault.save).not.toHaveBeenCalled()
 })
