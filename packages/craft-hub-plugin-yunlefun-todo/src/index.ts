@@ -51,7 +51,7 @@ export interface YunleTodoHostAuthToken {
   accessToken: string
   tokenType: string
   uid: string
-  sessionId?: string
+  sessionId: string
   displayName?: string
   resource: string
 }
@@ -71,14 +71,14 @@ export class YunleTodoHostAuthError extends Error {
 /** Native host authentication contract replacing per-device OTP vaults inside desktop hosts. */
 export interface YunleTodoHostAuth {
   getStatus: () => Promise<YunleTodoHostAuthStatus>
-  getAccessToken: (options?: { forceRefresh?: boolean, expectedUID?: string, expectedSessionId?: string }) => Promise<YunleTodoHostAuthToken>
-  markReauthRequired?: (options?: { expectedUID?: string, expectedSessionId?: string, message?: string }) => Promise<void>
-  signOut: () => Promise<void>
+  getAccessToken: (options: { forceRefresh?: boolean, expectedUID: string, expectedSessionId: string }) => Promise<YunleTodoHostAuthToken>
+  markReauthRequired?: (options: { expectedUID: string, expectedSessionId: string, message?: string }) => Promise<void>
+  signOut: (options: { expectedUID: string, expectedSessionId: string }) => Promise<void>
 }
 
-interface ActiveAccount {
+interface HostAccount {
   uid: string
-  sessionId?: string
+  sessionId: string
   label: string
 }
 
@@ -89,8 +89,9 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   const client = createTodoClient(options.fetch ?? fetch)
   const deviceId = randomUUID()
   let credential: TodoCredential | undefined
-  let hostAccount: ActiveAccount | undefined
+  let hostAccount: HostAccount | undefined
   let hostReauthRequired = false
+  let rejectedSession: { uid: string, sessionId: string } | undefined
   let loaded = false
   let access: { token: string, expiresAt: number } | undefined
   let verification: { id: string, expiresAt: number } | undefined
@@ -101,7 +102,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   let queue = Promise.resolve()
 
   // Rotation, synchronization and writes share the same account lifecycle. A disconnect drains prior operations.
-  function currentAccount(): ActiveAccount | undefined {
+  function currentAccount(): { uid: string, sessionId?: string, label: string } | undefined {
     if (hostAuth)
       return hostAccount
     return credential ? { uid: credential.uid, label: credential.label } : undefined
@@ -121,22 +122,40 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         resetSyncState()
       hostAccount = undefined
       hostReauthRequired = false
+      rejectedSession = undefined
       throw new Error('YunLeFun To-Do resource configuration mismatch.')
     }
-    hostReauthRequired = status.reauthRequired
-    if (status.signedIn && status.uid) {
-      if (hostAccount?.uid !== status.uid || (status.sessionId !== undefined && hostAccount?.sessionId !== status.sessionId))
+    if (!status.signedIn) {
+      rejectedSession = undefined
+      hostReauthRequired = status.reauthRequired
+      if (hostAccount)
         resetSyncState()
-      hostAccount = {
-        uid: status.uid,
-        ...(status.sessionId ? { sessionId: status.sessionId } : {}),
-        label: status.accountLabel ?? status.displayName ?? status.uid,
-      }
+      hostAccount = undefined
       return
     }
-    if (hostAccount)
+    if (!status.uid || !status.sessionId) {
+      if (hostAccount)
+        resetSyncState()
+      hostAccount = undefined
+      hostReauthRequired = false
+      throw new YunleTodoHostAuthError('unavailable')
+    }
+    if (rejectedSession && rejectedSession.uid === status.uid && rejectedSession.sessionId === status.sessionId) {
+      if (hostAccount)
+        resetSyncState()
+      hostAccount = undefined
+      hostReauthRequired = true
+      return
+    }
+    rejectedSession = undefined
+    hostReauthRequired = status.reauthRequired
+    if (hostAccount?.uid !== status.uid || hostAccount?.sessionId !== status.sessionId)
       resetSyncState()
-    hostAccount = undefined
+    hostAccount = {
+      uid: status.uid,
+      sessionId: status.sessionId,
+      label: status.accountLabel ?? status.displayName ?? status.uid,
+    }
   }
 
   function run<T>(context: IntegrationProviderContext, operation: () => Promise<T>): Promise<T> {
@@ -174,7 +193,23 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
 
   async function clearAccount(): Promise<void> {
     if (hostAuth) {
-      await hostAuth.signOut()
+      const target = hostAccount ?? rejectedSession
+      if (!target) {
+        hostReauthRequired = false
+        resetSyncState()
+        return
+      }
+      try {
+        await hostAuth.signOut({ expectedUID: target.uid, expectedSessionId: target.sessionId })
+      }
+      catch (error) {
+        if (error instanceof YunleTodoHostAuthError && error.code === 'accountChanged') {
+          await syncHostAccount().catch(() => {})
+          throw new Error('The source account changed. Refresh before continuing.')
+        }
+        throw error
+      }
+      rejectedSession = undefined
       hostAccount = undefined
       hostReauthRequired = false
       resetSyncState()
@@ -203,15 +238,16 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         const result = await hostAuth.getAccessToken({
           forceRefresh: force,
           expectedUID,
-          ...(expectedSessionId ? { expectedSessionId } : {}),
+          expectedSessionId,
         })
-        if (!result.accessToken || !result.uid || result.tokenType !== 'Bearer' || result.resource.replace(/\/+$/, '') !== OFFICIAL_TODO_RESOURCE)
+        if (!result.accessToken || !result.uid || !result.sessionId || result.tokenType !== 'Bearer' || result.resource.replace(/\/+$/, '') !== OFFICIAL_TODO_RESOURCE)
           throw new Error('YunLeFun To-Do token configuration mismatch.')
-        if (result.uid !== expectedUID || (expectedSessionId !== undefined && result.sessionId !== undefined && result.sessionId !== expectedSessionId)) {
+        if (result.uid !== expectedUID || result.sessionId !== expectedSessionId) {
           hostAccount = undefined
           resetSyncState()
           throw new Error('The source account changed. Refresh before continuing.')
         }
+        rejectedSession = undefined
         hostReauthRequired = false
         if (result.displayName)
           hostAccount = { ...hostAccount, label: result.displayName }
@@ -271,9 +307,10 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         if (hostAuth) {
           hostReauthRequired = true
           if (active) {
+            rejectedSession = { uid: active.uid, sessionId: active.sessionId }
             await hostAuth.markReauthRequired?.({
               expectedUID: active.uid,
-              ...(active.sessionId ? { expectedSessionId: active.sessionId } : {}),
+              expectedSessionId: active.sessionId,
               message: 'YunLeFun session expired. Please sign in again.',
             }).catch(() => {})
           }

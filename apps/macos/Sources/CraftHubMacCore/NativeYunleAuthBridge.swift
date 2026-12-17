@@ -62,18 +62,32 @@ public protocol NativeYunleAuthProvider: Sendable {
   func accessToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?) async throws
     -> NativeYunleAuthToken
   func markReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async throws
-  func signOut() async throws
+  func signOut(expectedUID: String, expectedSessionId: String) async throws
 }
 
 /// Derives a profile- and configuration-isolated Keychain storage namespace for native YunLeFun auth.
 public enum NativeYunleAuthNamespace {
   public static let officialTodoResource = "https://todo-api.yunle.fun"
 
+  public static func normalizeIssuerURL(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return trimmed }
+    if var components = URLComponents(string: trimmed) {
+      components.scheme = components.scheme?.lowercased()
+      components.host = components.host?.lowercased()
+      components.path = components.path.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+      if let formatted = components.string {
+        return formatted
+      }
+    }
+    return trimmed.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+  }
+
   public static func derive(directory: URL, issuerURL: String, clientID: String, resource: String) -> String {
     let canonicalPath = directory.standardizedFileURL.resolvingSymlinksInPath().path
     let material = [
       canonicalPath,
-      issuerURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      normalizeIssuerURL(issuerURL),
       clientID.trimmingCharacters(in: .whitespacesAndNewlines),
       resource.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
     ].joined(separator: "\n")

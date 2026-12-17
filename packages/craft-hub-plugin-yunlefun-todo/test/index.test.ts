@@ -268,7 +268,9 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
         reauthRequired = true
       }
     }),
-    signOut: vi.fn(async () => {
+    signOut: vi.fn(async (options: { expectedUID: string, expectedSessionId: string }) => {
+      if (options.expectedUID !== uid || options.expectedSessionId !== sessionId)
+        throw new YunleTodoHostAuthError('accountChanged')
       if (failNextSignOut) {
         failNextSignOut = false
         throw new YunleTodoHostAuthError('unavailable')
@@ -354,7 +356,8 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   const secondPage = await provider.workItems!.list(context, {})
   expect(secondPage.items).toHaveLength(0)
 
-  // Persistent double-401 calls markReauthRequired so subsequent connectionStatus stays disconnected!
+  // Persistent double-401 keeps connectionStatus disconnected even if markReauthRequired fails, until session changes!
+  hostAuth.markReauthRequired.mockRejectedValueOnce(new Error('ipc timeout'))
   remote.mockResolvedValueOnce(Response.json({ message: 'expired' }, { status: 401 }))
   remote.mockResolvedValueOnce(Response.json({ message: 'still expired' }, { status: 401 }))
   await expect(provider.workItems!.list(context, {})).rejects.toThrow(/Sign in/)
@@ -362,18 +365,31 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
     expectedUID: 'uid-owner-2',
     expectedSessionId: 'sid-owner-2',
   }))
-  const expiredStatus = await provider.connectionStatus(context)
-  expect(expiredStatus).toMatchObject({ connected: false, forms: [] })
+  const expiredDespiteMarkFailure = await provider.connectionStatus(context)
+  expect(expiredDespiteMarkFailure).toMatchObject({ connected: false, forms: [] })
 
-  // Failed sign-out propagates error and retains signed-in state; succeeding sign-out clears cleanly.
-  reauthRequired = false
-  await provider.connectionStatus(context)
+  // A new native session (uid/sessionId changed) clears the sticky local rejection marker.
+  sessionId = 'sid-owner-2-reauth'
+  const reauthedStatus = await provider.connectionStatus(context)
+  expect(reauthedStatus.connected).toBe(true)
+
+  // Bound disconnect rejects if native account switches mid-disconnect without signing out the new account.
+  hostAuth.signOut.mockImplementationOnce(async () => {
+    uid = 'uid-owner-3'
+    sessionId = 'sid-owner-3'
+    throw new YunleTodoHostAuthError('accountChanged')
+  })
+  await expect(provider.connection!.update(context, { method: 'disconnect' })).rejects.toThrow(/source account changed/)
+  expect((await provider.connectionStatus(context)).connected).toBe(true)
+
+  // Failed sign-out propagates error and retains signed-in state; succeeding sign-out passes expected identity and clears cleanly.
   failNextSignOut = true
   await expect(provider.connection!.update(context, { method: 'disconnect' })).rejects.toThrow()
   const stillConnected = await provider.connectionStatus(context)
   expect(stillConnected.connected).toBe(true)
 
   const afterDisconnect = await provider.connection!.update(context, { method: 'disconnect' })
+  expect(hostAuth.signOut).toHaveBeenLastCalledWith({ expectedUID: 'uid-owner-3', expectedSessionId: 'sid-owner-3' })
   expect(afterDisconnect).toMatchObject({ connected: false, forms: [] })
   expect(vault.load).not.toHaveBeenCalled()
   expect(vault.save).not.toHaveBeenCalled()

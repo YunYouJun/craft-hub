@@ -225,7 +225,10 @@ private func handshakeFrame() throws -> Data {
         }
       }
 
-      func signOut() async throws {
+      func signOut(expectedUID: String, expectedSessionId: String) async throws {
+        if expectedUID != uid || expectedSessionId != sessionId {
+          throw NativeYunleAuthBridgeError.accountChanged
+        }
         signOutCount += 1
         signedIn = false
         reauthRequired = false
@@ -241,11 +244,22 @@ private func handshakeFrame() throws -> Data {
 
     for invalid in [
       try requestFrame("yunleAuth.status", payload: ["extra": true]),
-      try requestFrame("yunleAuth.signOut", payload: ["extra": true]),
-      try requestFrame("yunleAuth.token", payload: ["forceRefresh": 1]),
-      try requestFrame("yunleAuth.token", payload: ["expectedUID": 123]),
-      try requestFrame("yunleAuth.token", payload: ["extra": true]),
-      try requestFrame("yunleAuth.markReauthRequired", payload: ["extra": true]),
+      try requestFrame("yunleAuth.signOut"),
+      try requestFrame("yunleAuth.signOut", payload: ["expectedUID": "uid-1"]),
+      try requestFrame("yunleAuth.signOut", payload: ["expectedUID": "", "expectedSessionId": "sid-1"]),
+      try requestFrame(
+        "yunleAuth.signOut", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1", "extra": true]),
+      try requestFrame("yunleAuth.token"),
+      try requestFrame("yunleAuth.token", payload: ["expectedUID": "uid-1"]),
+      try requestFrame(
+        "yunleAuth.token", payload: ["forceRefresh": 1, "expectedUID": "uid-1", "expectedSessionId": "sid-1"]),
+      try requestFrame("yunleAuth.token", payload: ["expectedUID": 123, "expectedSessionId": "sid-1"]),
+      try requestFrame(
+        "yunleAuth.token", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1", "extra": true]),
+      try requestFrame("yunleAuth.markReauthRequired"),
+      try requestFrame("yunleAuth.markReauthRequired", payload: ["expectedUID": "uid-1"]),
+      try requestFrame(
+        "yunleAuth.markReauthRequired", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1", "extra": true]),
     ] {
       #expect(throws: NativeHostChannelError.self) { try NativeHostRequest(frame: invalid) }
     }
@@ -253,12 +267,16 @@ private func handshakeFrame() throws -> Data {
     let provider = MockYunleAuthProvider()
     let server = NativeHostServer(vault: nil, yunleAuth: provider)
 
-    let guestTokenReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.token")))
+    let guestTokenReply = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame("yunleAuth.token", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1"])))
     let guestTokenObj = try #require(JSONSerialization.jsonObject(with: guestTokenReply) as? [String: Any])
     #expect(guestTokenObj["error"] as? String == "notAuthenticated")
 
     await provider.setState(signedIn: false, reauthRequired: true)
-    let reauthReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.token")))
+    let reauthReply = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame("yunleAuth.token", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1"])))
     let reauthObj = try #require(JSONSerialization.jsonObject(with: reauthReply) as? [String: Any])
     #expect(reauthObj["error"] as? String == "reauthRequired")
 
@@ -310,9 +328,33 @@ private func handshakeFrame() throws -> Data {
           payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1", "message": "Expired"])))
     #expect(await provider.reauthRequired == true)
 
-    let signOutReply = try await server.reply(to: try NativeHostRequest(frame: requestFrame("yunleAuth.signOut")))
+    let wrongSignOutReply = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame("yunleAuth.signOut", payload: ["expectedUID": "uid-other", "expectedSessionId": "sid-1"])))
+    let wrongSignOutObj = try #require(JSONSerialization.jsonObject(with: wrongSignOutReply) as? [String: Any])
+    #expect(wrongSignOutObj["ok"] as? Bool == false)
+    #expect(wrongSignOutObj["error"] as? String == "accountChanged")
+    #expect(await provider.signOutCount == 0)
+
+    let signOutReply = try await server.reply(
+      to: try NativeHostRequest(
+        frame: requestFrame("yunleAuth.signOut", payload: ["expectedUID": "uid-1", "expectedSessionId": "sid-1"])))
     let signOutObj = try #require(JSONSerialization.jsonObject(with: signOutReply) as? [String: Any])
     #expect(signOutObj["ok"] as? Bool == true)
     #expect(await provider.signOutCount == 1)
+
+    // Issuer normalization lowercases scheme & host while preserving path casing.
+    let dir = URL(fileURLWithPath: "/tmp/craft-hub-ns-test")
+    let nsUpperHost = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "HTTPS://Auth.Example.COM/API/TenantA/", clientID: "c-1",
+      resource: "https://todo-api.yunle.fun")
+    let nsCanonicalHost = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "https://auth.example.com/API/TenantA", clientID: "c-1",
+      resource: "https://todo-api.yunle.fun")
+    let nsLowerPath = NativeYunleAuthNamespace.derive(
+      directory: dir, issuerURL: "https://auth.example.com/api/tenanta", clientID: "c-1",
+      resource: "https://todo-api.yunle.fun")
+    #expect(nsUpperHost == nsCanonicalHost)
+    #expect(nsCanonicalHost != nsLowerPath)
   }
 }

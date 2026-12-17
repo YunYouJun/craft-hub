@@ -199,40 +199,68 @@ describe('native private host channel', () => {
       f.reply(null)
       await expect(markPromise).resolves.toBeUndefined()
 
-      const switchedPromise = auth.getAccessToken({ expectedUID: 'uid-1' })
+      const switchedPromise = auth.getAccessToken({ expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
       const switchedId = f.frames.at(-1)!.id
       f.incoming.write(`${JSON.stringify({ hostBridge: 1, id: switchedId, ok: false, error: 'accountChanged' })}\n`)
       await expect(switchedPromise).rejects.toMatchObject({ code: 'accountChanged' })
 
-      const reauthPromise = auth.getAccessToken()
+      const reauthPromise = auth.getAccessToken({ expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
       const errId = f.frames.at(-1)!.id
       f.incoming.write(`${JSON.stringify({ hostBridge: 1, id: errId, ok: false, error: 'reauthRequired' })}\n`)
       await expect(reauthPromise).rejects.toMatchObject({ code: 'reauthRequired' })
 
-      const signOutPromise = auth.signOut()
-      expect(f.frames.at(-1)?.method).toBe('yunleAuth.signOut')
+      const signOutPromise = auth.signOut({ expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
+      expect(f.frames.at(-1)).toMatchObject({ method: 'yunleAuth.signOut', payload: { expectedUID: 'uid-1', expectedSessionId: 'sid-1' } })
       f.reply(null)
       await expect(signOutPromise).resolves.toBeUndefined()
 
-      // Mismatched resource, non-Bearer tokenType, or malformed provider response must fail WITHOUT closing vault channel!
+      // Missing expected identity on token/mark/signOut rejects without touching the pipe.
+      await expect(auth.getAccessToken({ expectedUID: 'uid-1', expectedSessionId: '' })).rejects.toMatchObject({ code: 'accountChanged' })
+      await expect(auth.markReauthRequired({ expectedUID: '', expectedSessionId: 'sid-1' })).rejects.toMatchObject({ code: 'accountChanged' })
+      await expect(auth.signOut({ expectedUID: 'uid-1', expectedSessionId: '' })).rejects.toMatchObject({ code: 'accountChanged' })
+
+      // Mismatched resource, missing uid/sessionId, non-Bearer tokenType, or malformed provider response must fail WITHOUT closing vault channel!
       const badResource = auth.getStatus()
       f.reply({
         signedIn: true,
         reauthRequired: false,
+        uid: 'uid-1',
+        sessionId: 'sid-1',
         issuer: 'https://auth.yunle.fun/api/auth',
         clientId: 'craft-hub-macos',
         resource: 'https://wrong-resource.example',
       })
       await expect(badResource).rejects.toMatchObject({ code: 'unavailable' })
 
-      const badTokenType = auth.getAccessToken()
+      const missingSessionStatus = auth.getStatus()
+      f.reply({
+        signedIn: true,
+        reauthRequired: false,
+        uid: 'uid-1',
+        issuer: 'https://auth.yunle.fun/api/auth',
+        clientId: 'craft-hub-macos',
+        resource: 'https://todo-api.yunle.fun',
+      })
+      await expect(missingSessionStatus).rejects.toMatchObject({ code: 'unavailable' })
+
+      const badTokenType = auth.getAccessToken({ expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
       f.reply({
         accessToken: 'jwt-token',
         tokenType: 'MAC',
         uid: 'uid-1',
+        sessionId: 'sid-1',
         resource: 'https://todo-api.yunle.fun',
       })
       await expect(badTokenType).rejects.toMatchObject({ code: 'unavailable' })
+
+      const missingSessionToken = auth.getAccessToken({ expectedUID: 'uid-1', expectedSessionId: 'sid-1' })
+      f.reply({
+        accessToken: 'jwt-token',
+        tokenType: 'Bearer',
+        uid: 'uid-1',
+        resource: 'https://todo-api.yunle.fun',
+      })
+      await expect(missingSessionToken).rejects.toMatchObject({ code: 'unavailable' })
 
       const badStatus = auth.getStatus()
       f.reply({ signedIn: 'yes' })

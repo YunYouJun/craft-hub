@@ -10,6 +10,16 @@ public struct CaptureDocument: Codable, Equatable {
   public var receipt: String?
   public init() {}
 
+  public var attemptAccountID: String? {
+    guard let fingerprint,
+      let data = fingerprint.data(using: .utf8),
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let accountId = json["accountId"] as? String,
+      !accountId.isEmpty
+    else { return nil }
+    return accountId
+  }
+
   /// Reuse the same ID after a timeout or restart, including when the runtime accepted an unseen response.
   public mutating func prepareAttempt(payload: [String: String], important: Bool) throws -> String {
     var fields: [String: Any] = payload

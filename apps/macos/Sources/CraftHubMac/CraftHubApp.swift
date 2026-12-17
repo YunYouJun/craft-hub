@@ -167,10 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NativePreferences.shared.start()
     panels.yunleAuth = yunleAuth
     yunleAuth.ensurePresentationWindow = { [weak self] in self?.showMainWindow() }
-    yunleAuth.onAuthStateChanged = { [weak self] in
+    yunleAuth.onAuthStateChanged = { [weak self] isInitialRestore, currentUID in
       guard let self else { return }
       self.model.today.invalidate()
-      self.panels.capture.invalidateAccountState()
+      self.model.workItemActions.completion.invalidateAccountState()
+      if isInitialRestore {
+        self.panels.capture.reconcileRestoredAccount(uid: currentUID)
+      } else {
+        self.panels.capture.invalidateAccountState()
+      }
       Task { await self.model.today.load(force: true) }
       Task { if self.panels.capture.isOpen { await self.panels.capture.load() } }
     }

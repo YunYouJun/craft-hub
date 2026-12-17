@@ -19,9 +19,9 @@ public struct NativeHostRequest: Sendable {
     case register(CloudDeviceIdentity, String)
     case clear(CloudDeviceIdentity)
     case yunleAuthStatus
-    case yunleAuthToken(forceRefresh: Bool, expectedUID: String?, expectedSessionId: String?)
-    case yunleAuthMarkReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?)
-    case yunleAuthSignOut
+    case yunleAuthToken(forceRefresh: Bool, expectedUID: String, expectedSessionId: String)
+    case yunleAuthMarkReauthRequired(expectedUID: String, expectedSessionId: String, message: String?)
+    case yunleAuthSignOut(expectedUID: String, expectedSessionId: String)
   }
   public let id: String
   public let operation: Operation
@@ -65,25 +65,36 @@ public struct NativeHostRequest: Sendable {
           }
           forceRefresh = flag.boolValue
         }
-        let expectedUID = try Self.optionalText(payload["expectedUID"], maxLength: 128)
-        let expectedSessionId = try Self.optionalText(payload["expectedSessionId"], maxLength: 128)
+        let expectedUID = try Self.requiredText(payload["expectedUID"], maxLength: 128)
+        let expectedSessionId = try Self.requiredText(payload["expectedSessionId"], maxLength: 128)
         operation = .yunleAuthToken(
           forceRefresh: forceRefresh, expectedUID: expectedUID, expectedSessionId: expectedSessionId)
       case "yunleAuth.markReauthRequired":
         guard Set(payload.keys).isSubset(of: ["expectedUID", "expectedSessionId", "message"]) else {
           throw NativeHostChannelError.invalidFrame
         }
-        let expectedUID = try Self.optionalText(payload["expectedUID"], maxLength: 128)
-        let expectedSessionId = try Self.optionalText(payload["expectedSessionId"], maxLength: 128)
+        let expectedUID = try Self.requiredText(payload["expectedUID"], maxLength: 128)
+        let expectedSessionId = try Self.requiredText(payload["expectedSessionId"], maxLength: 128)
         let message = try Self.optionalText(payload["message"], maxLength: 256)
         operation = .yunleAuthMarkReauthRequired(
           expectedUID: expectedUID, expectedSessionId: expectedSessionId, message: message)
       case "yunleAuth.signOut":
-        guard payload.isEmpty else { throw NativeHostChannelError.invalidFrame }
-        operation = .yunleAuthSignOut
+        guard Set(payload.keys) == ["expectedUID", "expectedSessionId"] else {
+          throw NativeHostChannelError.invalidFrame
+        }
+        let expectedUID = try Self.requiredText(payload["expectedUID"], maxLength: 128)
+        let expectedSessionId = try Self.requiredText(payload["expectedSessionId"], maxLength: 128)
+        operation = .yunleAuthSignOut(expectedUID: expectedUID, expectedSessionId: expectedSessionId)
       default: throw NativeHostChannelError.invalidFrame
       }
     } catch { throw NativeHostChannelError.invalidFrame }
+  }
+
+  private static func requiredText(_ value: Any?, maxLength: Int) throws -> String {
+    guard let text = value as? String, !text.isEmpty, text.count <= maxLength else {
+      throw NativeHostChannelError.invalidFrame
+    }
+    return text
   }
 
   private static func optionalText(_ value: Any?, maxLength: Int) throws -> String? {
@@ -243,8 +254,8 @@ public actor NativeHostServer {
               expectedUID: expectedUID, expectedSessionId: expectedSessionId, message: message)
             response["ok"] = true
             response["value"] = NSNull()
-          case .yunleAuthSignOut:
-            try await yunleAuth.signOut()
+          case .yunleAuthSignOut(let expectedUID, let expectedSessionId):
+            try await yunleAuth.signOut(expectedUID: expectedUID, expectedSessionId: expectedSessionId)
             response["ok"] = true
             response["value"] = NSNull()
           case .load, .create, .register, .clear:
@@ -281,6 +292,11 @@ public actor NativeHostServer {
       !status.clientId.isEmpty, status.clientId.count <= 128,
       !status.resource.isEmpty, status.resource.count <= 512
     else { return false }
+    if status.signedIn {
+      guard let uid = status.uid, !uid.isEmpty, let sessionId = status.sessionId, !sessionId.isEmpty else {
+        return false
+      }
+    }
     if let uid = status.uid, uid.count > 128 { return false }
     if let sessionId = status.sessionId, sessionId.count > 128 { return false }
     if let displayName = status.displayName, displayName.count > 256 { return false }
@@ -292,9 +308,9 @@ public actor NativeHostServer {
     guard !token.accessToken.isEmpty, token.accessToken.count <= 8192,
       !token.tokenType.isEmpty, token.tokenType.count <= 64,
       !token.uid.isEmpty, token.uid.count <= 128,
+      let sessionId = token.sessionId, !sessionId.isEmpty, sessionId.count <= 128,
       !token.resource.isEmpty, token.resource.count <= 512
     else { return false }
-    if let sessionId = token.sessionId, sessionId.count > 128 { return false }
     if let displayName = token.displayName, displayName.count > 256 { return false }
     return true
   }

@@ -39,6 +39,8 @@ function decodeAuthStatus(value: unknown): YunleTodoHostAuthStatus {
     || (accountLabel.value && accountLabel.value.length > 256)) {
     throw new YunleTodoHostAuthError('unavailable')
   }
+  if (value.signedIn && (!uid.value || !sessionId.value))
+    throw new YunleTodoHostAuthError('unavailable')
   return {
     signedIn: value.signedIn,
     reauthRequired: value.reauthRequired,
@@ -57,20 +59,18 @@ function decodeAuthToken(value: unknown): YunleTodoHostAuthToken {
     || typeof value.accessToken !== 'string' || !value.accessToken || value.accessToken.length > 8192
     || value.tokenType !== 'Bearer'
     || typeof value.uid !== 'string' || !value.uid || value.uid.length > 128
+    || typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 128
     || typeof value.resource !== 'string' || value.resource.replace(/\/+$/, '') !== OFFICIAL_TODO_RESOURCE) {
     throw new YunleTodoHostAuthError('unavailable')
   }
-  const sessionId = optionalString(value.sessionId)
   const displayName = optionalString(value.displayName)
-  if (!sessionId.ok || !displayName.ok)
-    throw new YunleTodoHostAuthError('unavailable')
-  if ((sessionId.value && sessionId.value.length > 128) || (displayName.value && displayName.value.length > 256))
+  if (!displayName.ok || (displayName.value && displayName.value.length > 256))
     throw new YunleTodoHostAuthError('unavailable')
   return {
     accessToken: value.accessToken,
     tokenType: 'Bearer',
     uid: value.uid,
-    ...(sessionId.value ? { sessionId: sessionId.value } : {}),
+    sessionId: value.sessionId,
     ...(displayName.value ? { displayName: displayName.value } : {}),
     resource: OFFICIAL_TODO_RESOURCE,
   }
@@ -88,6 +88,17 @@ function mapAuthError(error: unknown): YunleTodoHostAuthError {
     }
   }
   return new YunleTodoHostAuthError('unavailable')
+}
+
+function requireExpectedIdentity(options?: { expectedUID?: string, expectedSessionId?: string }): {
+  expectedUID: string
+  expectedSessionId: string
+} {
+  const expectedUID = typeof options?.expectedUID === 'string' ? options.expectedUID : ''
+  const expectedSessionId = typeof options?.expectedSessionId === 'string' ? options.expectedSessionId : ''
+  if (!expectedUID || !expectedSessionId || expectedUID.length > 128 || expectedSessionId.length > 128)
+    throw new YunleTodoHostAuthError('accountChanged')
+  return { expectedUID, expectedSessionId }
 }
 
 /** Provider-specific YunLeFun OAuth adapter layered cleanly above the generic `NativeHostChannel` transport. */
@@ -111,15 +122,15 @@ export class NativeYunleAuthClient implements YunleTodoHostAuth {
     }
   }
 
-  async getAccessToken(options?: { forceRefresh?: boolean, expectedUID?: string, expectedSessionId?: string }): Promise<YunleTodoHostAuthToken> {
+  async getAccessToken(options: { forceRefresh?: boolean, expectedUID: string, expectedSessionId: string }): Promise<YunleTodoHostAuthToken> {
     try {
-      const payload: Record<string, unknown> = {}
-      if (options?.forceRefresh)
+      const { expectedUID, expectedSessionId } = requireExpectedIdentity(options)
+      const payload: Record<string, unknown> = {
+        expectedUID,
+        expectedSessionId,
+      }
+      if (options.forceRefresh)
         payload.forceRefresh = true
-      if (options?.expectedUID)
-        payload.expectedUID = options.expectedUID
-      if (options?.expectedSessionId)
-        payload.expectedSessionId = options.expectedSessionId
       const value = await this.channel.request('yunleAuth.token', payload, {
         timeoutMs: authRequestTimeoutMs,
         retireOnTimeout: false,
@@ -131,14 +142,14 @@ export class NativeYunleAuthClient implements YunleTodoHostAuth {
     }
   }
 
-  async markReauthRequired(options?: { expectedUID?: string, expectedSessionId?: string, message?: string }): Promise<void> {
+  async markReauthRequired(options: { expectedUID: string, expectedSessionId: string, message?: string }): Promise<void> {
     try {
-      const payload: Record<string, unknown> = {}
-      if (options?.expectedUID)
-        payload.expectedUID = options.expectedUID
-      if (options?.expectedSessionId)
-        payload.expectedSessionId = options.expectedSessionId
-      if (options?.message)
+      const { expectedUID, expectedSessionId } = requireExpectedIdentity(options)
+      const payload: Record<string, unknown> = {
+        expectedUID,
+        expectedSessionId,
+      }
+      if (options.message)
         payload.message = options.message
       const value = await this.channel.request('yunleAuth.markReauthRequired', payload, {
         timeoutMs: authRequestTimeoutMs,
@@ -152,9 +163,10 @@ export class NativeYunleAuthClient implements YunleTodoHostAuth {
     }
   }
 
-  async signOut(): Promise<void> {
+  async signOut(options: { expectedUID: string, expectedSessionId: string }): Promise<void> {
     try {
-      const value = await this.channel.request('yunleAuth.signOut')
+      const { expectedUID, expectedSessionId } = requireExpectedIdentity(options)
+      const value = await this.channel.request('yunleAuth.signOut', { expectedUID, expectedSessionId })
       if (value !== null)
         throw new YunleTodoHostAuthError('unavailable')
     }

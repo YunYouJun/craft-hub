@@ -1,5 +1,6 @@
 import AppKit
 import CraftHubMacCore
+import CryptoKit
 import Observation
 
 @MainActor @Observable
@@ -24,6 +25,7 @@ final class QuickCaptureModel {
   @ObservationIgnored private var revision = 0
   @ObservationIgnored private var parsedDraft: CaptureDraft?
   @ObservationIgnored private var connectionRevision = 0
+  @ObservationIgnored private var accountGeneration = 0
   @ObservationIgnored private var pendingReload = false
   private var text: L10n { L10n.text }
   private var locale: String { text.chinese ? "zh-CN" : "en" }
@@ -57,6 +59,7 @@ final class QuickCaptureModel {
   }
   /// Clears account-specific connection and destination state while preserving unsaved draft content.
   func invalidateAccountState() {
+    accountGeneration += 1
     connectionRevision += 1
     revision += 1
     previewing = false
@@ -68,6 +71,40 @@ final class QuickCaptureModel {
     document.requestID = nil
     document.fingerprint = nil
     document.receipt = nil
+    error = nil
+    if busy {
+      pendingReload = true
+      loading = false
+    }
+  }
+  /// Preserves durable retry identity and destination when restoring the same account on startup.
+  func reconcileRestoredAccount(uid: String?) {
+    accountGeneration += 1
+    connectionRevision += 1
+    revision += 1
+    previewing = false
+    previewTask?.cancel()
+    connection = nil
+    lists = []
+    aiAvailable = false
+    let restoredAccountKey = uid.flatMap { raw -> String? in
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return nil }
+      return SHA256.hash(data: Data(trimmed.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    if let attemptAccount = document.attemptAccountID {
+      if attemptAccount != restoredAccountKey {
+        document.draft.listId = nil
+        document.requestID = nil
+        document.fingerprint = nil
+        document.receipt = nil
+      }
+    } else if restoredAccountKey == nil {
+      document.draft.listId = nil
+      document.requestID = nil
+      document.fingerprint = nil
+      document.receipt = nil
+    }
     error = nil
     if busy {
       pendingReload = true
@@ -173,6 +210,12 @@ final class QuickCaptureModel {
       connection = status
       lists = []
       if status.connected, let account = status.session?.cacheKey {
+        if let attemptAccount = document.attemptAccountID, attemptAccount != account {
+          document.draft.listId = nil
+          document.requestID = nil
+          document.fingerprint = nil
+          document.receipt = nil
+        }
         let loaded = try await client.captureLists(locale: locale, accountKey: account)
         guard version == connectionRevision, self.client === client else { return }
         lists = loaded
@@ -205,6 +248,7 @@ final class QuickCaptureModel {
     guard canSave, let client, let account = connection?.session?.cacheKey, let listID = document.draft.listId else {
       return
     }
+    let authGen = accountGeneration
     previewTask?.cancel()
     revision += 1
     saving = true
@@ -231,6 +275,7 @@ final class QuickCaptureModel {
       let requestID = try document.prepareAttempt(payload: payload, important: draft.important)
       try store.save(document)
       let item = try await client.saveCapture(payload: payload, important: draft.important, requestID: requestID)
+      guard authGen == accountGeneration else { return }
       var cleared = CaptureDocument()
       cleared.preferredLists = document.preferredLists
       cleared.preferredLists[account] = listID
@@ -241,6 +286,7 @@ final class QuickCaptureModel {
       document = cleared
       focus = UUID()
     } catch {
+      guard authGen == accountGeneration else { return }
       self.error =
         text.copy("保存未确认，草稿已保留。可刷新连接后重试：", "Save unconfirmed. Draft retained. Refresh the connection and retry: ")
         + error.localizedDescription

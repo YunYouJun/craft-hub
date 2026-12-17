@@ -49,6 +49,16 @@ extension WorkItemActionTarget {
     notice = nil
   }
 
+  func invalidateAccountState() {
+    generation = UUID()
+    revision += 1
+    notice = nil
+    error = nil
+    processing = false
+    uncertain = false
+    activeTarget = nil
+  }
+
   func complete(_ target: WorkItemActionTarget) async {
     guard target.canCompleteInline else { return }
     await update(target, undoing: false)

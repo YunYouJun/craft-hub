@@ -6,13 +6,19 @@ import Observation
 import YunleAuth
 import YunleAuthBrowser
 
+private final class WeakModelBox: @unchecked Sendable {
+  weak var value: NativeYunleAuthModel?
+}
+
 private actor NativeYunleAuthCoordinator {
   let client: YunleAuthClient
   let config: YunleAuthConfig
   let configurationMismatch: Bool
 
-  private var initTask: Task<AuthSnapshot, Never>?
+  private var initTask: Task<Void, Never>?
   private var activeCount = 0
+  private var isMutating = false
+  private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
   private let onActivityChanged: @Sendable (Bool) async -> Void
 
   init(
@@ -25,12 +31,36 @@ private actor NativeYunleAuthCoordinator {
     self.onActivityChanged = onActivityChanged
   }
 
-  func ensureInitialized() async -> AuthSnapshot {
-    if let initTask { return await initTask.value }
+  private func acquireMutationLock() async {
+    if !isMutating {
+      isMutating = true
+      return
+    }
+    await withCheckedContinuation { continuation in
+      mutationWaiters.append(continuation)
+    }
+  }
+
+  private func releaseMutationLock() {
+    if let next = mutationWaiters.first {
+      mutationWaiters.removeFirst()
+      next.resume()
+    } else {
+      isMutating = false
+    }
+  }
+
+  func ensureInitialized() async {
+    if let initTask {
+      await initTask.value
+      return
+    }
     let client = self.client
-    let task = Task { await client.initialize() }
+    let task = Task<Void, Never> {
+      _ = await client.initialize()
+    }
     initTask = task
-    return await task.value
+    await task.value
   }
 
   func snapshots() async -> AsyncStream<AuthSnapshot> {
@@ -38,7 +68,7 @@ private actor NativeYunleAuthCoordinator {
   }
 
   func currentSnapshot() async -> AuthSnapshot {
-    _ = await ensureInitialized()
+    await ensureInitialized()
     return await client.currentSnapshot()
   }
 
@@ -56,10 +86,40 @@ private actor NativeYunleAuthCoordinator {
     }
   }
 
-  func performSignOut() async throws -> AuthSnapshot {
-    _ = await ensureInitialized()
+  func performCompleteCallback(url: URL, attemptID: UUID?) async -> Result<AuthSnapshot, Error> {
+    await acquireMutationLock()
+    defer { releaseMutationLock() }
+    await ensureInitialized()
+    return await client.completeCallback(url: url, attemptID: attemptID)
+  }
+
+  func performMarkReauthRequired(expectedUID: String?, expectedSessionId: String?, message: String?) async {
+    await acquireMutationLock()
+    defer { releaseMutationLock() }
+    await ensureInitialized()
+    await client.markReauthRequired(
+      errorMessage: message,
+      expectedUID: expectedUID,
+      expectedSessionID: expectedSessionId)
+  }
+
+  func performSignOut(expectedUID: String? = nil, expectedSessionId: String? = nil) async throws -> AuthSnapshot {
+    await acquireMutationLock()
+    defer { releaseMutationLock() }
+    await ensureInitialized()
     await beginActivity()
     defer { Task { await self.endActivity() } }
+    let current = await client.currentSnapshot()
+    if expectedUID != nil || expectedSessionId != nil {
+      guard current.status != .guest,
+        let currentUID = current.uid, !currentUID.isEmpty,
+        let currentSessionID = current.sessionID, !currentSessionID.isEmpty,
+        expectedUID == nil || currentUID == expectedUID,
+        expectedSessionId == nil || currentSessionID == expectedSessionId
+      else {
+        throw NativeYunleAuthBridgeError.accountChanged
+      }
+    }
     guard await client.signOut(revokeRemote: false) else {
       throw NativeYunleAuthBridgeError.unavailable
     }
@@ -151,18 +211,17 @@ private struct NativeYunleAuthBridgeAdapter: NativeYunleAuthProvider {
     }
     await coordinator.beginActivity()
     defer { Task { await coordinator.endActivity() } }
-    _ = await coordinator.ensureInitialized()
-    await coordinator.client.markReauthRequired(
-      errorMessage: message,
+    await coordinator.performMarkReauthRequired(
       expectedUID: expectedUID,
-      expectedSessionID: expectedSessionId)
+      expectedSessionId: expectedSessionId,
+      message: message)
   }
 
-  func signOut() async throws {
+  func signOut(expectedUID: String, expectedSessionId: String) async throws {
     guard !coordinator.configurationMismatch else {
       throw NativeYunleAuthBridgeError.unconfigured
     }
-    _ = try await coordinator.performSignOut()
+    _ = try await coordinator.performSignOut(expectedUID: expectedUID, expectedSessionId: expectedSessionId)
   }
 }
 
@@ -179,9 +238,12 @@ final class NativeYunleAuthModel {
   @ObservationIgnored private var activeAttemptID: UUID?
   @ObservationIgnored private var hasInitializedSnapshot = false
   @ObservationIgnored private var bridgeActive = false
+  @ObservationIgnored private var suppressStateMismatchCount = 0
+  @ObservationIgnored private var sawStateMismatchStreamDuringCallback = false
+  @ObservationIgnored private var suppressNextStateMismatchStreamSnapshot = false
 
   @ObservationIgnored var ensurePresentationWindow: (() -> Void)?
-  @ObservationIgnored var onAuthStateChanged: (() -> Void)?
+  @ObservationIgnored var onAuthStateChanged: ((_ isInitialRestore: Bool, _ uid: String?) -> Void)?
 
   private(set) var snapshot = AuthSnapshot(status: .guest)
   private(set) var isBusy = false
@@ -196,10 +258,38 @@ final class NativeYunleAuthModel {
     return trimmed
   }
 
+  private static func makeBearerValidatingTransport(
+    wrapping base: AuthHttpTransport? = nil,
+    tokenEndpoint: URL?
+  ) -> AuthHttpTransport {
+    let underlying: AuthHttpTransport =
+      base ?? { request in
+        try await SharedAuthHttpSession.ephemeral.data(for: request)
+      }
+    return { request in
+      let (data, response) = try await underlying(request)
+      if let http = response as? HTTPURLResponse,
+        (200..<300).contains(http.statusCode),
+        let url = request.url,
+        url.absoluteString == tokenEndpoint?.absoluteString || url.path.hasSuffix("/oauth2/token")
+      {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let rawType = json["token_type"] as? String,
+          rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "bearer"
+        else {
+          throw YunleAuthError.tokenRequestFailed(
+            status: 502, code: "unsupported_token_type", message: "Unsupported OAuth token_type")
+        }
+      }
+      return (data, response)
+    }
+  }
+
   init(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     storageDirectory: URL = NativeStorage.directory,
-    storage: (any AuthSessionStorage)? = nil
+    storage: (any AuthSessionStorage)? = nil,
+    transport: AuthHttpTransport? = nil
   ) {
     let issuerURL = Self.nonEmpty(environment["CRAFT_HUB_YUNLE_AUTH_ISSUER"]) ?? YunleAuthConfig.defaultIssuerURL
     let clientID = Self.nonEmpty(environment["CRAFT_HUB_YUNLE_CLIENT_ID"]) ?? "craft-hub-macos"
@@ -219,20 +309,25 @@ final class NativeYunleAuthModel {
       keychainService: "com.yunyoujun.craft-hub.yunle-auth",
       useDataProtectionKeychain: false)
     self.config = resolvedConfig
-    let authClient = YunleAuthClient(config: resolvedConfig, storage: storage, loadOnInit: false)
-    weak var weakSelf: NativeYunleAuthModel?
+    let tokenEndpoint =
+      resolvedConfig.endpointOverrides.tokenEndpoint
+      ?? URL(string: "\(NativeYunleAuthNamespace.normalizeIssuerURL(resolvedConfig.issuerURL))/oauth2/token")
+    let validatedTransport = Self.makeBearerValidatingTransport(wrapping: transport, tokenEndpoint: tokenEndpoint)
+    let authClient = YunleAuthClient(
+      config: resolvedConfig, storage: storage, transport: validatedTransport, loadOnInit: false)
+    let modelBox = WeakModelBox()
     let authCoordinator = NativeYunleAuthCoordinator(
       client: authClient,
       config: resolvedConfig,
       configurationMismatch: mismatch,
       onActivityChanged: { active in
         await MainActor.run {
-          weakSelf?.bridgeActive = active
+          modelBox.value?.bridgeActive = active
         }
       })
     self.coordinator = authCoordinator
     self.bridge = NativeYunleAuthBridgeAdapter(coordinator: authCoordinator)
-    weakSelf = self
+    modelBox.value = self
     if mismatch {
       self.errorMessage = L10n.text.copy(
         "CRAFT_HUB_YUNLE_TODO_RESOURCE 与受支持的云乐坊待办资源不匹配，已阻止凭据使用。",
@@ -248,9 +343,11 @@ final class NativeYunleAuthModel {
     guard observerTask == nil else { return }
     let coordinator = self.coordinator
     observerTask = Task {
-      let initial = await coordinator.ensureInitialized()
-      guard !Task.isCancelled else { return }
       let stream = await coordinator.snapshots()
+      await coordinator.ensureInitialized()
+      guard !Task.isCancelled else { return }
+      let initial = await coordinator.currentSnapshot()
+      guard !Task.isCancelled else { return }
       let aliveAtStart = await MainActor.run { [weak self] () -> Bool in
         guard let self else { return false }
         self.applySnapshot(initial)
@@ -279,6 +376,7 @@ final class NativeYunleAuthModel {
   func signIn(mode: AuthSignInMode = .standard, anchor: ASPresentationAnchor? = nil) async {
     guard !isBusy, !coordinator.configurationMismatch else { return }
     isBusy = true
+    suppressNextStateMismatchStreamSnapshot = false
     errorMessage = nil
     defer {
       isBusy = false
@@ -287,7 +385,7 @@ final class NativeYunleAuthModel {
 
     var attemptID: UUID?
     do {
-      _ = await coordinator.ensureInitialized()
+      await coordinator.ensureInitialized()
       guard let presentationAnchor = await resolveAnchor(anchor) else {
         errorMessage = L10n.text.copy("无法打开授权窗口，请先打开主窗口后重试。", "No window available for sign-in presentation.")
         return
@@ -296,7 +394,7 @@ final class NativeYunleAuthModel {
       attemptID = request.attemptID
       activeAttemptID = request.attemptID
       let callbackURL = try await browserSession.authenticate(request: request, anchor: presentationAnchor)
-      let result = await coordinator.client.completeCallback(url: callbackURL, attemptID: request.attemptID)
+      let result = await coordinator.performCompleteCallback(url: callbackURL, attemptID: request.attemptID)
       switch result {
       case .success(let updated):
         applySnapshot(updated)
@@ -329,7 +427,8 @@ final class NativeYunleAuthModel {
     errorMessage = nil
     defer { isBusy = false }
     do {
-      let latest = try await coordinator.performSignOut()
+      let latest = try await coordinator.performSignOut(
+        expectedUID: snapshot.uid, expectedSessionId: snapshot.sessionID)
       applySnapshot(latest)
     } catch {
       errorMessage = L10n.text.copy(
@@ -352,10 +451,13 @@ final class NativeYunleAuthModel {
     guard callbackTask == nil else { return true }
     let coordinator = self.coordinator
     callbackTask = Task { @MainActor [weak self] in
-      defer { self?.callbackTask = nil }
-      _ = await coordinator.ensureInitialized()
-      let result = await coordinator.client.completeCallback(url: url, attemptID: nil)
       guard let self else { return }
+      let priorError = self.errorMessage
+      self.suppressStateMismatchCount += 1
+      self.sawStateMismatchStreamDuringCallback = false
+      defer { self.callbackTask = nil }
+      let result = await coordinator.performCompleteCallback(url: url, attemptID: nil)
+      self.suppressStateMismatchCount = max(0, self.suppressStateMismatchCount - 1)
       switch result {
       case .success(let updated):
         self.applySnapshot(updated)
@@ -363,7 +465,12 @@ final class NativeYunleAuthModel {
       case .failure(let error):
         switch error {
         case YunleAuthError.cancelled, YunleAuthError.stateMismatch:
-          break
+          if case YunleAuthError.stateMismatch = error, !self.sawStateMismatchStreamDuringCallback {
+            self.suppressNextStateMismatchStreamSnapshot = true
+          }
+          if self.errorMessage == YunleAuthError.stateMismatch.localizedDescription {
+            self.errorMessage = priorError
+          }
         default:
           self.errorMessage = error.localizedDescription
         }
@@ -379,13 +486,21 @@ final class NativeYunleAuthModel {
     let firstInitialization = !hasInitializedSnapshot
     hasInitializedSnapshot = true
     snapshot = next
+    let stateMismatchText = YunleAuthError.stateMismatch.localizedDescription
     if let snapError = next.errorMessage, !snapError.isEmpty {
-      errorMessage = snapError
+      if snapError == stateMismatchText && suppressStateMismatchCount > 0 {
+        sawStateMismatchStreamDuringCallback = true
+      } else if snapError == stateMismatchText && suppressNextStateMismatchStreamSnapshot {
+        suppressNextStateMismatchStreamSnapshot = false
+      } else {
+        suppressNextStateMismatchStreamSnapshot = false
+        errorMessage = snapError
+      }
     }
     if previousStatus != next.status || previousUID != next.uid || previousSessionID != next.sessionID
       || (firstInitialization && next.status == .authenticated)
     {
-      onAuthStateChanged?()
+      onAuthStateChanged?(firstInitialization && next.status == .authenticated, next.uid)
     }
   }
 
