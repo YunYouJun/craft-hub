@@ -22,7 +22,7 @@ private struct NodeHostContract: Decodable {
     // Read the exact fixture used by Vitest; do not maintain a second copy in the Swift package.
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<5 { root.deleteLastPathComponent() }
-    let data = try Data(contentsOf: root.appendingPathComponent("apps/desktop/test/fixtures/node-host-contract.json"))
+    let data = try Data(contentsOf: root.appendingPathComponent("apps/runtime/test/fixtures/node-host-contract.json"))
     return try JSONDecoder().decode(Self.self, from: data)
   }
 }

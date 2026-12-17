@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const assetsDirectory = resolve(repositoryRoot, 'apps/desktop/assets')
+const assetsDirectory = resolve(repositoryRoot, 'apps/macos/Assets')
 const iconComposerSource = join(assetsDirectory, 'icon.icon')
 const ictool = process.env.ICTOOL
   ?? '/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool'
@@ -61,7 +61,7 @@ async function generateDesktopIcons(): Promise<void> {
   finally {
     await rm(workDirectory, { force: true, recursive: true })
   }
-  console.log('Generated apps/desktop/assets/icon.png and icon.icns from icon.icon')
+  console.log('Generated apps/macos/Assets/icon.png and icon.icns from icon.icon')
 }
 
 await generateDesktopIcons()

@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { IdentityTransferError } from '@craft-hub/personal-cloud'
+import { DeviceVault } from '@craft-hub/runtime'
 import { acquireProfileLease, canonicalProfilePath } from 'craft-hub'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DeviceVault } from '../src/device-vault.ts'
 import { operateIdentityTransferSource, readIdentityTransferInput } from '../src/identity-transfer-source.ts'
 
 const roots: string[] = []

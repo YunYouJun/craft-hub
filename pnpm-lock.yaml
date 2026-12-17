@@ -606,21 +606,12 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@craft-hub/craft-hub-plugin-codex':
-        specifier: workspace:*
-        version: link:../../packages/craft-hub-plugin-codex
-      '@craft-hub/craft-hub-plugin-workstation':
-        specifier: workspace:*
-        version: link:../../packages/craft-hub-plugin-workstation
-      '@craft-hub/craft-hub-plugin-xiaomi-cloud':
-        specifier: workspace:*
-        version: link:../../packages/craft-hub-plugin-xiaomi-cloud
-      '@craft-hub/craft-hub-plugin-yunlefun-todo':
-        specifier: workspace:*
-        version: link:../../packages/craft-hub-plugin-yunlefun-todo
       '@craft-hub/personal-cloud':
         specifier: workspace:*
         version: link:../../packages/craft-hub-personal-cloud
+      '@craft-hub/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@openai/codex-sdk':
         specifier: 'catalog:'
         version: 0.166.0
@@ -643,6 +634,24 @@ importers:
 
   apps/runtime:
     dependencies:
+      '@craft-hub/craft-hub-plugin-codex':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-plugin-codex
+      '@craft-hub/craft-hub-plugin-workstation':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-plugin-workstation
+      '@craft-hub/craft-hub-plugin-xiaomi-cloud':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-plugin-xiaomi-cloud
+      '@craft-hub/craft-hub-plugin-yunlefun-todo':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-plugin-yunlefun-todo
+      '@craft-hub/personal-cloud':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-personal-cloud
+      '@openai/codex-sdk':
+        specifier: 'catalog:'
+        version: 0.166.0
       craft-hub:
         specifier: workspace:*
         version: link:../../packages/craft-hub

@@ -23,8 +23,8 @@ describe('desktop package scripts', () => {
   })
 
   it('ships application icons for the Electron window and macOS package', async () => {
-    const iconPngUrl = new URL('../assets/icon.png', import.meta.url)
-    const iconIcnsUrl = new URL('../assets/icon.icns', import.meta.url)
+    const iconPngUrl = new URL('../../macos/Assets/icon.png', import.meta.url)
+    const iconIcnsUrl = new URL('../../macos/Assets/icon.icns', import.meta.url)
     const mainUrl = new URL('../src/desktop-main.ts', import.meta.url)
     const packageMacUrl = new URL('../../../scripts/package-macos.ts', import.meta.url)
     const [iconPng, iconIcns, mainSource, packageMacSource] = await Promise.all([
@@ -37,7 +37,7 @@ describe('desktop package scripts', () => {
     expect(iconPng.size).toBeGreaterThan(0)
     expect(iconIcns.size).toBeGreaterThan(0)
     // @electron/packager compiles the sibling Icon Composer bundle into Assets.car.
-    const iconComposerUrl = new URL('../assets/icon.icon/', import.meta.url)
+    const iconComposerUrl = new URL('../../macos/Assets/icon.icon/', import.meta.url)
     const iconComposer = JSON.parse(await readFile(new URL('icon.json', iconComposerUrl), 'utf8')) as {
       'groups': Array<{ layers: Array<{ 'image-name': string }> }>
       'supported-platforms': { squares: string[] }
@@ -252,7 +252,7 @@ describe('desktop package scripts', () => {
 
   it('connects editor and Codex IPC to the shared host launch service', async () => {
     const desktopMainUrl = new URL('../src/desktop-main.ts', import.meta.url)
-    const hostRuntimeUrl = new URL('../src/host-runtime.ts', import.meta.url)
+    const hostRuntimeUrl = new URL('../../runtime/src/host-runtime.ts', import.meta.url)
     const preloadUrl = new URL('../preload.cjs', import.meta.url)
     const [desktopMain, hostRuntime, preload] = await Promise.all([
       readFile(desktopMainUrl, 'utf8'),

@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron'
-import { externalHttpUrl } from './open-targets.ts'
+import { externalHttpUrl } from '@craft-hub/runtime'
 
 /** Keep website links in the system browser while preserving workbench and contact-app navigation. */
 export function installExternalNavigationHandlers(

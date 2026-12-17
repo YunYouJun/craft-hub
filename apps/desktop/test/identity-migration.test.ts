@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { IdentityTransferError } from '@craft-hub/personal-cloud'
+import { DeviceVault } from '@craft-hub/runtime'
 import { acquireProfileLease, inspectProfileMigrationGuard, previewIdentityProfileRecovery, profileMigrationGuardPath } from 'craft-hub'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DeviceVault } from '../src/device-vault.ts'
 import { coordinateIdentityMigration } from '../src/identity-migration.ts'
 
 const dependencies = vi.hoisted(() => ({ open: vi.fn(), inspect: vi.fn() }))

@@ -272,12 +272,12 @@ final class RuntimeSidecar {
     } catch { fail(error.localizedDescription, attempt: attempt) }
   }
 
-  /// The deployed desktop sidecar, or a development override such as `apps/desktop/dist/sidecar.mjs` in a checkout.
+  /// The deployed runtime sidecar, or a development override such as `apps/runtime/dist/sidecar.mjs` in a checkout.
   private static func backendScript() -> URL? {
     if let override = ProcessInfo.processInfo.environment["CRAFT_HUB_SIDECAR"] {
       return URL(fileURLWithPath: override)
     }
-    let bundled = Bundle.main.resourceURL?.appendingPathComponent("app/apps/desktop/dist/sidecar.mjs")
+    let bundled = Bundle.main.resourceURL?.appendingPathComponent("app/apps/runtime/dist/sidecar.mjs")
     return bundled.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
   }
 

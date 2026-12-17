@@ -2,7 +2,7 @@
 /// <reference lib="dom" />
 
 import { describe, expect, it } from 'vitest'
-import shortcutContract from '../../desktop/test/fixtures/shortcut-contract.json'
+import shortcutContract from '../../runtime/test/fixtures/shortcut-contract.json'
 import { applicationShortcutReferences, applicationShortcutReferencesForPlatform, capabilityShortcutId, defaultCommandPaletteShortcut, desktopWorkbenchShortcuts, formatShortcut, matchesShortcut, parseCapabilityShortcutId, shortcutFromKeyboardEvent } from './shortcuts'
 
 describe('keyboard shortcuts', () => {

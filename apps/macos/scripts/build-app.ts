@@ -5,9 +5,8 @@ import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { deployDesktop } from '../../../scripts/package-macos.ts'
 import { packageWorkstationRuntime } from '../../../scripts/package-workstation-runtime.ts'
-import { prepareDesktopArchitecture, prepareDesktopPackage } from '../../../scripts/prepare-desktop-package.ts'
+import { deployWorkspacePackage, prepareRuntimeArchitecture, prepareRuntimePackage } from '../../../scripts/prepare-runtime-package.ts'
 import { embedAppIntents } from './app-intents.ts'
 import { bundleSidecar, sidecarExternals } from './bundle-sidecar.ts'
 import { nativeLinkPlist, nativeReleaseConfiguration, nativeUpdatePlist, signNativeBundle, xmlText } from './native-release.ts'
@@ -80,7 +79,7 @@ async function verifySidecar(appDirectory: string): Promise<void> {
   const dataDirectory = await mkdtemp(join(tmpdir(), 'craft-hub-sidecar-check-'))
   try {
     await new Promise<void>((resolvePromise, reject) => {
-      const child = spawn(process.execPath, [join(appDirectory, 'apps/desktop/dist/sidecar.mjs')], { env: { HOME: process.env.HOME, PATH: process.env.PATH, CRAFT_HUB_SIDECAR_DIR: dataDirectory }, stdio: ['pipe', 'pipe', 'pipe'] })
+      const child = spawn(process.execPath, [join(appDirectory, 'apps/runtime/dist/sidecar.mjs')], { env: { HOME: process.env.HOME, PATH: process.env.PATH, CRAFT_HUB_SIDECAR_DIR: dataDirectory }, stdio: ['pipe', 'pipe', 'pipe'] })
       let errors = ''
       let handshake = ''
       let handshook = false
@@ -124,7 +123,7 @@ async function verifySidecar(appDirectory: string): Promise<void> {
           reject(new Error(`The bundled sidecar did not start:\n${errors}`))
       })
     })
-    await run(process.execPath, [join(appDirectory, 'apps/desktop/dist/cli.mjs'), '--version'])
+    await run(process.execPath, [join(appDirectory, 'apps/runtime/dist/cli.mjs'), '--version'])
   }
   finally {
     await rm(dataDirectory, { recursive: true, force: true })
@@ -148,25 +147,25 @@ async function workstationRuntime(): Promise<string> {
   }
 }
 
-await step('Building the runtime, web workbench and desktop sidecar', 'pnpm', ['--filter', '@craft-hub/web...', '--filter', '@craft-hub/desktop...', 'build'])
+await step('Building the runtime, web workbench and sidecar', 'pnpm', ['--filter', '@craft-hub/web...', '--filter', '@craft-hub/runtime...', 'build'])
 const staging = await mkdtemp(join(tmpdir(), 'craft-hub-macos-'))
 try {
   const deployed = join(staging, 'deployed')
   const app = join(staging, 'app')
-  const desktop = join(app, 'apps/desktop')
+  const runtimeDir = join(app, 'apps/runtime')
   process.stdout.write('Deploying the native addons\n')
-  await deployDesktop(deployed)
-  // The same pruning as the Electron app: no duplicate store, no bundled Codex CLI, one PTY and keychain architecture.
-  await prepareDesktopPackage(deployed, 'external')
-  await prepareDesktopArchitecture(deployed, architecture, 'external')
+  await deployWorkspacePackage('@craft-hub/runtime', deployed)
+  // The same pruning as the desktop app: no duplicate store, no bundled Codex CLI, one PTY and keychain architecture.
+  await prepareRuntimePackage(deployed, 'external')
+  await prepareRuntimeArchitecture(deployed, architecture, 'external')
 
   process.stdout.write('Bundling the sidecar and CLI\n')
-  await bundleSidecar(join(desktop, 'dist'))
+  await bundleSidecar(join(runtimeDir, 'dist'))
   // The cross-spawn parser is loaded with createRequire, so it resolves beside the bundles like the externals.
-  await copyRuntimePackages(deployed, desktop, [...sidecarExternals, 'cross-spawn'])
+  await copyRuntimePackages(deployed, runtimeDir, [...sidecarExternals, 'cross-spawn'])
   // The bundled runtime reads its software catalog from `../catalogs` relative to the bundle.
-  await cp(resolve(repositoryDir, 'packages/craft-hub/catalogs'), join(desktop, 'catalogs'), { recursive: true })
-  await cp(await workstationRuntime(), join(desktop, 'workstation-runtime'), { recursive: true, verbatimSymlinks: true })
+  await cp(resolve(repositoryDir, 'packages/craft-hub/catalogs'), join(runtimeDir, 'catalogs'), { recursive: true })
+  await cp(await workstationRuntime(), join(runtimeDir, 'workstation-runtime'), { recursive: true, verbatimSymlinks: true })
   await cp(resolve(repositoryDir, 'apps/web/dist'), join(app, 'apps/web/dist'), { recursive: true })
   process.stdout.write('Checking the bundled sidecar starts\n')
   await verifySidecar(app)
@@ -214,11 +213,11 @@ await step('Embedding Sparkle', 'ditto', [resolve(appDir, '.build/artifacts/spar
 const sdkVersion = await step('Recording the SDK version', 'xcrun', ['--show-sdk-version'])
 await run('xcrun', ['vtool', '-set-build-version', 'macos', '15.0', sdkVersion, '-replace', '-output', executable, executable])
 
-await cp(resolve(repositoryDir, 'apps/desktop/assets/icon.icns'), resolve(contents, 'Resources/AppIcon.icns'))
+await cp(resolve(appDir, 'Assets/icon.icns'), resolve(contents, 'Resources/AppIcon.icns'))
 let iconName = ''
 try {
   // Xcode 26 and later compile Icon Composer files into the Liquid Glass asset catalog.
-  await run('xcrun', ['actool', resolve(repositoryDir, 'apps/desktop/assets/icon.icon'), '--compile', resolve(contents, 'Resources'), '--platform', 'macosx', '--minimum-deployment-target', '15.0', '--app-icon', 'icon', '--output-partial-info-plist', resolve(buildDir, 'icon-info.plist')])
+  await run('xcrun', ['actool', resolve(appDir, 'Assets/icon.icon'), '--compile', resolve(contents, 'Resources'), '--platform', 'macosx', '--minimum-deployment-target', '15.0', '--app-icon', 'icon', '--output-partial-info-plist', resolve(buildDir, 'icon-info.plist')])
   iconName = '<key>CFBundleIconName</key><string>icon</string>'
 }
 catch {

@@ -1,6 +1,6 @@
+import type { DesktopAboutBranding } from '@craft-hub/runtime'
 import type { AboutPanelOptionsOptions } from 'electron'
-import type { DesktopAboutBranding } from './distribution.ts'
-import { communityDesktopAboutBranding } from './distribution.ts'
+import { communityDesktopAboutBranding } from '@craft-hub/runtime'
 
 function escapeHtml(value: string): string {
   return value

@@ -7,27 +7,39 @@ import { isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { PersonalCloudController } from '@craft-hub/personal-cloud'
+import {
+  CodexActivityMonitor,
+  communityDesktopAboutBranding,
+  communityDesktopDevelopmentProtocol,
+  communityDesktopProtocol,
+  communityDesktopUpdateBaseUrl,
+  createBuiltinHostPlugins,
+  createDeferredOnceTask,
+  createDesktopHostRuntime,
+  createProjectLaunchService,
+  DesktopLinkCoordinator,
+  DesktopLinkError,
+  DeviceVault,
+  externalHttpUrl,
+  findDesktopLinkArgument,
+  loadDesktopBuildInfo,
+  loadDesktopDistributionManifest,
+  openPersonalWorkbenchTool,
+  optionalHostPluginStatus,
+  resolveDesktopDistributionAsset,
+} from '@craft-hub/runtime'
 import { communityDistribution, HostExtensionManager, ProfileMigrationGuardError, startCraftHubServer, todayFocusSnapshot } from 'craft-hub'
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, shell } from 'electron'
 import { aboutDocument, aboutPanelOptions } from './about.ts'
 import { createApplicationMenu, createEditContextMenu, createWorkbenchMenuShortcutMatcher, isDesktopMenuLocale } from './application-menu.ts'
-import { loadDesktopBuildInfo } from './build-info.ts'
-import { CodexActivityMonitor } from './codex-activity.ts'
 import { CompanionSummaryPublisher } from './companion-summary.ts'
 import { resolveDesktopDataDirectories } from './data-directories.ts'
-import { DesktopLinkCoordinator, DesktopLinkError, findDesktopLinkArgument } from './deep-links.ts'
-import { DeviceVault } from './device-vault.ts'
-import { communityDesktopAboutBranding, communityDesktopDevelopmentProtocol, communityDesktopProtocol, communityDesktopUpdateBaseUrl, loadDesktopDistributionManifest, resolveDesktopDistributionAsset } from './distribution.ts'
 import { installExternalNavigationHandlers } from './external-navigation.ts'
 import { selectedDirectoryPath, selectedDirectoryPaths } from './folder-picker.ts'
 import { registerHostExtensionHandlers } from './host-extensions.ts'
-import { createBuiltinHostPlugins, createDesktopHostRuntime, optionalHostPluginStatus } from './host-runtime.ts'
 import { startDesktopInteractionTrace } from './interaction-trace.ts'
 import { createNativeMigrationEntry, nativeMigrationArgument } from './native-migration-entry.ts'
-import { externalHttpUrl, openPersonalWorkbenchTool } from './open-targets.ts'
 import { traceDesktopPerformance } from './performance-trace.ts'
-import { createProjectLaunchService } from './project-launch.ts'
-import { createDeferredOnceTask } from './shutdown-task.ts'
 import { DesktopUpdater } from './updater.ts'
 import { mainWindowAppearance, windowBackgroundColor } from './window-appearance.ts'
 import { readWindowState, restoreWindowState, writeWindowState } from './window-state.ts'
@@ -71,9 +83,12 @@ const openNativeMigration = createNativeMigrationEntry({
     app.quit()
   },
 })
+const packagedApplicationIcon = resolve(fileURLToPath(new URL('.', import.meta.url)), '../assets/icon.png')
 const applicationIcon = desktopDistribution?.desktop.icons
   ? resolveDesktopDistributionAsset(desktopDistributionManifestPath, desktopDistribution.desktop.icons.application)
-  : resolve(fileURLToPath(new URL('.', import.meta.url)), '../assets/icon.png')
+  : existsSync(packagedApplicationIcon)
+    ? packagedApplicationIcon
+    : resolve(fileURLToPath(new URL('.', import.meta.url)), '../../macos/Assets/icon.png')
 if (!existsSync(applicationIcon))
   throw new Error(`Desktop application icon does not exist: ${applicationIcon}`)
 const developmentUrl = process.env.CRAFT_HUB_DEV_URL

@@ -119,7 +119,7 @@ try {
     while (Date.now() < deadline) {
       const running = (await applications()).find(app => app.executable === executable)
       const table = await processTable()
-      if (running && table.some(child => child.parent === running.pid && child.command.includes(`${bundle}/Contents/Resources/app/apps/desktop/dist/sidecar.mjs`))) {
+      if (running && table.some(child => child.parent === running.pid && child.command.includes(`${bundle}/Contents/Resources/app/apps/runtime/dist/sidecar.mjs`))) {
         if (candidate?.pid === running.pid && candidate.startedAt === running.startedAt && Date.now() - observedAt >= 2000)
           return running
         if (candidate?.pid !== running.pid || candidate.startedAt !== running.startedAt) {

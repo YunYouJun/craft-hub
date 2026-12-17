@@ -1,5 +1,5 @@
 import type { HostExtensionStatus } from 'craft-hub'
-import type { NativeExtensionReview } from '../../desktop/src/native-extensions'
+import type { NativeExtensionReview } from '../../runtime/src/native-extensions'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 // Exercise trusted external registration through the exact packaged native routes and real process restarts.
 assert.equal(process.platform, 'darwin')
 const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
-const sidecar = join(app, 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs')
+const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
 await access(sidecar)
 const root = await realpath(await mkdtemp(join(tmpdir(), 'craft-hub-host-extension-acceptance-')))
 const home = join(root, 'home')

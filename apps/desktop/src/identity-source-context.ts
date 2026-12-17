@@ -1,10 +1,10 @@
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { loadDesktopDistributionManifest } from '@craft-hub/runtime'
 import { communityDistribution, getCraftHubConfigDir } from 'craft-hub'
 import { app } from 'electron'
 import { resolveDesktopDataDirectories } from './data-directories.ts'
-import { loadDesktopDistributionManifest } from './distribution.ts'
 
 /** Source-owned paths shared by maintenance and the pre-runtime migration gate. Never supplied by a dialog or pipe. */
 export function identitySourceContext(): { name: string, sourceData: string, sourceConfig: string } {

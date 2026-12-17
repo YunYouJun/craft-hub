@@ -3,10 +3,23 @@
   "type": "module",
   "version": "0.0.1-alpha.0",
   "private": true,
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./node-network-bootstrap": "./dist/node-network-bootstrap.mjs",
+    "./sidecar": "./dist/sidecar.mjs",
+    "./worker": "./dist/worker.mjs"
+  },
+  "types": "./dist/index.d.mts",
   "scripts": {
     "build": "tsdown"
   },
   "dependencies": {
+    "@craft-hub/craft-hub-plugin-codex": "workspace:*",
+    "@craft-hub/craft-hub-plugin-workstation": "workspace:*",
+    "@craft-hub/craft-hub-plugin-xiaomi-cloud": "workspace:*",
+    "@craft-hub/craft-hub-plugin-yunlefun-todo": "workspace:*",
+    "@craft-hub/personal-cloud": "workspace:*",
+    "@openai/codex-sdk": "catalog:",
     "craft-hub": "workspace:*"
   },
   "devDependencies": {

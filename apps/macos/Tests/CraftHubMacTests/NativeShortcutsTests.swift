@@ -13,7 +13,7 @@ import Testing
   }
   var root = URL(fileURLWithPath: #filePath)
   for _ in 0..<5 { root.deleteLastPathComponent() }
-  let data = try Data(contentsOf: root.appendingPathComponent("apps/desktop/test/fixtures/shortcut-contract.json"))
+  let data = try Data(contentsOf: root.appendingPathComponent("apps/runtime/test/fixtures/shortcut-contract.json"))
   for fixture in try JSONDecoder().decode([Fixture].self, from: data) {
     let shortcut = try #require(NativeShortcut.parse(fixture.shortcut))
     #expect(shortcut.key.character.unicodeScalars.first?.value == fixture.nativeScalar, "\(fixture.shortcut)")

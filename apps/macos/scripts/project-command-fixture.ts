@@ -129,7 +129,7 @@ export async function commandFixtureExecutions(marker: string): Promise<Array<{ 
 export async function withCommandFixtureSidecar<T>(app: string, root: string, operation: (connection: { origin: string, headers: Record<string, string>, request: (path: string, method?: string, body?: unknown) => Promise<Response> }) => Promise<T>): Promise<T> {
   const home = join(root, 'home')
   await mkdir(home, { recursive: true })
-  const sidecar = join(app, 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs')
+  const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
   const child = spawn(process.execPath, [sidecar], {
     cwd: home,
     env: { HOME: home, CRAFT_HUB_SIDECAR_DIR: join(root, 'profile'), PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`, LANG: 'C.UTF-8', CRAFT_HUB_CLOUD_ENDPOINT: '', CRAFT_HUB_CLOUD_ORIGIN: '' },

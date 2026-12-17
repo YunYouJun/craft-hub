@@ -10,7 +10,7 @@ func packagedSidecarConnectsSyncsAndRevokesThroughTheProductionPipeAndIsolatedKe
   child.executableURL = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CRAFT_HUB_TEST_NODE"]))
   let apps = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
-  child.arguments = [apps.appendingPathComponent("desktop/test/fixtures/native-cloud-sidecar.ts").path]
+  child.arguments = [apps.appendingPathComponent("runtime/test/fixtures/native-cloud-sidecar.ts").path]
   child.environment = [
     "HOME": fixture.root.path, "PATH": "/usr/bin:/bin",
     "CRAFT_HUB_TEST_CLOUD_SIDECAR": try #require(ProcessInfo.processInfo.environment["CRAFT_HUB_TEST_CLOUD_SIDECAR"]),

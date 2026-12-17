@@ -3,10 +3,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { NativeNavigationService } from './native-navigation.ts'
 import type { ProjectLaunchService } from './project-launch.ts'
 import { Buffer } from 'node:buffer'
-import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
-import { openPersonalWorkbenchTool } from './open-targets.ts'
+import { openPersonalWorkbenchTool, openSystemTarget } from './adapters/open-targets.ts'
 import { invokeProjectLaunch, projectLaunchActions } from './project-launch.ts'
+
+export { openSystemTarget } from './adapters/open-targets.ts'
 
 const cookieName = 'craft-hub-host-session'
 const hostPrefix = '/__craft_hub_host/'
@@ -93,15 +94,6 @@ export function externalUrl(value: unknown): string {
 /** Open a validated HTTPS URL in the default browser with a fixed executable and no shell. */
 export function openInBrowser(url: string): Promise<void> {
   return openSystemTarget(externalUrl(url))
-}
-
-/** OS delivery for targets already resolved by the project launch service; never accepts a raw renderer path. */
-export function openSystemTarget(target: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('/usr/bin/open', ['--', target], { shell: false, stdio: 'ignore', timeout: 10_000 })
-    child.once('error', () => reject(new Error('The requested application is unavailable')))
-    child.once('close', code => code === 0 ? resolve() : reject(new Error('The requested application did not open the target')))
-  })
 }
 
 /** Read a bounded JSON host request without accepting arrays or primitive values. */

@@ -6,8 +6,8 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
+import { DeviceVault } from '@craft-hub/runtime'
 import { applyIdentityProfileMigration, previewIdentityProfileRecovery, previewProfileMigration, ProfileIdentityRecoveryError, recoverIdentityProfileMigration, rollbackIdentityProfileMigration } from '../../../../packages/craft-hub/src/profile-migration.ts'
-import { DeviceVault } from '../../src/device-vault.ts'
 
 // Real coordinator and production recipient frames, with a test-only OS cipher and isolated native Keychain.
 async function main(): Promise<void> {

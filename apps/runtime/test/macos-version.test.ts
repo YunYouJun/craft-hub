@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { generateMacosUpdateFeed } from '../../../scripts/generate-macos-update-feed.ts'
-import { macosApplicationVersion } from '../src/macos-version.ts'
+import { macosApplicationVersion } from '../src/adapters/macos-version.ts'
 
 describe('macOS application update version', () => {
   it('keeps numeric alpha releases strictly increasing', () => {

@@ -1,11 +1,19 @@
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
-  // The sidecar serves the same runtime to the native macOS host; it must not import Electron.
-  entry: ['src/main.ts', 'src/sidecar.ts', 'src/node-network-bootstrap.ts'],
+  entry: ['src/main.ts'],
   deps: {
-    neverBundle: ['electron', 'craft-hub'],
-    alwaysBundle: ['@craft-hub/craft-hub-plugin-workstation'],
+    neverBundle: [
+      'electron',
+      'craft-hub',
+      'keytar',
+      'node-pty',
+      '@openai/codex-sdk',
+      '@craft-hub/craft-hub-plugin-codex',
+      '@craft-hub/craft-hub-plugin-xiaomi-cloud',
+      '@craft-hub/craft-hub-plugin-yunlefun-todo',
+    ],
+    alwaysBundle: ['@craft-hub/runtime', '@craft-hub/craft-hub-plugin-workstation'],
   },
   platform: 'node',
 })

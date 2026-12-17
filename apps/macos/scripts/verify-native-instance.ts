@@ -160,7 +160,7 @@ try {
   await stop(recovered)
 
   const orphanProfile = profiles[2]!
-  const backend = join(app, 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs')
+  const backend = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
   const orphan = spawn(process.execPath, [backend], { env: { HOME: home, CRAFT_HUB_SIDECAR_DIR: orphanProfile, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], shell: false })
   children.push(orphan)
   const data = await once(orphan.stdout!, 'data', { signal: AbortSignal.timeout(20000) })

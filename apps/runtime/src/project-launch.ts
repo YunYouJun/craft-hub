@@ -4,8 +4,8 @@ import { execFile } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { codexThreadUrl, editorTargetPaths, focusCodexApplication, gitRemoteHttpUrl, installedMacTerminalApplications, macTerminalApplications, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, projectContainsPath, vscodeUrl } from './adapters/open-targets.ts'
 import { openCodexThreadAfterTaskRelease, waitForAgentTaskThread } from './codex-agent-task-thread.ts'
-import { codexThreadUrl, editorTargetPaths, focusCodexApplication, gitRemoteHttpUrl, installedMacTerminalApplications, macTerminalApplications, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, projectContainsPath, vscodeUrl } from './open-targets.ts'
 import { resolveWorkspaceLaunchTarget } from './workspace-launch-target.ts'
 
 const execute = promisify(execFile)

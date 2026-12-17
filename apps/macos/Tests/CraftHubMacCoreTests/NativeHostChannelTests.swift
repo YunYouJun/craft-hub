@@ -79,11 +79,11 @@ private func handshakeFrame() throws -> Data {
     child.executableURL = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CRAFT_HUB_TEST_NODE"]))
     let apps = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
-    let module = apps.appendingPathComponent("desktop/src/native-host-channel.ts")
+    let module = apps.appendingPathComponent("runtime/src/native-host-channel.ts")
     child.environment = [
       "PATH": "/usr/bin:/bin", "HOME": fixture.root.path,
       "CRAFT_HUB_CHANNEL_FIXTURE_MODULE": module.absoluteString,
-      "CRAFT_HUB_CLOUD_FIXTURE_MODULE": apps.appendingPathComponent("desktop/test/fixtures/native-cloud-pipe.ts")
+      "CRAFT_HUB_CLOUD_FIXTURE_MODULE": apps.appendingPathComponent("runtime/test/fixtures/native-cloud-pipe.ts")
         .absoluteString,
       "CRAFT_HUB_CLOUD_FIXTURE_PROFILE": profile.path,
     ]

@@ -4,7 +4,7 @@ import { createPublicKey, verify } from 'node:crypto'
 import { open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { macosApplicationVersion } from '../../desktop/src/macos-version.ts'
+import { macosApplicationVersion } from '../../runtime/src/adapters/macos-version.ts'
 
 const run = promisify(execFile)
 

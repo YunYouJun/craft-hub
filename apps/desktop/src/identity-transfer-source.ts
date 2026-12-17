@@ -1,6 +1,6 @@
 import type { IdentityTransferEnvelope, IdentityTransferRequest, IdentityTransferReview } from '@craft-hub/personal-cloud'
+import type { DeviceVault } from '@craft-hub/runtime'
 import type { Readable } from 'node:stream'
-import type { DeviceVault } from './device-vault.ts'
 import { Buffer } from 'node:buffer'
 import { join, sep } from 'node:path'
 import { IdentityTransferError, personalCloudOrigin, validateIdentityTransferRequest } from '@craft-hub/personal-cloud'

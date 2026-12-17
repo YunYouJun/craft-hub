@@ -1,9 +1,9 @@
 import type { HostExtension, HostExtensionManager, HostExtensionStatus } from 'craft-hub'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import { findLocalHostExtension, prepareDesktopHostExtension } from '@craft-hub/runtime'
 import { dialog, ipcMain } from 'electron'
-import { findLocalHostExtension, prepareDesktopHostExtension } from './host-extension-review.ts'
 
-export { findLocalHostExtension, prepareDesktopHostExtension } from './host-extension-review.ts'
+export { findLocalHostExtension, prepareDesktopHostExtension } from '@craft-hub/runtime'
 
 /** Register desktop-only installation controls; HTTP clients cannot enable executable code. */
 export function registerHostExtensionHandlers(options: {

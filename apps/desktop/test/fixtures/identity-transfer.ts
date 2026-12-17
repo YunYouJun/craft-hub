@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import process from 'node:process'
-import { DeviceVault } from '../../src/device-vault.ts'
+import { DeviceVault } from '@craft-hub/runtime'
 
 // A fake OS adapter with opaque ciphertext and a private key held only in this child process.
 async function main(): Promise<void> {

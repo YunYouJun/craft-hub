@@ -117,7 +117,7 @@ public struct NodeResolution: Equatable, Sendable {
 }
 
 /// Finds a compatible Node without running shell startup scripts, using the same fixed GUI search rules as the
-/// Electron host (`guiToolDirectories` in `apps/desktop/src/codex-executable.ts`).
+/// shared host (`guiToolDirectories` in `apps/runtime/src/codex-executable.ts`).
 public struct NodeLocator {
   public var home: String
   public var environment: [String: String]

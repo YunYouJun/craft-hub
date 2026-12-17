@@ -268,3 +268,12 @@ export function openMacTerminalProject(
 
   return openMacApplication(['-a', application, '--', path], launch)
 }
+
+/** OS delivery for targets already resolved by the project launch service; never accepts a raw renderer path. */
+export function openSystemTarget(target: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/open', ['--', target], { shell: false, stdio: 'ignore', timeout: 10_000 })
+    child.once('error', () => reject(new Error('The requested application is unavailable')))
+    child.once('close', code => code === 0 ? resolve() : reject(new Error('The requested application did not open the target')))
+  })
+}

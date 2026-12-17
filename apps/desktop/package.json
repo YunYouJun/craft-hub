@@ -10,11 +10,8 @@
     "start": "electron ."
   },
   "dependencies": {
-    "@craft-hub/craft-hub-plugin-codex": "workspace:*",
-    "@craft-hub/craft-hub-plugin-workstation": "workspace:*",
-    "@craft-hub/craft-hub-plugin-xiaomi-cloud": "workspace:*",
-    "@craft-hub/craft-hub-plugin-yunlefun-todo": "workspace:*",
     "@craft-hub/personal-cloud": "workspace:*",
+    "@craft-hub/runtime": "workspace:*",
     "@openai/codex-sdk": "catalog:",
     "craft-hub": "workspace:*",
     "update-electron-app": "catalog:"

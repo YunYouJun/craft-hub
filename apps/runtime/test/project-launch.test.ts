@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CraftHubRuntime } from 'craft-hub'
 import { afterEach, expect, it, vi } from 'vitest'
-import { focusCodexApplication, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, vscodeUrl } from '../src/open-targets.ts'
+import { focusCodexApplication, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, vscodeUrl } from '../src/adapters/open-targets.ts'
 import { createProjectLaunchService, invokeProjectLaunch, projectLaunchActions } from '../src/project-launch.ts'
 
-vi.mock('../src/open-targets.ts', async original => ({
-  ...await original<typeof import('../src/open-targets.ts')>(),
+vi.mock('../src/adapters/open-targets.ts', async original => ({
+  ...await original<typeof import('../src/adapters/open-targets.ts')>(),
   openCodexProject: vi.fn(async () => {}),
   focusCodexApplication: vi.fn(async () => {}),
   openCursorEditor: vi.fn(async () => {}),

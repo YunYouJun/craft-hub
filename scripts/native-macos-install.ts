@@ -20,7 +20,7 @@ export interface NativeInstallOperations {
 /** Bind installation verification to the signed native executable and its bundled runtime/UI. */
 export async function nativeBundleFingerprint(bundle: string): Promise<string> {
   const hash = createHash('sha256')
-  for (const file of ['Contents/MacOS/CraftHubMac', 'Contents/_CodeSignature/CodeResources', 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs', 'Contents/Resources/app/apps/web/dist/index.html']) {
+  for (const file of ['Contents/MacOS/CraftHubMac', 'Contents/_CodeSignature/CodeResources', 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs', 'Contents/Resources/app/apps/web/dist/index.html']) {
     hash.update(file)
     hash.update(await readFile(join(bundle, file)))
   }

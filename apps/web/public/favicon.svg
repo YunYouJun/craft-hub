@@ -8,7 +8,7 @@
 
   <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#background)"/>
 
-  <!-- Same facets as apps/desktop/assets/icon.icon, mapped from its 1024pt canvas. -->
+  <!-- Same facets as apps/macos/Assets/icon.icon, mapped from its 1024pt canvas. -->
   <g transform="translate(2 2) scale(.05859375)" stroke-width="37" stroke-linejoin="round">
     <path d="M512 207 757 348 512 490 267 348Z" fill="#f8fcff" stroke="#f8fcff"/>
     <path d="M245 392 488 532v285L245 678Z" fill="#06b6d4" stroke="#06b6d4"/>

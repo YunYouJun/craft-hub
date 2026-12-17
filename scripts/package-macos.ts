@@ -1,4 +1,4 @@
-import type { DesktopCodexMode } from '../apps/desktop/src/build-info.ts'
+import type { DesktopCodexMode } from '../apps/runtime/src/build-info.ts'
 import { execFile } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -7,9 +7,14 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { packager } from '@electron/packager'
-import { createDesktopBuildInfo } from '../apps/desktop/src/build-info.ts'
-import { communityDesktopArtifactName, communityDesktopProtocol, loadDesktopDistributionManifest, resolveDesktopDistributionAsset } from '../apps/desktop/src/distribution.ts'
-import { macosApplicationVersion } from '../apps/desktop/src/macos-version.ts'
+import {
+  communityDesktopArtifactName,
+  communityDesktopProtocol,
+  createDesktopBuildInfo,
+  loadDesktopDistributionManifest,
+  macosApplicationVersion,
+  resolveDesktopDistributionAsset,
+} from '../apps/runtime/src/index.ts'
 import { loadCraftHubPlugins } from '../packages/craft-hub/src/plugins.ts'
 import { buildIdentityLauncher } from './build-identity-launcher.ts'
 import { hardenDesktopFuses, verifyDesktopFuses } from './desktop-fuses.ts'
@@ -18,6 +23,7 @@ import { packageDesktopNode } from './package-desktop-node.ts'
 import { packageHostPlugins } from './package-host-plugins.ts'
 import { packageWorkstationRuntime } from './package-workstation-runtime.ts'
 import { prepareDesktopArchitecture, prepareDesktopPackage } from './prepare-desktop-package.ts'
+import { deployWorkspacePackage } from './prepare-runtime-package.ts'
 
 const execFileAsync = promisify(execFile)
 const staplerRetryDelayMs = 15_000
@@ -36,7 +42,7 @@ const desktopProtocol = desktopDistribution?.desktop.protocol ?? communityDeskto
 const appBundleId = desktopDistribution?.distribution.appId ?? 'com.yunyoujun.craft-hub'
 const macosApplicationIcon = configuredDistributionPath && desktopDistribution?.desktop.icons
   ? resolveDesktopDistributionAsset(configuredDistributionPath, desktopDistribution.desktop.icons.macos)
-  : resolve(repositoryRoot, 'apps/desktop/assets/icon.icns')
+  : resolve(repositoryRoot, 'apps/macos/Assets/icon.icns')
 
 interface PackageMetadata {
   author?: string
@@ -265,19 +271,7 @@ async function createDistributionArtifacts(appPath: string, architecture: MacArc
 
 /** Deploy the desktop package's production dependencies as a hoisted tree into a staging directory. */
 export async function deployDesktop(targetDirectory: string): Promise<void> {
-  const { stderr, stdout } = await execFileAsync('pnpm', [
-    '--config.node-linker=hoisted',
-    '--filter',
-    '@craft-hub/desktop',
-    '--prod',
-    'deploy',
-    targetDirectory,
-  ], {
-    cwd: repositoryRoot,
-  })
-
-  process.stdout.write(stdout)
-  process.stderr.write(stderr)
+  await deployWorkspacePackage('@craft-hub/desktop', targetDirectory)
 }
 
 async function copyDistributionAsset(
@@ -321,6 +315,10 @@ export async function packageMacos(options: MacosPackageOptions = {}): Promise<M
         throw new Error(`Packaged host plugins failed to load: ${JSON.stringify(hostPlugins.diagnostics)}`)
       for (const assetPath of Object.values(desktopDistribution?.desktop.icons ?? {}))
         await copyDistributionAsset(configuredDistributionPath, targetManifestPath, assetPath)
+    }
+    else {
+      await mkdir(join(desktopDirectory, 'assets'), { recursive: true })
+      await cp(resolve(repositoryRoot, 'apps/macos/Assets/icon.png'), join(desktopDirectory, 'assets/icon.png'))
     }
     await mkdir(join(stagingDirectory, 'apps/web'), { recursive: true })
     await cp(

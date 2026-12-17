@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { codexCommand, codexThreadUrl, editorTargetPaths, externalHttpUrl, focusCodexApplication, gitRemoteHttpUrl, installedMacTerminalApplications, macTerminalApplication, macTerminalApplications, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, openPersonalWorkbenchTool, projectContainsPath, vscodeUrl } from '../src/open-targets.ts'
+import { codexCommand, codexThreadUrl, editorTargetPaths, externalHttpUrl, focusCodexApplication, gitRemoteHttpUrl, installedMacTerminalApplications, macTerminalApplication, macTerminalApplications, openCodexProject, openCursorEditor, openCustomEditor, openMacTerminalProject, openPersonalWorkbenchTool, projectContainsPath, vscodeUrl } from '../src/adapters/open-targets.ts'
 
 describe('desktop open targets', () => {
   const websiteTool = { id: 'docs', title: 'Docs', url: 'https://example.com/docs', group: 'Tools' }

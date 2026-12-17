@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { satisfies } from 'semver'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import contract from '../../../apps/desktop/test/fixtures/node-host-contract.json'
+import contract from '../../../apps/runtime/test/fixtures/node-host-contract.json'
 import workspace from '../../../package.json'
 import runtime from '../package.json'
 

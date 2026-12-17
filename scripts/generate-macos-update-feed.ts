@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
-import { macosApplicationVersion } from '../apps/desktop/src/macos-version.ts'
+import { macosApplicationVersion } from '../apps/runtime/src/adapters/macos-version.ts'
 
 export interface MacosUpdateFeedOptions {
   architecture: 'arm64' | 'x64'

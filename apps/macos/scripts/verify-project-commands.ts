@@ -165,7 +165,7 @@ catch (error) {
   process.exitCode = 1
 }
 finally {
-  const hashes = Object.fromEntries(await Promise.all(['Contents/MacOS/CraftHubMac', 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs'].map(async file => [file, createHash('sha256').update(await readFile(join(app, file))).digest('hex')])))
+  const hashes = Object.fromEntries(await Promise.all(['Contents/MacOS/CraftHubMac', 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs'].map(async file => [file, createHash('sha256').update(await readFile(join(app, file))).digest('hex')])))
   await writeFile(join(root, 'report.json'), JSON.stringify({ app, root, hashes, checks, failure, finishedAt: new Date().toISOString(), evidencePreserved: true }, null, 2))
   console.log(JSON.stringify({ passed: !failure, checks, evidence: root, failure }))
 }

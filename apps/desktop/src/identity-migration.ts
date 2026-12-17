@@ -1,6 +1,6 @@
 import type { IdentityTransferReview } from '@craft-hub/personal-cloud'
+import type { DeviceVault } from '@craft-hub/runtime'
 import type { ProfileIdentityParticipant, ProfileMigrationPreview, ProfileMigrationReceipt } from 'craft-hub'
-import type { DeviceVault } from './device-vault.ts'
 import type { IdentityRecipientClient } from './identity-recipient-client.ts'
 import type { IdentityRecipientPreflight } from './identity-transfer-recipient.ts'
 import { IdentityTransferError, personalCloudOrigin } from '@craft-hub/personal-cloud'

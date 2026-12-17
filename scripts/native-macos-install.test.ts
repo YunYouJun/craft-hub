@@ -15,7 +15,7 @@ async function fixture() {
   const source = join(root, 'build', nativeProductName)
   const target = join(root, 'Applications', nativeProductName)
   for (const [bundle, version] of [[source, 'new'], [target, 'old']] as const) {
-    for (const file of ['Contents/MacOS/CraftHubMac', 'Contents/_CodeSignature/CodeResources', 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs', 'Contents/Resources/app/apps/web/dist/index.html']) {
+    for (const file of ['Contents/MacOS/CraftHubMac', 'Contents/_CodeSignature/CodeResources', 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs', 'Contents/Resources/app/apps/web/dist/index.html']) {
       await mkdir(dirname(join(bundle, file)), { recursive: true })
       await writeFile(join(bundle, file), version)
     }

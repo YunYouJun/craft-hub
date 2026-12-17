@@ -14,7 +14,7 @@ interface PluginOverview { version: number, installed: InstalledPlugin[] }
 // Exercise the exact packaged APIs consumed by Swift, using only disposable local plugin files and profiles.
 assert.equal(process.platform, 'darwin', 'This verifier requires macOS')
 const app = resolve(process.argv[2] ?? fileURLToPath(new URL('../build/Craft Hub Prototype.app', import.meta.url)))
-const sidecar = join(app, 'Contents/Resources/app/apps/desktop/dist/sidecar.mjs')
+const sidecar = join(app, 'Contents/Resources/app/apps/runtime/dist/sidecar.mjs')
 await access(sidecar)
 const root = await realpath(await mkdtemp(join(tmpdir(), 'craft-hub-native-management-')))
 const home = join(root, 'home')
