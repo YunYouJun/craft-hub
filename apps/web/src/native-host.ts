@@ -33,6 +33,13 @@ export function nativeWorkbenchReady(target: Window = window): void {
     host.webkit?.messageHandlers?.craftHubNative?.postMessage({ type: 'ready' })
 }
 
+/** Notify the macOS host when an embedded editor has unsaved drafts or unresolved conflicts. */
+export function reportNativeDraftDirty(dirty: boolean, target: Window = window): void {
+  const host = target as NativeHostWindow
+  if (host.__craftHubNativeHost === 'macos')
+    host.webkit?.messageHandlers?.craftHubNative?.postMessage({ type: 'draft-dirty', dirty: Boolean(dirty) })
+}
+
 /** Commands a native host may send; each maps to an action the web UI already offers through its own chrome. */
 export type NativeCommand = 'palette' | 'settings'
 

@@ -37,9 +37,17 @@ final class WorkbenchModel {
   private(set) var recentProjectIDs: [String]
   let observation = RuntimeObservation()
   private(set) var webOperationPending = false
+  private(set) var webDraftDirty = false
   private(set) var showsWebContent = false
-  /// Once requested, keep the browser alive for this runtime session, including when its window closes.
+  /// Created on first web presentation and renewed per generation if disposed during idle residency.
   private(set) var webContentRequested = false
+  private(set) var webSessionGeneration = UUID()
+  private(set) var activeWebBootstrapURL: URL?
+  private var webSessionNeedsRenewal = false
+  @ObservationIgnored private var webRenewalTask: Task<Void, Never>?
+  var canDisposeWebSession: Bool {
+    !webOperationPending && !webDraftDirty && connectionBrowser.request == nil && resourceBridge.importRequest == nil
+  }
   var presentsNativeContent: Bool { selection?.isNative == true && !showsWebContent }
   private(set) var canGoBack = false
   private(set) var canGoForward = false
@@ -141,9 +149,15 @@ final class WorkbenchModel {
     if runtimeConnected { pendingSelection = nil }
     runtimeConnected = connection != nil
     connectionGeneration = UUID()
+    webSessionGeneration = UUID()
+    activeWebBootstrapURL = connection?.bootstrapURL
+    webSessionNeedsRenewal = false
+    webRenewalTask?.cancel()
+    webRenewalTask = nil
     configurationNavigation = UUID()
     webReady = false
     webOperationPending = false
+    webDraftDirty = false
     retainedWebSession?.invalidate()
     retainedWebSession = nil
     machine?.disconnect()
@@ -619,8 +633,64 @@ final class WorkbenchModel {
     retainedWebSession = session
     return session
   }
+  /// Disposes the hidden WebView when idle without clearing cached menu snapshots or unsaved state.
+  @discardableResult
+  func disposeWebSessionIfIdle() -> Bool {
+    guard canDisposeWebSession else { return false }
+    guard retainedWebSession != nil || webContentRequested else { return true }
+    retainedWebSession?.invalidate()
+    retainedWebSession = nil
+    webRenewalTask?.cancel()
+    webRenewalTask = nil
+    webContentRequested = false
+    showsWebContent = false
+    webReady = false
+    webDraftDirty = false
+    activeWebBootstrapURL = nil
+    webSessionNeedsRenewal = true
+    webSessionGeneration = UUID()
+    return true
+  }
+
+  /// Prepares the workbench model before draining an idle sidecar, preserving cached menu snapshots.
+  func enterStandby() {
+    disposeWebSessionIfIdle()
+    observation.connect(nil)
+    projects.enterStandby()
+    today.enterStandby()
+    machine?.disconnect()
+    machine = nil
+    preferencesClient = nil
+    projectDetails.connect(nil)
+    projectCommand.connect(nil)
+    projectTerminal.connect(nil)
+    settings.connect(nil)
+    cloud.connect(nil)
+    codexActivity.connect(nil)
+    plugins.connect(nil)
+    diagnostics.connect(nil)
+    websiteNavigation.connect(nil)
+    pluginNavigation.connect(nil)
+    resourceBridge.connect(nil)
+    connectionBrowser.connect(nil)
+    workItemActions.connect(nil)
+    canGoBack = false
+    canGoForward = false
+  }
+
+  /// Called on UI re-appearance when a web destination is active after its WebView was disposed during idle residency.
+  func ensureWebSessionIfNeeded() {
+    guard let selection, !selection.isNative, !webContentRequested || webSessionNeedsRenewal else { return }
+    let path = routeDestination == selection ? route : selection.path
+    let script = pendingSelection ?? "window.__craftHubNavigate?.(\(Self.jsonString(path)))"
+    requestWebContent(script)
+  }
+
   /// The trusted workbench reports only mutation activity, never operation input or credentials.
   func setWebOperationPending(_ pending: Bool) { webOperationPending = pending }
+
+  /// Embedded views report unsaved drafts or conflicts so residency never discards in-memory user edits.
+  func setWebDraftDirty(_ dirty: Bool) { webDraftDirty = dirty }
 
   private func canLeaveWebOperation() -> Bool {
     guard !webOperationPending else {
@@ -639,8 +709,36 @@ final class WorkbenchModel {
     webContentRequested = true
     showsWebContent = true
     pendingSelection = script
+    if webSessionNeedsRenewal {
+      if pendingSelection == nil, let selection {
+        let path = routeDestination == selection ? route : selection.path
+        pendingSelection = "window.__craftHubNavigate?.(\(Self.jsonString(path)))"
+      }
+      renewWebSession()
+      return
+    }
     deliverSelection()
     if webReady { evaluate("window.dispatchEvent(new Event('craft-hub-resource-resume'))") }
+  }
+
+  private func renewWebSession() {
+    guard webRenewalTask == nil, let client = preferencesClient else { return }
+    let attempt = connectionGeneration
+    webRenewalTask = Task {
+      defer { if connectionGeneration == attempt { webRenewalTask = nil } }
+      do {
+        let url = try await client.issueWebSession()
+        guard connectionGeneration == attempt else { return }
+        activeWebBootstrapURL = url
+        webSessionNeedsRenewal = false
+        webSessionGeneration = UUID()
+      } catch {
+        guard connectionGeneration == attempt else { return }
+        webContentRequested = false
+        showsWebContent = false
+        navigationError = error.localizedDescription
+      }
+    }
   }
   func webWillLoad() { webReady = false }
   func webBecameReady() {

@@ -224,3 +224,67 @@ it('opens a saved native favorite only with its bearer and identifier, rejecting
   expect(sent.result().status).toBe(200)
   expect(open).toHaveBeenCalledWith(tool, expect.any(Function))
 })
+
+it('renews generation-scoped web sessions only for bearer callers and revokes prior cookies', async () => {
+  const token = 'b'.repeat(64)
+  const guard = createSessionGuard(secret, token)
+  guard.setOrigin(origin)
+  const handler = createSidecarRequestHandler(guard, () => {
+    throw new Error('unrelated')
+  })
+  const initialBootstrap = response()
+  guard.bootstrap(initialBootstrap.value)
+  expect(guard.authorize(request('/api/projects', { cookie: `craft-hub-host-session=${secret}`, origin }))).toBe(true)
+
+  const denied = response()
+  await handler(request('/api/native-host/web-session', { cookie: `craft-hub-host-session=${secret}`, origin }, 'POST'), denied.value)
+  expect(denied.result().status).toBe(403)
+
+  const issued = response()
+  await handler(request('/api/native-host/web-session', { authorization: `Bearer ${token}`, origin }, 'POST'), issued.value)
+  expect(issued.result().status).toBe(200)
+  expect(issued.result().body.version).toBe(1)
+  expect(issued.result().body.generation).toBe(2)
+  const nextUrl = new URL(issued.result().body.url)
+  expect(nextUrl.pathname).toBe('/__craft_hub_host/bootstrap')
+  const nextSecret = nextUrl.searchParams.get('token')!
+  expect(nextSecret).toMatch(/^[a-f0-9]{64}$/)
+  expect(nextSecret).not.toBe(secret)
+  // Issuing immediately revokes the prior cookie and enables exactly one bootstrap of the new secret.
+  expect(guard.authorize(request('/api/projects', { cookie: `craft-hub-host-session=${secret}`, origin }))).toBe(false)
+  expect(guard.authorize(request(`${nextUrl.pathname}${nextUrl.search}`))).toBe(true)
+  guard.bootstrap(response().value)
+  expect(guard.authorize(request(`${nextUrl.pathname}${nextUrl.search}`))).toBe(false)
+  expect(guard.authorize(request('/api/projects', { cookie: `craft-hub-host-session=${nextSecret}`, origin }))).toBe(true)
+})
+
+it('reports runtime-authoritative activity only to native bearer callers and fails closed on check error', async () => {
+  const token = 'b'.repeat(64)
+  const guard = createSessionGuard(secret, token)
+  guard.setOrigin(origin)
+  let currentReport: { idle: boolean, reasons: string[] } | Error = { idle: false, reasons: ['runs'] }
+  const handler = createSidecarRequestHandler(guard, () => {
+    throw new Error('unrelated')
+  }, undefined, undefined, undefined, undefined, undefined, async () => {
+    if (currentReport instanceof Error)
+      throw currentReport
+    return currentReport
+  })
+  const denied = response()
+  await handler(request('/api/native-host/activity', { cookie: `craft-hub-host-session=${secret}`, origin }), denied.value)
+  expect(denied.result().status).toBe(403)
+
+  const busy = response()
+  await handler(request('/api/native-host/activity', { authorization: `Bearer ${token}`, origin }), busy.value)
+  expect(busy.result()).toMatchObject({ status: 200, body: { version: 1, idle: false, reasons: ['runs'] } })
+
+  currentReport = { idle: true, reasons: [] }
+  const idle = response()
+  await handler(request('/api/native-host/activity', { authorization: `Bearer ${token}`, origin }), idle.value)
+  expect(idle.result()).toMatchObject({ status: 200, body: { version: 1, idle: true, reasons: [] } })
+
+  currentReport = new Error('software failed')
+  const unavailable = response()
+  await handler(request('/api/native-host/activity', { authorization: `Bearer ${token}`, origin }), unavailable.value)
+  expect(unavailable.result().status).toBe(503)
+})

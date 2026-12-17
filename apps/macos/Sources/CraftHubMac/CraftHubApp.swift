@@ -111,6 +111,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var snapshotRefresh: Task<Void, Never>?
   private var pendingProjectURLs: [URL] = []
   private var projectImportTask: Task<Void, Never>?
+  private var residency = RuntimeResidencyMachine(
+    webDisposeGrace: AppDelegate.residencyGrace("CRAFT_HUB_RESIDENCY_WEB_GRACE_SECONDS", default: 15, range: 1...600),
+    idleDrainGrace: AppDelegate.residencyGrace("CRAFT_HUB_RESIDENCY_IDLE_SECONDS", default: 90, range: 2...3600))
+  private var webDisposeTask: Task<Void, Never>?
+  private var idleDrainTask: Task<Void, Never>?
+  private var drainTask: Task<Void, Never>?
+  private var windowObservers: [NSObjectProtocol] = []
 
   override init() {
     do {
@@ -199,7 +206,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       shortcuts.connect(client)
       model.connect(connection)
       notifications.connect(client)
-      if connection != nil { importPendingProjects() }
+      if connection != nil {
+        importPendingProjects()
+        sendResidency(.runtimeReady(hasVisibleSurface: hasOpenSurface()))
+      } else if case .resolving = sidecar.state {
+        sendResidency(.runtimeStarting)
+      } else if case .missingNode = sidecar.state {
+        sendResidency(.runtimeStopped)
+      } else if case .failed = sidecar.state {
+        sendResidency(.runtimeStopped)
+      }
     }
     model.restartRuntime = { [weak self] in
       guard let self, case .ready(let connection, _) = sidecar.state else { throw RuntimeAPIError.invalidResponse }
@@ -213,7 +229,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Let the initiating bridge call finish before replacing its web view.
       DispatchQueue.main.async { [weak self] in self?.sidecar.start() }
     }
+    panels.onSurfaceOpened = { [weak self] in self?.noteSurfaceOpened() }
     panels.registerShortcut()
+    installResidencyObservers()
+    sendResidency(.runtimeStarting)
     sidecar.start()
     updater.start()
     snapshotRefresh = Task { [weak self] in
@@ -269,8 +288,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func connectNavigation(showMainWindow: @escaping () -> Void, showSettings: @escaping () -> Void) {
     guard isPrimary else { return }
-    panels.showMainWindow = showMainWindow
-    model.presentSettings = showSettings
+    panels.showMainWindow = { [weak self] in
+      self?.noteSurfaceOpened()
+      showMainWindow()
+    }
+    model.presentSettings = { [weak self] in
+      self?.noteSurfaceOpened()
+      showSettings()
+    }
     SystemIntentRouter.shared.connect { [weak self] request in
       guard let self else { return }
       switch request {
@@ -339,11 +364,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc private func showMainWindow() {
+    noteSurfaceOpened()
     panels.showMainWindow()
     NSApp.activate(ignoringOtherApps: true)
   }
-  @objc private func showCapture() { panels.showCapture() }
-  @objc private func showPalette() { panels.showPalette() }
+  @objc private func showCapture() {
+    noteSurfaceOpened()
+    panels.showCapture()
+  }
+  @objc private func showPalette() {
+    noteSurfaceOpened()
+    panels.showPalette()
+  }
   @objc private func openRecentProject(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String, model.recentProjects.contains(where: { $0.id == id }) else {
       return
@@ -386,13 +418,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private var nativeOperationPending: Bool {
-    model.webOperationPending || panels.capture.busy || model.plugins.busy || model.cloud.operating
+    model.webOperationPending || model.webDraftDirty || panels.capture.busy || model.plugins.busy
+      || model.cloud.operating
       || model.codexActivity.busy || defaultLinks.busy
       || model.machine?.installations.installing == true
       || model.machine?.installations.uncertain != nil
       || model.machine?.softwareSources.busy == true
       || model.machine?.favorites.busy == true || model.machine?.favorites.uncertain == true
       || model.workItemActions.pending
+  }
+
+  private static func residencyGrace(_ key: String, default fallback: TimeInterval, range: ClosedRange<TimeInterval>)
+    -> TimeInterval
+  {
+    guard let raw = ProcessInfo.processInfo.environment[key], let value = TimeInterval(raw), value.isFinite else {
+      return fallback
+    }
+    return min(max(value, range.lowerBound), range.upperBound)
+  }
+
+  private func isUserSurface(_ window: NSWindow?) -> Bool {
+    guard let window, window.isVisible, window.level != .statusBar else { return false }
+    let className = NSStringFromClass(type(of: window))
+    if className.contains("StatusBar") || className.contains("MenuBarExtra") { return false }
+    return window.canBecomeKey || window.sheetParent != nil
+  }
+
+  private func hasOpenSurface(excluding closingWindow: NSWindow? = nil) -> Bool {
+    NSApp.windows.contains { $0 !== closingWindow && isUserSurface($0) }
+  }
+
+  private func installResidencyObservers() {
+    let center = NotificationCenter.default
+    windowObservers.append(
+      center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+        let window = note.object as? NSWindow
+        Task { @MainActor [weak self] in
+          guard let self, self.isUserSurface(window) else { return }
+          self.noteSurfaceOpened()
+        }
+      })
+    windowObservers.append(
+      center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+        let closing = note.object as? NSWindow
+        Task { @MainActor [weak self] in
+          guard let self, !self.hasOpenSurface(excluding: closing) else { return }
+          await Task.yield()
+          guard !self.terminating, !self.hasOpenSurface() else { return }
+          self.sendResidency(.allSurfacesClosed)
+        }
+      })
+  }
+
+  private func stopResidency() {
+    webDisposeTask?.cancel()
+    webDisposeTask = nil
+    idleDrainTask?.cancel()
+    idleDrainTask = nil
+    drainTask?.cancel()
+    drainTask = nil
+    windowObservers.forEach(NotificationCenter.default.removeObserver)
+    windowObservers = []
+  }
+
+  private func noteSurfaceOpened() {
+    sendResidency(.surfaceOpened)
+  }
+
+  private func sendResidency(_ event: RuntimeResidencyMachine.Event) {
+    for effect in residency.send(event) {
+      switch effect {
+      case .startRuntime:
+        sidecar.ensureStarted()
+      case .cancelTimers:
+        webDisposeTask?.cancel()
+        webDisposeTask = nil
+        idleDrainTask?.cancel()
+        idleDrainTask = nil
+      case .scheduleWebDispose(let delay):
+        webDisposeTask?.cancel()
+        webDisposeTask = Task { [weak self] in
+          try? await Task.sleep(for: .seconds(delay))
+          guard !Task.isCancelled, let self, !self.terminating, !self.hasOpenSurface() else { return }
+          let canDispose = !self.nativeOperationPending && self.model.canDisposeWebSession
+          self.sendResidency(.webDisposeGraceElapsed(canDisposeWeb: canDispose))
+        }
+      case .scheduleIdleDrain(let delay):
+        idleDrainTask?.cancel()
+        idleDrainTask = Task { [weak self] in
+          try? await Task.sleep(for: .seconds(delay))
+          await self?.evaluateIdleDrain()
+        }
+      case .disposeWebView:
+        _ = model.disposeWebSessionIfIdle()
+      case .drainRuntime:
+        drainTask?.cancel()
+        drainTask = Task { [weak self] in
+          guard let self, !self.terminating else { return }
+          self.panels.enterStandby()
+          self.shortcuts.connect(nil)
+          self.notifications.connect(nil)
+          self.model.enterStandby()
+          await self.sidecar.sleep()
+          guard !self.terminating else { return }
+          self.sendResidency(.runtimeStopped)
+        }
+      }
+    }
+  }
+
+  private func evaluateIdleDrain() async {
+    guard !Task.isCancelled, !terminating, !hasOpenSurface() else { return }
+    let initialCanDrain = !nativeOperationPending && model.canDisposeWebSession
+    guard initialCanDrain else {
+      sendResidency(.idleDrainGraceElapsed(canDrainHost: false, runtimeIdle: false))
+      return
+    }
+    let runtimeIdle: Bool
+    if case .ready(let connection, _) = sidecar.state {
+      runtimeIdle = (try? await RuntimeAPIClient(connection: connection).activityStatus().idle) ?? false
+    } else {
+      runtimeIdle = true
+    }
+    guard !Task.isCancelled, !terminating, !hasOpenSurface() else { return }
+    let finalCanDrain = !nativeOperationPending && model.canDisposeWebSession
+    sendResidency(.idleDrainGraceElapsed(canDrainHost: finalCanDrain, runtimeIdle: runtimeIdle))
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -420,6 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           return alert.runModal() == .alertSecondButtonReturn
         },
         shutdown: {
+          self.stopResidency()
           self.snapshotRefresh?.cancel()
           self.projectImportTask?.cancel()
           self.panels.stop()
@@ -436,6 +587,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     guard isPrimary else { return }
+    stopResidency()
     snapshotRefresh?.cancel()
     projectImportTask?.cancel()
     panels.stop()

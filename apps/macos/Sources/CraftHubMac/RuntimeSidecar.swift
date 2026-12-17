@@ -15,13 +15,26 @@ final class RuntimeSidecar {
     case missingNode
     case starting(ResolvedNode)
     case ready(RuntimeConnection, ResolvedNode)
+    case sleeping
     case failed(String)
   }
 
   @ObservationIgnored var onConnectionChange: ((RuntimeConnection?) -> Void)?
+  @ObservationIgnored private var wakingFromSleep = false
   private(set) var state: State = .resolving {
     didSet {
-      if case .ready(let connection, _) = state { onConnectionChange?(connection) } else { onConnectionChange?(nil) }
+      switch state {
+      case .ready(let connection, _):
+        wakingFromSleep = false
+        onConnectionChange?(connection)
+      case .sleeping:
+        break
+      case .resolving, .starting:
+        if !wakingFromSleep { onConnectionChange?(nil) }
+      case .missingNode, .failed:
+        wakingFromSleep = false
+        onConnectionChange?(nil)
+      }
     }
   }
   let privateNode = PrivateNodeModel()
@@ -46,6 +59,7 @@ final class RuntimeSidecar {
   }
 
   func start(resetRecovery: Bool = true) {
+    if !wakingFromSleep { wakingFromSleep = false }
     let previous = stop()
     let previousChannel = channelDrain
     let attempt = generation
@@ -159,6 +173,20 @@ final class RuntimeSidecar {
     process = nil
     input = nil
     return previous
+  }
+
+  /// Gracefully drains the idle sidecar for Option 3A residency without wiping cached menu bar snapshots.
+  func sleep() async {
+    wakingFromSleep = false
+    await stopAndWait()
+    state = .sleeping
+  }
+
+  /// Wakes a sleeping sidecar on demand when a window, panel, or shortcut needs the live runtime.
+  func ensureStarted() {
+    guard state == .sleeping else { return }
+    wakingFromSleep = true
+    start()
   }
 
   /// Keep the host alive while stdin closure drains the runtime, including during an update installation.

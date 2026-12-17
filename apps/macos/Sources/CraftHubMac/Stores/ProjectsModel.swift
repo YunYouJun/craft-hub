@@ -40,6 +40,18 @@ final class ProjectsModel {
     loadedRevision = -1
   }
 
+  /// Disconnects live requests before idle sleep while preserving cached recent projects for menus.
+  func enterStandby() {
+    generation = UUID()
+    loadTask?.cancel()
+    loadTask = nil
+    client = nil
+    loading = false
+    adding = false
+    revision += 1
+    loadedRevision = -1
+  }
+
   func invalidate(_ changes: Set<RuntimeChange>) {
     if !changes.isDisjoint(with: [.projects, .projectCatalog, .configurationSync, .userConfig]) { revision += 1 }
   }

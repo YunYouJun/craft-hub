@@ -2,7 +2,7 @@
 /// <reference lib="dom" />
 import { afterEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
-import { installNativeHost, nativeCommandEvent, nativeSelectionEvent, nativeWorkbenchReady, reportNativeRoute, requestNativePanel } from './native-host'
+import { installNativeHost, nativeCommandEvent, nativeSelectionEvent, nativeWorkbenchReady, reportNativeDraftDirty, reportNativeRoute, requestNativePanel } from './native-host'
 import { createWorkbenchRouter } from './router'
 
 type TestWindow = Window & Record<string, unknown>
@@ -84,6 +84,10 @@ it('opens native panels only with a macOS bridge and reports application readine
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'capture' })
   nativeWorkbenchReady()
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'ready' })
+  reportNativeDraftDirty(true)
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'draft-dirty', dirty: true })
+  reportNativeDraftDirty(false)
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'draft-dirty', dirty: false })
 })
 
 it('accepts project and capability selection but rejects execution and trust fields', () => {

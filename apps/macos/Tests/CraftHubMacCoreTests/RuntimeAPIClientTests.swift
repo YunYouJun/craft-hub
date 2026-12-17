@@ -209,6 +209,34 @@ private func response(_ request: URLRequest, _ json: String, status: Int = 200) 
   await #expect(throws: (any Error).self) { try await unavailable.requireIdleRuntime() }
 }
 
+@Test func nativeActivityAndWebSessionRenewalEnforceOriginAndSchema() async throws {
+  let nextSecret = String(repeating: "c", count: 64)
+  let client = RuntimeAPIClient(connection: try connection()) { request in
+    switch request.url?.path {
+    case "/api/native-host/activity":
+      #expect(request.httpMethod == "GET" && request.httpBody == nil)
+      return response(request, #"{"version":1,"idle":false,"reasons":["runs"]}"#)
+    case "/api/native-host/web-session":
+      #expect(request.httpMethod == "POST" && request.httpBody == nil)
+      return response(
+        request,
+        #"{"version":1,"generation":2,"url":"\#(base)/__craft_hub_host/bootstrap?token=\#(nextSecret)"}"#)
+    default: throw RuntimeAPIError.invalidEndpoint
+    }
+  }
+  let activity = try await client.activityStatus()
+  #expect(activity == RuntimeActivityStatus(version: 1, idle: false, reasons: ["runs"]))
+  let refreshed = try await client.issueWebSession()
+  #expect(refreshed.absoluteString == "\(base)/__craft_hub_host/bootstrap?token=\(nextSecret)")
+
+  let wrongOrigin = RuntimeAPIClient(connection: try connection()) { request in
+    response(
+      request,
+      #"{"version":1,"generation":2,"url":"http://127.0.0.1:49999/__craft_hub_host/bootstrap?token=\#(nextSecret)"}"#)
+  }
+  await #expect(throws: RuntimeAPIError.self) { try await wrongOrigin.issueWebSession() }
+}
+
 @Test func deliberateRestartAlsoChecksSoftwareAndConfigurationConnectionsReadOnly() async throws {
   for (job, run, allowed) in [
     ("connected", "completed", true), ("connecting", "completed", false),

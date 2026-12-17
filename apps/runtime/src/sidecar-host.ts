@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { NativeNavigationService } from './native-navigation.ts'
 import type { ProjectLaunchService } from './project-launch.ts'
 import { Buffer } from 'node:buffer'
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { openPersonalWorkbenchTool, openSystemTarget } from './adapters/open-targets.ts'
 import { invokeProjectLaunch, projectLaunchActions } from './project-launch.ts'
 
@@ -17,6 +17,13 @@ export interface SidecarSessionGuard {
   setOrigin: (value: string) => void
   authorize: (request: IncomingMessage) => boolean
   bootstrap: (response: ServerResponse) => void
+  issueWebSession: () => { version: 1, generation: number, url: string }
+}
+
+/** Runtime-authoritative activity report used before draining an idle sidecar. */
+export interface SidecarActivityReport {
+  idle: boolean
+  reasons: string[]
 }
 
 function sameSecret(value: string | null | undefined, secret: string): boolean {
@@ -33,6 +40,8 @@ function sameSecret(value: string | null | undefined, secret: string): boolean {
  */
 export function createSessionGuard(secret: string, nativeApiToken?: string): SidecarSessionGuard {
   let origin: string | undefined
+  let activeSecret = secret
+  let generation = 1
   let bootstrapped = false
   return {
     setOrigin(value: string): void {
@@ -60,11 +69,11 @@ export function createSessionGuard(secret: string, nativeApiToken?: string): Sid
           && sameSecret(request.headers.authorization, `Bearer ${nativeApiToken}`)
       }
       const cookie = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))
-      if (sameSecret(cookie?.slice(cookieName.length + 1), secret))
+      if (sameSecret(cookie?.slice(cookieName.length + 1), activeSecret))
         return true
       if (!bootstrapped && request.method === 'GET' && request.url?.startsWith(`${hostPrefix}bootstrap?`)) {
         const url = new URL(request.url, origin)
-        return url.pathname === `${hostPrefix}bootstrap` && sameSecret(url.searchParams.get('token'), secret)
+        return url.pathname === `${hostPrefix}bootstrap` && sameSecret(url.searchParams.get('token'), activeSecret)
       }
       return false
     },
@@ -74,9 +83,21 @@ export function createSessionGuard(secret: string, nativeApiToken?: string): Sid
         'cache-control': 'no-store',
         'location': '/overview',
         'referrer-policy': 'no-referrer',
-        'set-cookie': `${cookieName}=${secret}; HttpOnly; SameSite=Strict; Path=/`,
+        'set-cookie': `${cookieName}=${activeSecret}; HttpOnly; SameSite=Strict; Path=/`,
       })
       response.end()
+    },
+    issueWebSession(): { version: 1, generation: number, url: string } {
+      if (!origin)
+        throw new Error('The runtime sidecar origin is not ready')
+      activeSecret = randomBytes(32).toString('hex')
+      bootstrapped = false
+      generation += 1
+      return {
+        version: 1,
+        generation,
+        url: `${origin}${hostPrefix}bootstrap?token=${activeSecret}`,
+      }
     },
   }
 }
@@ -128,6 +149,10 @@ export interface SidecarBundledExtensions {
  * Serve the bootstrap and the host actions that need runtime state. Operating-system actions such as dialogs and
  * the clipboard belong to the native host; these routes cover only what it cannot do without the runtime.
  */
+function hasNativeBearerAuthorization(request: IncomingMessage, guard: SidecarSessionGuard): boolean {
+  return Boolean(request.headers.authorization && guard.authorize(request) && request.headers['sec-fetch-site'] !== 'cross-site')
+}
+
 export function createSidecarRequestHandler(
   guard: SidecarSessionGuard,
   getRuntime: () => Pick<CraftHubRuntime, 'settings'>,
@@ -136,10 +161,52 @@ export function createSidecarRequestHandler(
   bundledExtensions?: SidecarBundledExtensions,
   projectLaunch?: ProjectLaunchService,
   navigation?: NativeNavigationService,
+  checkActivity?: () => Promise<SidecarActivityReport>,
 ): (request: IncomingMessage, response: ServerResponse) => Promise<boolean> {
   return async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     const pathname = url.pathname
+    if (pathname === '/api/native-host/web-session') {
+      if (!hasNativeBearerAuthorization(request, guard)) {
+        send(response, 403, { error: 'Native authorization is required' })
+        return true
+      }
+      if (request.method !== 'POST') {
+        send(response, 405, { error: 'Use a POST request' })
+        return true
+      }
+      try {
+        if (url.search)
+          throw new Error('Query parameters are not accepted')
+        if (request.headers['transfer-encoding'] || (request.headers['content-length'] && request.headers['content-length'] !== '0'))
+          throw new Error('Web session renewal does not accept a request body')
+        send(response, 200, guard.issueWebSession())
+      }
+      catch (error) { send(response, 400, { error: error instanceof Error ? error.message : 'Web session could not be issued' }) }
+      return true
+    }
+    if (pathname === '/api/native-host/activity') {
+      if (!hasNativeBearerAuthorization(request, guard)) {
+        send(response, 403, { error: 'Native authorization is required' })
+        return true
+      }
+      if (request.method !== 'GET') {
+        send(response, 405, { error: 'Use a GET request' })
+        return true
+      }
+      try {
+        if (url.search)
+          throw new Error('Query parameters are not accepted')
+        if (request.headers['transfer-encoding'] || (request.headers['content-length'] && request.headers['content-length'] !== '0'))
+          throw new Error('Activity inspection does not accept a request body')
+        const report = checkActivity ? await checkActivity() : { idle: true, reasons: [] }
+        send(response, 200, { version: 1, idle: report.idle && report.reasons.length === 0, reasons: report.reasons })
+      }
+      catch {
+        send(response, 503, { error: 'Runtime activity state could not be checked' })
+      }
+      return true
+    }
     if (pathname === '/api/native-host/terminal-applications' || pathname === '/api/native-host/open-project-terminal') {
       if (!request.headers.authorization || !guard.authorize(request) || request.headers['sec-fetch-site'] === 'cross-site') {
         send(response, 403, { error: 'Native authorization is required' })

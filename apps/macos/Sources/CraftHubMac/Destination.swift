@@ -17,17 +17,18 @@ enum ToolsPage: String {
 
 /// A primary workbench destination shown in the native sidebar, mapped to a web route.
 enum Destination: String, CaseIterable, Identifiable {
-  case overview, projects, tools, software, environment, workbenches, marketplace, diagnostics
+  case overview, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
 
   var id: String { rawValue }
 
-  static let primary: [Destination] = [.overview, .projects, .tools, .software, .environment, .workbenches]
+  static let primary: [Destination] = [.overview, .projects, .spaces, .tools, .software, .environment, .workbenches]
   static let manage: [Destination] = [.marketplace, .diagnostics]
 
   var path: String {
     switch self {
     case .overview: "/overview"
     case .projects: "/"
+    case .spaces: "/spaces"
     case .tools: "/tools"
     case .software: "/software"
     case .environment: "/environment"
@@ -41,6 +42,7 @@ enum Destination: String, CaseIterable, Identifiable {
     switch self {
     case .overview: "house"
     case .projects: "folder"
+    case .spaces: "doc.text"
     case .tools: "wrench.and.screwdriver"
     case .software: "shippingbox"
     case .environment: "terminal"
@@ -98,6 +100,7 @@ struct L10n {
     switch destination {
     case .overview: chinese ? "首页" : "Home"
     case .projects: chinese ? "项目" : "Projects"
+    case .spaces: chinese ? "文档空间" : "Document Spaces"
     case .tools: chinese ? "工具" : "Tools"
     case .software: chinese ? "软件中心" : "Software"
     case .environment: chinese ? "开发环境" : "Environment"

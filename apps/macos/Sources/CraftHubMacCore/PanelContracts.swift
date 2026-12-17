@@ -185,7 +185,32 @@ extension RuntimeAPIClient {
   }
 }
 
+public struct RuntimeActivityStatus: Decodable, Equatable, Sendable {
+  public let version: Int
+  public let idle: Bool
+  public let reasons: [String]
+}
+
 extension RuntimeAPIClient {
+  /// Inspect runtime-authoritative activity before draining a sleeping sidecar.
+  public func activityStatus() async throws -> RuntimeActivityStatus {
+    let result: RuntimeActivityStatus = try await fetch(path: "/api/native-host/activity")
+    guard result.version == 1 else { throw RuntimeAPIError.incompatibleVersion }
+    return result
+  }
+
+  /// Issue a fresh single-use bootstrap URL for a recreated WebView without restarting the sidecar.
+  public func issueWebSession() async throws -> URL {
+    struct SessionResponse: Decodable {
+      let version: Int
+      let generation: Int
+      let url: URL
+    }
+    let result: SessionResponse = try await fetch(path: "/api/native-host/web-session", method: "POST")
+    guard result.version == 1, result.generation >= 1 else { throw RuntimeAPIError.invalidResponse }
+    return try RuntimeConnection.validateBootstrapURL(result.url, expectedOrigin: connection.origin)
+  }
+
   /// A deliberate host restart checks project work, provider-owned installations and configuration source jobs.
   public func requireIdleRuntime() async throws {
     struct RunSummary: Decodable { let running: Int }

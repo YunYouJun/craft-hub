@@ -100,7 +100,7 @@ struct ContentView: View {
 
   @ViewBuilder private var detail: some View {
     switch sidecar.state {
-    case .ready(let connection, let node):
+    case .ready(_, let node):
       VStack(spacing: 0) {
         if !model.cloud.approvals.isEmpty {
           Button(
@@ -123,13 +123,20 @@ struct ContentView: View {
           Text(message).font(.caption).foregroundStyle(.secondary).padding(8)
         }
         ZStack {
-          // Create on first use, then retain the same session across native navigation and window recreation.
-          if model.webContentRequested {
-            WorkbenchWebView(url: connection.bootstrapURL, model: model)
-              .id(model.connectionGeneration)
+          // Create on first use, retain until idle grace expires (unless dirty), then renew per generation.
+          if model.webContentRequested, let webURL = model.activeWebBootstrapURL {
+            WorkbenchWebView(url: webURL, model: model)
+              .id(model.webSessionGeneration)
               .opacity(model.presentsNativeContent ? 0 : 1)
               .allowsHitTesting(!model.presentsNativeContent)
               .accessibilityHidden(model.presentsNativeContent)
+          } else if !model.presentsNativeContent {
+            StatusView(
+              symbol: "globe",
+              title: text.copy("正在连接工作台视图…", "Connecting workbench view…"),
+              showsProgress: true
+            )
+            .onAppear { model.ensureWebSessionIfNeeded() }
           }
           if model.presentsNativeContent {
             if model.selection == .overview {
@@ -217,6 +224,9 @@ struct ContentView: View {
           PrivateNodeControls(sidecar: sidecar)
         }.frame(maxWidth: NativePageLayout.ContentWidth.emptyState.maximum)
       }
+    case .sleeping:
+      StatusView(symbol: "bolt.horizontal", title: text.starting, showsProgress: true)
+        .onAppear { sidecar.ensureStarted() }
     case .failed(let message):
       StatusView(symbol: "xmark.octagon", title: text.failedTitle, message: message) {
         VStack(spacing: 14) {

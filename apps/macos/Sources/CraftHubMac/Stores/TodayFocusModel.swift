@@ -39,6 +39,22 @@ final class TodayFocusModel {
     assistantAvailable = false
   }
 
+  /// Stops active fetches before idle sleep while preserving the cached focus snapshot for menu items.
+  func enterStandby() {
+    generation = UUID()
+    invalidationGeneration = UUID()
+    readTask?.cancel()
+    readTask = nil
+    analysisTask?.cancel()
+    analysisTask = nil
+    client = nil
+    loading = false
+    analyzing = false
+    loadedAt = nil
+    loadingLocale = nil
+    loadingRevision = nil
+  }
+
   func invalidate() {
     completionSnapshot = nil
     generation = UUID()

@@ -92,6 +92,41 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
     bundledControls.status,
     new Set(['workstation', ...builtinPlugins.plugins.map(plugin => plugin.id), ...builtinPlugins.optionalPlugins.map(plugin => plugin.id), runtime.distribution.id]),
   ))
+  const inspectActivity = async (): Promise<{ idle: boolean, reasons: string[] }> => {
+    const reasons: string[] = []
+    if (runtime.projectRunSummaries().some(summary => summary.running > 0))
+      reasons.push('runs')
+    if ((await runtime.agentTasks.list()).some(task => task.status === 'running'))
+      reasons.push('agent-tasks')
+    if (runtime.environmentSources.snapshot().connections.some(job => job.state === 'connecting' || job.state === 'authentication-required'))
+      reasons.push('environment-sources')
+    try {
+      const catalog = await runtime.softwareCatalogSnapshot({ localDiscovery: false })
+      for (const source of catalog.sources) {
+        if (source.canManage !== true)
+          continue
+        const supportsRuns = !source.error && (source.operationSupport === undefined || (source.operationSupport.state === 'available' && source.operationSupport.operations.runs?.supported === true))
+        if (!supportsRuns) {
+          reasons.push('software-state-unavailable')
+          break
+        }
+        const runs = await runtime.softwareInstallationRuns(source.id)
+        if (runs.runs.some(run => ['queued', 'running', 'cancelling'].includes(run.state))) {
+          reasons.push('software-installations')
+          break
+        }
+      }
+    }
+    catch {
+      reasons.push('software-state-unavailable')
+    }
+    if (cloud) {
+      const snapshot = cloud.snapshot()
+      if (snapshot.status.state === 'connecting' || snapshot.status.busy === true || snapshot.approvals.length > 0)
+        reasons.push('personal-cloud')
+    }
+    return { idle: reasons.length === 0, reasons }
+  }
   const hostHandler = createSidecarRequestHandler(
     guard,
     () => runtime,
@@ -104,6 +139,7 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
       reportError: message => process.stderr.write(`${message}\n`),
     }),
     createNativeNavigationService(() => runtime),
+    inspectActivity,
   )
   const server = await startCraftHubServer({
     host: '127.0.0.1',

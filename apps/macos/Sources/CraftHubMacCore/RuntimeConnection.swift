@@ -14,19 +14,31 @@ public struct RuntimeConnection: Equatable, Sendable {
       let nativeApiToken: String
     }
     let value = try JSONDecoder().decode(Handshake.self, from: handshake)
-    let url = value.url
+    guard value.version == 1, Self.isSecret(value.nativeApiToken) else {
+      throw RuntimeAPIError.invalidHandshake
+    }
+    let validated = try Self.validateBootstrapURL(value.url)
+    bootstrapURL = validated
+    origin = URL(string: "http://127.0.0.1:\(validated.port!)")!
+    token = value.nativeApiToken
+  }
+
+  /// Validates an ephemeral loopback bootstrap URL, optionally pinning it to the active sidecar origin.
+  public static func validateBootstrapURL(_ url: URL, expectedOrigin: URL? = nil) throws -> URL {
     let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-    guard value.version == 1, url.scheme == "http", url.host == "127.0.0.1",
+    guard url.scheme == "http", url.host == "127.0.0.1",
       let port = url.port, (1...65535).contains(port), url.user == nil, url.password == nil,
       url.path == "/__craft_hub_host/bootstrap", url.fragment == nil,
       parts?.queryItems?.count == 1, parts?.queryItems?.first?.name == "token",
-      Self.isSecret(parts?.queryItems?.first?.value ?? ""), Self.isSecret(value.nativeApiToken)
+      Self.isSecret(parts?.queryItems?.first?.value ?? "")
     else {
       throw RuntimeAPIError.invalidHandshake
     }
-    bootstrapURL = url
-    origin = URL(string: "http://127.0.0.1:\(port)")!
-    token = value.nativeApiToken
+    if let expectedOrigin {
+      guard url.scheme == expectedOrigin.scheme, url.host == expectedOrigin.host, url.port == expectedOrigin.port
+      else { throw RuntimeAPIError.invalidResponse }
+    }
+    return url
   }
 
   private static func isSecret(_ value: String) -> Bool {

@@ -9,6 +9,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
   let capture = QuickCaptureModel()
   private let workbench: WorkbenchModel
   var showMainWindow: () -> Void = {}
+  var onSurfaceOpened: () -> Void = {}
   private var palettePanel: NSPanel?
   private var capturePanel: NSPanel?
   private var hotKey: EventHotKeyRef?
@@ -29,6 +30,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
     }
     palette.opened(mode: mode)
     palettePanel?.title = L10n.text.commandPalette
+    onSurfaceOpened()
     present(palettePanel!)
     palettePanel!.displayIfNeeded()
     PerformanceTrace.mark(.palettePresented)
@@ -51,6 +53,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
     }
     capture.opened()
     capturePanel?.title = L10n.text.copy("快速记录", "Quick Capture")
+    onSurfaceOpened()
     present(capturePanel!)
     capturePanel!.displayIfNeeded()
     PerformanceTrace.mark(.capturePresented)
@@ -135,6 +138,11 @@ final class NativePanels: NSObject, NSWindowDelegate {
         "⇧⌘Space 已被占用；请从菜单打开快速记录。", "⇧⌘Space is unavailable; open Quick Capture from the menu.")
     }
   }
+  func enterStandby() {
+    palette.connect(nil)
+    capture.connect(nil)
+  }
+
   func stop() {
     capture.closed()
     if let hotKey { UnregisterEventHotKey(hotKey) }

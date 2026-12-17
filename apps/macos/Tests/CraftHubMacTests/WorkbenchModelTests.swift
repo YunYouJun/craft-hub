@@ -159,6 +159,35 @@ import Testing
   #expect(!model.webContentRequested && model.webView == nil)
 }
 
+@MainActor @Test func documentSpacesUsesSharedWebViewAndDraftDirtyProtectsAgainstIdleDisposal() throws {
+  let suite = "craft-hub-spaces-residency-\(UUID())"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let model = WorkbenchModel(defaults: defaults)
+  defer { model.connect(nil) }
+
+  let token = String(repeating: "a", count: 64)
+  let connection = try RuntimeConnection(
+    handshake: JSONSerialization.data(withJSONObject: [
+      "version": 1, "url": "http://127.0.0.1:49218/__craft_hub_host/bootstrap?token=\(token)",
+      "nativeApiToken": token,
+    ]))
+  model.connect(connection)
+  model.selectSidebar(.builtin(.spaces))
+  #expect(model.selection == .spaces && !model.presentsNativeContent && model.webContentRequested)
+  #expect(model.activeWebBootstrapURL == connection.bootstrapURL)
+
+  model.setWebDraftDirty(true)
+  #expect(!model.canDisposeWebSession)
+  #expect(!model.disposeWebSessionIfIdle())
+  #expect(model.webContentRequested)
+
+  model.setWebDraftDirty(false)
+  #expect(model.canDisposeWebSession)
+  #expect(model.disposeWebSessionIfIdle())
+  #expect(!model.webContentRequested && model.activeWebBootstrapURL == nil)
+}
+
 @MainActor @Test func webEntrypointsRequestABrowserAndNativeNavigationKeepsTheSessionRequested() {
   let suite = "craft-hub-lazy-entries-\(UUID())"
   let defaults = UserDefaults(suiteName: suite)!

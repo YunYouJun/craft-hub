@@ -135,6 +135,8 @@ final class WorkbenchWebSession {
       case "route":
         if let path = body["path"] as? String { model.routeChanged(path, section: body["section"] as? String) }
       case "ready": model.webBecameReady()
+      case "draft-dirty":
+        if let dirty = body["dirty"] as? Bool { model.setWebDraftDirty(dirty) }
       case "palette": model.presentPanel?("palette", body["mode"] as? String)
       case "capture": model.presentPanel?("capture", nil)
       default: break

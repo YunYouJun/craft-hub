@@ -11,6 +11,7 @@ import DocumentConflictBanner from './documents/DocumentConflictBanner.vue'
 import DocumentTreeBranch from './documents/DocumentTreeBranch.vue'
 import { formatRawDocument } from './documents/markdown-codec'
 import { useI18n } from './i18n'
+import { reportNativeDraftDirty } from './native-host'
 import Icon from './NavigationIcon.vue'
 import { matchesShortcut } from './shortcuts'
 import { useWorkbenchStore } from './store'
@@ -563,6 +564,12 @@ watch(() => [props.initialSpaceId, props.initialDocPath] as const, ([spaceId, do
   }
 })
 
+const hasUnsavedWork = computed(() => draftDirty.value || Boolean(conflictState.value) || saving.value)
+
+watch(hasUnsavedWork, (dirty) => {
+  reportNativeDraftDirty(dirty)
+}, { immediate: true })
+
 onMounted(() => {
   if (!props.embedded)
     window.addEventListener('keydown', onKeydown)
@@ -577,6 +584,7 @@ onBeforeUnmount(() => {
   if (handoffToastTimer)
     clearTimeout(handoffToastTimer)
   stopSpaceEvents?.()
+  reportNativeDraftDirty(false)
 })
 </script>
 
