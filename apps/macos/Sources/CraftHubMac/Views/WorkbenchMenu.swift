@@ -10,6 +10,10 @@ struct WorkbenchMenu: View {
   var body: some View {
     Button(text.copy("显示 Craft Hub", "Show Craft Hub")) { show() }
     Button(text.copy("快速记录", "Quick Capture")) { delegate.panels.showCapture() }
+    Button(text.copy("打开待办", "Open Tasks")) {
+      show()
+      model.selectSidebar(.builtin(.tasks))
+    }
     Button(text.commandPalette) { delegate.panels.showPalette() }
     Divider()
     Section(text.copy("今日重点", "Today’s Focus")) {

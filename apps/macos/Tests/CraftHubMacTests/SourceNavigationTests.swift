@@ -71,3 +71,15 @@ func pluginViewsAlwaysOpenWebWithoutNativeCatalogReads(_ view: String) {
   model.connect(connection)
   #expect(!model.webOperationPending && model.webContentRequested && !model.presentsNativeContent)
 }
+
+@MainActor @Test func tasksOpenExistingGlobalIntegrationWithoutASecondTaskBrowser() {
+  withPluginNavigationModel { model in
+    model.selectSidebar(.builtin(.tasks))
+    #expect(model.showsWebContent && model.webContentRequested)
+    #expect(Destination.tasks.path == "/integrations/yunlefun-todo/tasks")
+    model.routeChanged(Destination.tasks.path)
+    #expect(model.sidebarSelection == .builtin(.tasks))
+    model.navigateToWebPath("/integrations/fixture/tasks")
+    #expect(model.sidebarSelection == .builtin(.workbenches))
+  }
+}

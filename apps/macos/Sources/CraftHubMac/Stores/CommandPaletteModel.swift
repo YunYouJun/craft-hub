@@ -148,7 +148,7 @@ final class CommandPaletteModel {
             action: .project(project.id, nil), projectName: project.name)
         }
         if let pages = try? await pageRequest, version == generation {
-          extraPages = pages.map {
+          extraPages = pages.filter { $0.path != Destination.tasks.path }.map {
             Item(
               id: $0.id, title: $0.title, subtitle: L10n.text.copy("插件页面", "Plugin page"),
               symbol: "puzzlepiece.extension", category: .pages, action: .webPath($0.path))

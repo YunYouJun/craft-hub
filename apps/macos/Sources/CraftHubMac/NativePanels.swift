@@ -50,7 +50,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
           openIntegrations: { [weak self] in
             self?.capturePanel?.close()
             self?.showMainWindow()
-            self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
+            self?.workbench.navigateToWebPath(Destination.tasks.path)
           },
           signInYunleFun: { [weak self] in
             if let signIn = self?.signInYunleFun {
@@ -58,7 +58,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
             } else {
               self?.capturePanel?.close()
               self?.showMainWindow()
-              self?.workbench.navigateToWebPath("/integrations/yunlefun-todo/tasks")
+              self?.workbench.navigateToWebPath(Destination.tasks.path)
             }
           },
           yunleAuth: yunleAuth))

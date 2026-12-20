@@ -17,16 +17,19 @@ enum ToolsPage: String {
 
 /// A primary workbench destination shown in the native sidebar, mapped to a web route.
 enum Destination: String, CaseIterable, Identifiable {
-  case overview, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
+  case overview, tasks, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
 
   var id: String { rawValue }
 
-  static let primary: [Destination] = [.overview, .projects, .spaces, .tools, .software, .environment, .workbenches]
+  static let primary: [Destination] = [
+    .overview, .tasks, .projects, .spaces, .tools, .software, .environment, .workbenches,
+  ]
   static let manage: [Destination] = [.marketplace, .diagnostics]
 
   var path: String {
     switch self {
     case .overview: "/overview"
+    case .tasks: "/integrations/yunlefun-todo/tasks"
     case .projects: "/"
     case .spaces: "/spaces"
     case .tools: "/tools"
@@ -41,6 +44,7 @@ enum Destination: String, CaseIterable, Identifiable {
   var symbol: String {
     switch self {
     case .overview: "house"
+    case .tasks: "checklist"
     case .projects: "folder"
     case .spaces: "doc.text"
     case .tools: "wrench.and.screwdriver"
@@ -62,6 +66,7 @@ enum Destination: String, CaseIterable, Identifiable {
   static func matching(path: String) -> Destination? {
     if path == "/" { return .projects }
     if path == "/navigation" { return .tools }
+    if path.split(separator: "?").first == Substring(tasks.path) { return .tasks }
     if path.hasPrefix("/integrations/") { return .workbenches }
     return
       allCases
@@ -98,6 +103,7 @@ struct L10n {
 
   func destination(_ destination: Destination) -> String {
     switch destination {
+    case .tasks: chinese ? "待办" : "Tasks"
     case .overview: chinese ? "首页" : "Home"
     case .projects: chinese ? "项目" : "Projects"
     case .spaces: chinese ? "文档空间" : "Document Spaces"
