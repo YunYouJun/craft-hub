@@ -375,4 +375,60 @@ describe('shared work handoff dialog', () => {
     expect(preview().value).toContain('Source account: other')
     expect(document.body.textContent).not.toContain('Application opening requested')
   })
+
+  it('guards direct Paseo dispatch behind project trust and dispatches trusted projects', async () => {
+    vi.spyOn(api, 'paseoStatus').mockResolvedValue({
+      available: true,
+      version: '0.22.1',
+      profiles: [{
+        id: 'codex-auto-worker',
+        name: 'Autonomous Worker',
+        provider: 'codex',
+        model: 'gpt-6.3-astra',
+        modeId: 'auto-review',
+        notes: 'Runs in an isolated worktree.',
+      }],
+    })
+    const dispatchSpy = vi.spyOn(api, 'dispatchToPaseo').mockResolvedValue({
+      ok: true,
+      projectId: 'a',
+      projectName: 'Project a',
+      workspaceMode: 'worktree',
+      branchName: 'issue-42',
+      profileId: 'codex-auto-worker',
+      profileName: 'Autonomous Worker',
+      agentId: 'agent_1',
+      workspaceId: 'wks_1',
+      openedInDesktop: true,
+    })
+    await open({
+      initialProjectId: 'a',
+      projects: [{ ...project('a'), trust: 'untrusted' }, { ...project('b'), trust: 'trusted' }],
+      work: { ...work(), item: { ...work().item, metadata: { number: 42 } } },
+    })
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-testid="handoff-paseo-section"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="handoff-paseo-untrusted"]')).not.toBeNull()
+    expect(document.body.querySelector<HTMLButtonElement>('[data-testid="handoff-paseo-dispatch"]')?.disabled).toBe(true)
+
+    await chooseProject('b')
+    await flushPromises()
+    const branchInput = document.body.querySelector<HTMLInputElement>('[data-testid="handoff-paseo-branch"]')!
+    expect(branchInput.value).toBe('issue-42')
+
+    const dispatchButton = document.body.querySelector<HTMLButtonElement>('[data-testid="handoff-paseo-dispatch"]')!
+    expect(dispatchButton.disabled).toBe(false)
+    dispatchButton.click()
+    await flushPromises()
+
+    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'b',
+      confirmed: true,
+      workspaceMode: 'worktree',
+      branchName: 'issue-42',
+      openInDesktop: true,
+    }))
+    expect(document.body.querySelector('[data-testid="handoff-paseo-receipt"]')?.textContent).toContain('agent_1')
+  })
 })

@@ -83,3 +83,15 @@ func pluginViewsAlwaysOpenWebWithoutNativeCatalogReads(_ view: String) {
     #expect(model.sidebarSelection == .builtin(.workbenches))
   }
 }
+
+@MainActor @Test func boardOpensExistingGlobalIntegrationWithoutASecondBoardBrowser() {
+  withPluginNavigationModel { model in
+    model.selectSidebar(.builtin(.board))
+    #expect(model.showsWebContent && model.webContentRequested)
+    #expect(Destination.board.path == "/integrations/github-projects/board")
+    model.routeChanged(Destination.board.path)
+    #expect(model.sidebarSelection == .builtin(.board))
+    model.navigateToWebPath("/integrations/fixture/board")
+    #expect(model.sidebarSelection == .builtin(.workbenches))
+  }
+}

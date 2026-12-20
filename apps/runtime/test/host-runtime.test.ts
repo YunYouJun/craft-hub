@@ -111,7 +111,7 @@ it('native bundled controls cannot enable arbitrary modules or grant project tru
   const project = await runtime.projects.add(root)
   try {
     const controls = bundledHostExtensionControls(hostExtensions, builtin)
-    expect(builtin.plugins.flatMap(plugin => plugin.integrations ?? []).map(integration => integration.id)).toContain('yunlefun-todo')
+    expect(builtin.plugins.flatMap(plugin => plugin.integrations ?? []).map(integration => integration.id)).toEqual(expect.arrayContaining(['yunlefun-todo', 'github-projects']))
     expect((await controls.status()).bundledExtensions?.map(item => item.id)).toEqual(['xiaomi-cloud'])
     expect((await controls.status()).bundledExtensions).toContainEqual(expect.objectContaining({ id: 'xiaomi-cloud', enabled: false, optional: true }))
     await expect(controls.setEnabled('/tmp/unreviewed.mjs', true)).rejects.toThrow('Only optional plugins')

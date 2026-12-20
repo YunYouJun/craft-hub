@@ -1,0 +1,13 @@
+{
+  "name": "@craft-hub/craft-hub-plugin-github-projects",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub Projects v2 board and work items for Craft Hub via local gh CLI.",
+  "exports": { ".": "./dist/index.mjs" },
+  "types": "./dist/index.d.mts",
+  "scripts": { "build": "tsdown" },
+  "peerDependencies": { "craft-hub": "*" },
+  "dependencies": { "zod": "catalog:" },
+  "devDependencies": { "craft-hub": "workspace:*", "tsdown": "catalog:" }
+}

@@ -17,12 +17,12 @@ enum ToolsPage: String {
 
 /// A primary workbench destination shown in the native sidebar, mapped to a web route.
 enum Destination: String, CaseIterable, Identifiable {
-  case overview, tasks, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
+  case overview, tasks, board, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
 
   var id: String { rawValue }
 
   static let primary: [Destination] = [
-    .overview, .tasks, .projects, .spaces, .tools, .software, .environment, .workbenches,
+    .overview, .tasks, .board, .projects, .spaces, .tools, .software, .environment, .workbenches,
   ]
   static let manage: [Destination] = [.marketplace, .diagnostics]
 
@@ -30,6 +30,7 @@ enum Destination: String, CaseIterable, Identifiable {
     switch self {
     case .overview: "/overview"
     case .tasks: "/integrations/yunlefun-todo/tasks"
+    case .board: "/integrations/github-projects/board"
     case .projects: "/"
     case .spaces: "/spaces"
     case .tools: "/tools"
@@ -45,6 +46,7 @@ enum Destination: String, CaseIterable, Identifiable {
     switch self {
     case .overview: "house"
     case .tasks: "checklist"
+    case .board: "rectangle.split.3x1"
     case .projects: "folder"
     case .spaces: "doc.text"
     case .tools: "wrench.and.screwdriver"
@@ -67,6 +69,7 @@ enum Destination: String, CaseIterable, Identifiable {
     if path == "/" { return .projects }
     if path == "/navigation" { return .tools }
     if path.split(separator: "?").first == Substring(tasks.path) { return .tasks }
+    if path.split(separator: "?").first == Substring(board.path) { return .board }
     if path.hasPrefix("/integrations/") { return .workbenches }
     return
       allCases
@@ -104,6 +107,7 @@ struct L10n {
   func destination(_ destination: Destination) -> String {
     switch destination {
     case .tasks: chinese ? "待办" : "Tasks"
+    case .board: chinese ? "看板" : "Board"
     case .overview: chinese ? "首页" : "Home"
     case .projects: chinese ? "项目" : "Projects"
     case .spaces: chinese ? "文档空间" : "Document Spaces"

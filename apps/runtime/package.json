@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@craft-hub/craft-hub-plugin-codex": "workspace:*",
+    "@craft-hub/craft-hub-plugin-github-projects": "workspace:*",
     "@craft-hub/craft-hub-plugin-workstation": "workspace:*",
     "@craft-hub/craft-hub-plugin-xiaomi-cloud": "workspace:*",
     "@craft-hub/craft-hub-plugin-yunlefun-todo": "workspace:*",

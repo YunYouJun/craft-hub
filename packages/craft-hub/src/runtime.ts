@@ -44,6 +44,7 @@ import { IntegrationConfirmationRequiredError, integrationContributionSchema, In
 import { inspectLocalEnvironment } from './local-environment'
 import { PluginManager } from './marketplace'
 import { OwnerScopeService } from './owner-scopes'
+import { PaseoDispatchService } from './paseo-dispatch'
 import { assertCommandWorkingDirectory } from './path-security'
 import { PersonalConfigRepository } from './personal-config-repository'
 import { PersonalGitSyncService } from './personal-git-sync'
@@ -101,6 +102,7 @@ export class CraftHubRuntime {
   readonly projects: ProjectRegistry
   readonly workAssistant: WorkAssistant
   readonly workItemProjects: WorkItemProjectService
+  readonly paseoDispatch: PaseoDispatchService
   readonly settings: CraftHubSettingsService
   readonly userConfig: UserConfigService
   readonly personalConfigRepository: PersonalConfigRepository
@@ -213,6 +215,10 @@ export class CraftHubRuntime {
     ]
     this.projects = new ProjectRegistry(this.store)
     this.workItemProjects = new WorkItemProjectService(this.store.dataDir, () => this.store.listProjects())
+    this.paseoDispatch = new PaseoDispatchService({
+      getProject: id => this.projects.get(id),
+      hostEnvironment: () => this.hostEnvironment,
+    })
     this.settings = new CraftHubSettingsService(this.store.dataDir)
     this.personalConfigRepository = new PersonalConfigRepository(this.store.dataDir)
     this.dotfilesManager = new DotfilesManager(this.store.dataDir, this.personalConfigRepository)

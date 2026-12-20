@@ -502,4 +502,55 @@ describe('integration entity list', () => {
     expect(wrapper.text()).not.toContain('.private')
     expect(wrapper.find('strong strong').exists()).toBe(false)
   })
+
+  it('filters by project and toggles between list and Kanban board views', async () => {
+    const statusOrder = JSON.stringify([
+      { id: 'todo', name: 'Todo' },
+      { id: 'doing', name: 'In Progress' },
+      { id: 'done', name: 'Done' },
+    ])
+    const items = [
+      {
+        id: '1',
+        title: 'Build board',
+        status: 'todo',
+        statusLabel: 'Todo',
+        statusCategory: 'open' as const,
+        project: { id: 'p1', title: 'Alpha' },
+        metadata: { statusOrder, repository: 'acme/alpha', number: 1, type: 'issue' },
+      },
+      {
+        id: '2',
+        title: 'Ship release',
+        status: 'done',
+        statusLabel: 'Done',
+        statusCategory: 'done' as const,
+        project: { id: 'p2', title: 'Beta' },
+        metadata: { repository: 'acme/beta', number: 2, type: 'pr' },
+      },
+    ]
+    const wrapper = mount(IntegrationEntityList, {
+      props: {
+        items,
+        collections: [{ id: 'p1', title: 'Alpha' }, { id: 'p2', title: 'Beta' }],
+        defaultViewMode: 'board',
+      },
+    })
+
+    expect(wrapper.find('[data-testid="integration-board"]').exists()).toBe(true)
+    const projectSelect = wrapper.findAllComponents(FormSelect)[0]!
+    projectSelect.vm.$emit('update:modelValue', 'p1')
+    await wrapper.vm.$nextTick()
+
+    const columns = wrapper.findAll('.integration-board-column')
+    expect(columns.map(col => col.attributes('data-column-key'))).toEqual(['todo', 'doing', 'done'])
+    expect(columns[0]!.text()).toContain('Build board')
+    expect(columns[1]!.text()).toContain('No items')
+    expect(columns[2]!.text()).not.toContain('Ship release')
+
+    await wrapper.get('[data-testid="view-mode-list"]').trigger('click')
+    expect(wrapper.find('[data-testid="integration-board"]').exists()).toBe(false)
+    expect(wrapper.findAll('[role="listitem"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

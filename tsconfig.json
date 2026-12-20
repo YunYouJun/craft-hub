@@ -7,6 +7,7 @@
     "paths": {
       "@craft-hub/runtime": ["./apps/runtime/src/index.ts"],
       "@craft-hub/runtime/node-network-bootstrap": ["./apps/runtime/src/node-network-bootstrap.ts"],
+      "@craft-hub/craft-hub-plugin-github-projects": ["./packages/craft-hub-plugin-github-projects/src/index.ts"],
       "@craft-hub/craft-hub-plugin-xiaomi-cloud": ["./packages/craft-hub-plugin-xiaomi-cloud/src/index.ts"],
       "@craft-hub/craft-hub-plugin-yunlefun-todo": ["./packages/craft-hub-plugin-yunlefun-todo/src/index.ts"],
       "@craft-hub/craft-hub-plugin-workstation": ["./packages/craft-hub-plugin-workstation/src/index.ts"],

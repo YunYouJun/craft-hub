@@ -585,6 +585,9 @@ importers:
       '@craft-hub/craft-hub-plugin-codex':
         specifier: workspace:*
         version: link:../../packages/craft-hub-plugin-codex
+      '@craft-hub/craft-hub-plugin-github-projects':
+        specifier: workspace:*
+        version: link:../../packages/craft-hub-plugin-github-projects
       '@craft-hub/craft-hub-plugin-workstation':
         specifier: workspace:*
         version: link:../../packages/craft-hub-plugin-workstation
@@ -887,6 +890,19 @@ importers:
         version: '@typescript/typescript6@6.0.2'
 
   packages/craft-hub-plugin-codex:
+    devDependencies:
+      craft-hub:
+        specifier: workspace:*
+        version: link:../craft-hub
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.4(@vitejs/devtools@0.8.0)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(publint@0.3.25)(tsx@4.23.15)(typescript@6.0.3)(vue-tsc@3.3.14(typescript@6.0.3))
+
+  packages/craft-hub-plugin-github-projects:
+    dependencies:
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       craft-hub:
         specifier: workspace:*

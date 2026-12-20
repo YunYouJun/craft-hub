@@ -31,7 +31,7 @@ interface IntegrationCompletionActions {
   projectId?: string
 }
 
-const props = defineProps<{ readOnly?: boolean, filterState?: { query: string, status: string, assignee: string }, items: IntegrationEntity[], statusFilter?: 'active' | 'all', assigneeFilter?: 'current-user' | 'all', currentUser?: IntegrationEntityPage['currentUser'], selectable?: boolean, workItemActions?: { integrationId: string, projectId?: string, detailActionId?: string }, configurationActionId?: string, loading?: boolean, statusActions?: IntegrationStatusActions, completionActions?: IntegrationCompletionActions, sourceContext?: { integrationId: string, actionId: string, projectId?: string } }>()
+const props = defineProps<{ readOnly?: boolean, filterState?: { query: string, status: string, assignee: string }, items: IntegrationEntity[], collections?: IntegrationEntityPage['collections'], defaultViewMode?: 'list' | 'board', statusFilter?: 'active' | 'all', assigneeFilter?: 'current-user' | 'all', currentUser?: IntegrationEntityPage['currentUser'], selectable?: boolean, workItemActions?: { integrationId: string, projectId?: string, detailActionId?: string }, configurationActionId?: string, loading?: boolean, statusActions?: IntegrationStatusActions, completionActions?: IntegrationCompletionActions, sourceContext?: { integrationId: string, actionId: string, projectId?: string } }>()
 const emit = defineEmits<{ filtersChanged: [filters: { query: string, status: string, assignee: string }], selected: [entity: IntegrationEntity], updated: [entity: IntegrationEntity], configurationUpdated: [page: IntegrationEntityPage] }>()
 const store = useWorkbenchStore()
 const { t, locale } = useI18n()
@@ -85,7 +85,10 @@ watch([() => props.sourceContext?.integrationId, () => props.sourceContext?.acti
 })
 const query = ref('')
 const statusSelection = ref<string>(props.statusFilter ?? 'all')
+const projectSelection = ref<string>('all')
+const viewMode = ref<'list' | 'board'>(props.defaultViewMode ?? 'list')
 const statusFilterId = useId()
+const projectFilterId = useId()
 const assigneeFilterId = useId()
 const identityHintId = useId()
 const priorityColumnId = useId()
@@ -99,6 +102,9 @@ watch([() => props.assigneeFilter, () => props.currentUser?.id], () => {
 watch(() => props.statusFilter, (value) => {
   if (!props.filterState)
     statusSelection.value = value ?? 'all'
+})
+watch(() => props.defaultViewMode, (value) => {
+  viewMode.value = value ?? 'list'
 })
 watch(() => props.filterState, (value) => {
   if (!value)
@@ -231,9 +237,31 @@ const assigneeOptions = computed(() => {
     ...[...accounts].sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([id, entry]) => ({ value: `account:${id}`, label: `${entry.label} (${entry.count})` })),
   ]
 })
+const projectEntries = computed(() => {
+  const map = new Map<string, string>()
+  for (const collection of props.collections ?? [])
+    map.set(collection.id, collection.title)
+  for (const item of props.items) {
+    if (item.project)
+      map.set(item.project.id, item.project.title)
+  }
+  return [...map.entries()].map(([id, title]) => ({ id, title }))
+})
+const hasProjectFilter = computed(() => !props.configurationActionId && projectEntries.value.length > 0 && props.items.some(item => item.project))
+const projectOptions = computed(() => [
+  { value: 'all', label: copy('全部项目', 'All projects') },
+  ...projectEntries.value.map(entry => ({ value: entry.id, label: entry.title })),
+])
+watch(projectEntries, (entries) => {
+  if (projectSelection.value !== 'all' && !entries.some(entry => entry.id === projectSelection.value))
+    projectSelection.value = 'all'
+})
+const canToggleBoard = computed(() => !props.configurationActionId && (props.defaultViewMode === 'board' || props.items.some(item => item.status || item.statusLabel)))
 const visibleItems = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase()
   return props.items.filter((item) => {
+    if (hasProjectFilter.value && projectSelection.value !== 'all' && item.project?.id !== projectSelection.value)
+      return false
     if (props.statusFilter && statusSelection.value === 'active' && !isActiveWorkItem(item))
       return false
     if (props.statusFilter && statusSelection.value === 'archived' && !item.archived)
@@ -253,6 +281,89 @@ const visibleItems = computed(() => {
     }
     return !keyword || searchableValues(item).some(value => value.toLocaleLowerCase().includes(keyword))
   })
+})
+
+interface StatusOrderEntry { id: string, name: string }
+interface BoardColumn { key: string, title: string, items: IntegrationEntity[] }
+
+function parseStatusOrder(item: IntegrationEntity): StatusOrderEntry[] {
+  const raw = item.metadata?.statusOrder
+  if (typeof raw !== 'string' || !raw.trim())
+    return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed))
+      return []
+    return parsed.filter((entry): entry is StatusOrderEntry => Boolean(entry && typeof entry === 'object' && typeof (entry as StatusOrderEntry).id === 'string' && typeof (entry as StatusOrderEntry).name === 'string'))
+  }
+  catch { return [] }
+}
+
+const isTerminalCategory = (category: IntegrationEntity['statusCategory']): boolean => Boolean(category && ['resolved', 'done', 'closed', 'cancelled'].includes(category))
+const showProjectBadgeOnCard = computed(() => projectSelection.value === 'all' && new Set(visibleItems.value.map(item => item.project?.id).filter(Boolean)).size > 1)
+
+const boardColumns = computed<BoardColumn[]>(() => {
+  const scopeItems = projectSelection.value === 'all'
+    ? props.items
+    : props.items.filter(item => item.project?.id === projectSelection.value)
+  const scopedProjectIds = new Set(scopeItems.map(item => item.project?.id).filter(Boolean))
+  const singleProject = projectSelection.value !== 'all' || scopedProjectIds.size === 1
+  if (singleProject) {
+    const seed = scopeItems.map(parseStatusOrder).find(entries => entries.length > 0) ?? []
+    if (seed.length > 0) {
+      const columns = new Map<string, BoardColumn>()
+      for (const option of seed)
+        columns.set(option.id, { key: option.id, title: option.name, items: [] })
+      const nameToId = new Map(seed.map(option => [option.name.trim().toLowerCase(), option.id]))
+      const unset: IntegrationEntity[] = []
+      for (const item of visibleItems.value) {
+        const directKey = item.status && columns.has(item.status) ? item.status : undefined
+        const fallbackKey = !directKey && item.statusLabel ? nameToId.get(item.statusLabel.trim().toLowerCase()) : undefined
+        const targetKey = directKey ?? fallbackKey
+        if (targetKey)
+          columns.get(targetKey)!.items.push(item)
+        else
+          unset.push(item)
+      }
+      const result = [...columns.values()]
+      if (unset.length)
+        result.push({ key: '__none__', title: copy('未设状态', 'No Status'), items: unset })
+      return result
+    }
+  }
+  // Multi-project board: order columns by earliest appearance in any project's statusOrder, keeping terminal columns last.
+  const labelRanks = new Map<string, { label: string, rank: number, terminal: boolean }>()
+  for (const item of scopeItems) {
+    for (const [index, option] of parseStatusOrder(item).entries()) {
+      const normalized = option.name.trim().toLowerCase()
+      const existing = labelRanks.get(normalized)
+      if (!existing || index < existing.rank)
+        labelRanks.set(normalized, { label: option.name, rank: index, terminal: existing?.terminal ?? false })
+    }
+  }
+  const columns = new Map<string, { column: BoardColumn, rank: number, terminal: boolean }>()
+  for (const item of visibleItems.value) {
+    const label = item.statusLabel || item.status || t('integrationUnknownStatus')
+    const normalized = label.trim().toLowerCase()
+    const isUnset = item.status === '__none__'
+    let entry = columns.get(normalized)
+    if (!entry) {
+      const rankInfo = labelRanks.get(normalized)
+      entry = {
+        column: { key: isUnset ? '__none__' : normalized, title: label, items: [] },
+        rank: isUnset ? 10_000 : (rankInfo?.rank ?? 5_000),
+        terminal: isTerminalCategory(item.statusCategory),
+      }
+      columns.set(normalized, entry)
+    }
+    else if (isTerminalCategory(item.statusCategory)) {
+      entry.terminal = true
+    }
+    entry.column.items.push(item)
+  }
+  return [...columns.values()]
+    .sort((a, b) => Number(a.terminal) - Number(b.terminal) || a.rank - b.rank || a.column.title.localeCompare(b.column.title))
+    .map(entry => entry.column)
 })
 
 function entityKey(item: IntegrationEntity): string {
@@ -355,6 +466,10 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
         <Icon name="search" />
         <Input v-model="query" type="search" :placeholder="t('integrationFilterItems')" :aria-label="t('integrationFilterItems')" />
       </label>
+      <div v-if="hasProjectFilter" class="integration-project-filter">
+        <label :for="projectFilterId">{{ copy('项目', 'Project') }}</label>
+        <FormSelect :id="projectFilterId" v-model="projectSelection" :options="projectOptions" data-testid="project-filter" />
+      </div>
       <div v-if="statusFilter" class="integration-status-filter">
         <label :for="statusFilterId">{{ t('integrationStatusFilter') }}</label>
         <FormSelect :id="statusFilterId" v-model="statusSelection" :options="statusOptions" />
@@ -362,6 +477,14 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
       <div v-if="assigneeFilter" class="integration-assignee-filter" role="group" :aria-describedby="!currentUser ? identityHintId : undefined">
         <label :for="assigneeFilterId" :title="currentUser?.label">{{ t('integrationAssigneeFilter') }}</label>
         <FormSelect :id="assigneeFilterId" v-model="assigneeSelection" :options="assigneeOptions" />
+      </div>
+      <div v-if="canToggleBoard" class="integration-view-toggle" role="group" :aria-label="copy('视图切换', 'View mode')">
+        <button type="button" :aria-pressed="viewMode === 'list'" :class="{ active: viewMode === 'list' }" data-testid="view-mode-list" @click="viewMode = 'list'">
+          <Icon name="list" />{{ copy('列表', 'List') }}
+        </button>
+        <button type="button" :aria-pressed="viewMode === 'board'" :class="{ active: viewMode === 'board' }" data-testid="view-mode-board" @click="viewMode = 'board'">
+          <Icon name="collection" />{{ copy('看板', 'Board') }}
+        </button>
       </div>
       <span aria-live="polite">{{ t('integrationItemCount', { visible: String(visibleItems.length), total: String(items.length) }) }}</span>
     </header>
@@ -387,6 +510,66 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
     <p v-else-if="!visibleItems.length" class="integration-empty-copy">
       {{ t('integrationNoFilteredResults') }}
     </p>
+    <div v-else-if="viewMode === 'board'" class="integration-board" data-testid="integration-board">
+      <section v-for="column in boardColumns" :key="column.key" class="integration-board-column" :data-column-key="column.key">
+        <header class="integration-board-column-header">
+          <strong>{{ column.title }}</strong>
+          <span class="integration-board-column-count">{{ column.items.length }}</span>
+        </header>
+        <div v-if="column.items.length" class="integration-board-cards" role="list">
+          <article v-for="item in column.items" :key="entityKey(item)" class="integration-board-card" role="listitem">
+            <div class="integration-board-card-meta">
+              <span v-if="item.metadata?.type" class="integration-type-badge" :data-type="String(item.metadata.type).toLowerCase()">{{ String(item.metadata.type).toUpperCase() }}</span>
+              <span v-if="showProjectBadgeOnCard && item.project" class="integration-board-project-badge" :title="item.project.title">{{ item.project.title }}</span>
+              <span v-if="item.metadata?.repository" class="integration-board-repo" :title="String(item.metadata.repository)">
+                {{ item.metadata.repository }}<template v-if="item.metadata?.number">#{{ item.metadata.number }}</template>
+              </span>
+              <span v-if="entityPriority(item)" class="integration-priority-badge" :data-tone="entityPriority(item)!.tone ?? 'neutral'" :title="entityPriority(item)!.label">{{ entityPriority(item)!.label }}</span>
+            </div>
+            <component
+              :is="selectable ? 'button' : item.url ? 'a' : 'div'"
+              class="integration-board-card-title"
+              :href="selectable ? undefined : item.url"
+              :type="selectable ? 'button' : undefined"
+              :target="item.url ? '_blank' : undefined"
+              :rel="item.url ? 'noreferrer' : undefined"
+              @click="selectable && emit('selected', item)"
+            >
+              {{ item.title }}
+            </component>
+            <IntegrationEntityMetadata :entity="item" />
+            <footer class="integration-board-card-footer">
+              <div class="integration-board-card-status">
+                <IntegrationStatusTransitionControl
+                  v-if="!readOnly && !item.archived && statusActions && item.status && item.statusUpdateAvailable !== false"
+                  :entity="item" trigger="status"
+                  :integration-id="statusActions.integrationId"
+                  :project-id="statusActions.projectId"
+                  :transitions-action-id="statusActions.transitionsActionId"
+                  :update-action-id="statusActions.updateActionId"
+                  @updated="emit('updated', $event)"
+                />
+                <IntegrationEntityStatus v-else-if="item.archived || item.status" :entity="item" />
+              </div>
+              <div class="integration-board-card-actions">
+                <a v-if="item.url" class="integration-original-link" :href="item.url" target="_blank" rel="noopener noreferrer" :aria-label="t('integrationOpenOriginal', { title: item.title })" :title="t('integrationOpenOriginal', { title: item.title })"><Icon name="externalLink" /></a>
+                <UiButton v-if="canPrepareHandoff(item)" variant="ghost" size="compact" class="integration-handoff-trigger" :aria-label="`${copy('准备交接', 'Prepare handoff')} ${item.title}`" @click="prepareHandoff(item)">
+                  <Icon name="copy" />{{ copy('准备交接', 'Prepare handoff') }}
+                </UiButton>
+                <IntegrationWorkItemDetail
+                  v-if="!readOnly && workItemActions"
+                  :entity="item" :integration-id="workItemActions.integrationId"
+                  :project-id="workItemActions.projectId" :detail-action-id="workItemActions.detailActionId"
+                />
+              </div>
+            </footer>
+          </article>
+        </div>
+        <p v-else class="integration-board-empty">
+          {{ copy('暂无事项', 'No items') }}
+        </p>
+      </section>
+    </div>
     <div v-else class="integration-entities" :class="{ 'has-updated-column': showUpdatedAt, 'has-priority-column': showPriority, 'integration-configuration-list': configurationActionId }">
       <div v-if="showColumns" class="integration-entity-columns">
         <span class="integration-item-column">{{ t('integrationItemColumn') }}</span>
@@ -570,10 +753,34 @@ button.integration-entity-link { border: 0; background: transparent; text-align:
 .integration-entity-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .integration-empty-copy { margin: 0; padding: var(--space-6) var(--integration-row-padding-inline); color: var(--muted); font-size: var(--font-size-emphasis); line-height: var(--line-height-heading-sm); text-align: center; }
 .integration-inline-error { margin: var(--integration-row-gap) var(--integration-row-padding-inline); padding: var(--space-2) var(--integration-row-padding-inline); border: 1px solid color-mix(in srgb, var(--integration-status-attention) 32%, var(--border)); border-radius: var(--integration-card-radius); background: var(--danger-soft); color: var(--integration-status-attention); font-size: var(--font-size-body); }
-.integration-status-filter, .integration-assignee-filter { display: flex; align-items: center; gap: var(--space-1); flex: none; }
-.integration-status-filter label, .integration-assignee-filter label { flex: none; white-space: nowrap; color: var(--muted); font-size: var(--font-size-control); }
-.integration-status-filter :deep([data-slot="select-trigger"]), .integration-assignee-filter :deep([data-slot="select-trigger"]) { width: 160px; min-height: 28px; padding: 3px 8px; font-size: var(--font-size-body); }
+.integration-status-filter, .integration-assignee-filter, .integration-project-filter { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.integration-status-filter label, .integration-assignee-filter label, .integration-project-filter label { flex: none; white-space: nowrap; color: var(--muted); font-size: var(--font-size-control); }
+.integration-status-filter :deep([data-slot="select-trigger"]), .integration-assignee-filter :deep([data-slot="select-trigger"]), .integration-project-filter :deep([data-slot="select-trigger"]) { width: 160px; min-height: 28px; padding: 3px 8px; font-size: var(--font-size-body); }
 .integration-assignee-filter :deep([data-slot="select-trigger"]) { width: 194px; }
+.integration-project-filter :deep([data-slot="select-trigger"]) { width: 176px; }
+.integration-view-toggle { display: inline-flex; flex: none; align-items: center; padding: 2px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); }
+.integration-view-toggle button { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border: 0; border-radius: calc(var(--control-radius) - 2px); background: transparent; color: var(--muted); font: inherit; font-size: var(--font-size-control); cursor: pointer; white-space: nowrap; }
+.integration-view-toggle button:hover { color: var(--text); }
+.integration-view-toggle button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.integration-view-toggle button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.integration-view-toggle button .app-icon { width: 13px; height: 13px; }
+.integration-board { display: flex; align-items: flex-start; gap: var(--space-3); overflow-x: auto; padding: var(--space-3) var(--integration-row-padding-inline) var(--space-4); }
+.integration-board-column { display: grid; flex: 1 0 272px; min-width: 260px; max-width: 360px; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border-subtle, var(--border)); border-radius: var(--integration-card-radius); background: var(--surface-subtle); }
+.integration-board-column-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 4px 6px; font-size: var(--font-size-body); }
+.integration-board-column-header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.integration-board-column-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; text-align: center; }
+.integration-board-cards { display: grid; gap: var(--space-2); }
+.integration-board-card { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); min-width: 0; }
+.integration-board-card:hover { border-color: var(--border-strong); }
+.integration-board-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.integration-board-project-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--text-secondary); font-size: var(--font-size-micro); font-weight: 500; }
+.integration-board-repo { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--font-size-micro); font-variant-numeric: tabular-nums; }
+.integration-board-card-title { display: block; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--font-size-body); font-weight: 500; line-height: 1.4; text-align: start; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.integration-board-card-title:hover { color: var(--accent); }
+.integration-board-card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border-subtle, var(--border)); }
+.integration-board-card-status { display: flex; min-width: 0; align-items: center; }
+.integration-board-card-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.integration-board-empty { margin: 0; padding: 14px 8px; color: var(--muted); font-size: var(--font-size-caption); text-align: center; }
 .integration-filter-hint { margin: 0; padding: var(--space-2) var(--integration-row-padding-inline); color: var(--muted); font-size: var(--font-size-control); border-bottom: 1px solid var(--integration-card-border); }
 .integration-original-link { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 5px; color: var(--muted); }
 .integration-original-link:hover { color: var(--accent); background: var(--accent-soft); }
@@ -598,9 +805,9 @@ button.integration-entity-link { border: 0; background: transparent; text-align:
 }
 @media (max-width: 720px) { .integration-entity-toolbar { align-items: stretch; flex-direction: column; gap: 8px; } .integration-entity-toolbar > label { flex-basis: auto; min-height: 36px; } }
 @media (max-width: 720px) {
-  .integration-status-filter :deep([data-slot="select-trigger"]), .integration-assignee-filter :deep([data-slot="select-trigger"]) { min-height: 36px; width: 100%; }
-  .integration-status-filter, .integration-assignee-filter { gap: 10px; }
-  .integration-status-filter label, .integration-assignee-filter label { width: 36px; }
+  .integration-status-filter :deep([data-slot="select-trigger"]), .integration-assignee-filter :deep([data-slot="select-trigger"]), .integration-project-filter :deep([data-slot="select-trigger"]) { min-height: 36px; width: 100%; }
+  .integration-status-filter, .integration-assignee-filter, .integration-project-filter { gap: 10px; }
+  .integration-status-filter label, .integration-assignee-filter label, .integration-project-filter label { width: 36px; }
 }
 @container (max-width: 620px) {
   .integration-entities, .integration-entities.has-priority-column, .integration-entities.has-updated-column, .integration-entities.has-priority-column.has-updated-column { grid-template-columns: minmax(0, 1fr); }

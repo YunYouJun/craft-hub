@@ -53,6 +53,7 @@ const integrationViewBlockSchema = z.object({
   requiresProject: z.boolean().optional(),
   statusFilter: z.enum(['active', 'all']).optional(),
   assigneeFilter: z.enum(['current-user', 'all']).optional(),
+  viewMode: z.enum(['list', 'board']).optional(),
   fields: z.array(z.object({
     id: z.string().regex(/^[a-z]\w*$/i).refine(value => !['constructor', 'prototype', '__proto__'].includes(value), 'Invalid field id'),
     label: z.string().min(1),
@@ -118,6 +119,8 @@ export const integrationContributionSchema = z.object({
         context.addIssue({ code: 'custom', message: 'Status filters require an entity list or search', path: ['views', viewIndex, 'blocks', blockIndex] })
       if (block.assigneeFilter && !['entity-list', 'entity-search'].includes(block.type))
         context.addIssue({ code: 'custom', message: 'Assignee filters require an entity list or search', path: ['views', viewIndex, 'blocks', blockIndex] })
+      if (block.viewMode && !['entity-list', 'entity-search'].includes(block.type))
+        context.addIssue({ code: 'custom', message: 'View mode requires an entity list or search', path: ['views', viewIndex, 'blocks', blockIndex] })
       if ((block.collapsible || block.requiresProject) && block.type !== 'action-form')
         context.addIssue({ code: 'custom', message: 'Form presentation options require an action form', path: ['views', viewIndex, 'blocks', blockIndex] })
       if (block.type === 'action-form' && !block.fields?.length)

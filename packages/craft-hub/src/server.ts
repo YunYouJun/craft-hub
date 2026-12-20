@@ -39,6 +39,7 @@ import { presentIntegrationAction } from './integration-presentation'
 import { IntegrationConfirmationRequiredError, IntegrationReviewChangedError } from './integrations'
 import { PluginInstallPlanChangedError } from './marketplace'
 import { marketplaceOverview } from './marketplace-model'
+import { PaseoDispatchError, paseoDispatchRequestSchema } from './paseo-dispatch'
 import { ProjectSpaceError } from './project-space'
 import { captureDueInstant, parseQuickCapture } from './quick-capture'
 import { CraftHubRuntime } from './runtime'
@@ -366,6 +367,35 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         if (parts.length === 3 && parts[2] === 'focus')
           return sendJson(response, 200, await runtime.workAssistant.focus(input))
         return sendJson(response, 404, { error: 'Unknown work assistance operation' })
+      }
+
+      if (url.pathname === '/api/paseo/status' || url.pathname === '/api/paseo/dispatch') {
+        const declaredOrigin = options.publicOrigin ?? runtime.accountProvider?.publicOrigin
+        const origin = declaredOrigin ? new URL(declaredOrigin).origin : `http://${request.headers.host}`
+        if ((!declaredOrigin && !addressesThisSocket(request.headers.host ?? '', request))
+          || request.headers['sec-fetch-site'] === 'cross-site'
+          || (request.headers.origin && request.headers.origin !== origin)
+          || (request.method !== 'GET' && request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json')) {
+          return sendJson(response, 403, { error: 'Paseo dispatch requires a same-origin JSON request' })
+        }
+        if (url.search)
+          return sendJson(response, 400, { error: 'Paseo endpoints accept no query parameters' })
+        if (url.pathname === '/api/paseo/status') {
+          if (request.method !== 'GET')
+            return sendJson(response, 405, { error: 'Method not allowed' })
+          return sendJson(response, 200, await runtime.paseoDispatch.status())
+        }
+        if (request.method !== 'POST')
+          return sendJson(response, 405, { error: 'Method not allowed' })
+        try {
+          const input = paseoDispatchRequestSchema.parse(await jsonBody(request, 64 * 1024))
+          return sendJson(response, 200, await runtime.paseoDispatch.dispatch(input))
+        }
+        catch (error) {
+          if (error instanceof PaseoDispatchError)
+            return sendJson(response, error.statusCode, { error: error.message, ...(error.code ? { code: error.code } : {}) })
+          throw error
+        }
       }
 
       if (url.pathname === '/api/work-item-projects') {

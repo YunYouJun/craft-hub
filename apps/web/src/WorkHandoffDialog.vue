@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IntegrationEntity, ProjectRecord, WorkItemProjectSnapshot, WorkItemProjectTarget } from 'craft-hub'
+import type { IntegrationEntity, PaseoDispatchResult, PaseoStatus, ProjectRecord, WorkItemProjectSnapshot, WorkItemProjectTarget } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
 import { workItemContainerKey, workItemSourceKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
@@ -8,6 +8,7 @@ import { copyText } from './clipboard'
 import { Button as UiButton } from './components/ui/button'
 import { DialogShell } from './components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from './components/ui/field'
+import { Input } from './components/ui/input'
 import { FormSelect } from './components/ui/select'
 import { Textarea } from './components/ui/textarea'
 import { Icon } from './icons'
@@ -33,6 +34,14 @@ const snapshot = ref<WorkItemProjectSnapshot>()
 const bindingLoading = ref(false)
 const saving = ref(false)
 const scope = ref<'item' | 'container'>('item')
+const paseoStatus = ref<PaseoStatus>()
+const paseoProfileId = ref('')
+const paseoWorkspaceMode = ref<'worktree' | 'local'>('worktree')
+const paseoBranchName = ref('')
+const dispatching = ref(false)
+const dispatchError = ref('')
+const dispatchResult = ref<PaseoDispatchResult>()
+const defaultProfileValue = '__craft_hub_default_profile__'
 let generation = 0
 const projects = computed(() => props.projects ?? store.projects)
 const projectOptions = computed(() => [
@@ -45,6 +54,23 @@ const scopeOptions = computed(() => [
 ])
 const project = computed(() => projects.value.find(project => project.id === projectId.value))
 const tools = computed(() => store.settings?.settings['workbench.home'].tools.filter(tool => tool.launch) ?? [])
+const paseoProfileOptions = computed(() => [
+  { value: defaultProfileValue, label: copy('使用 Paseo 默认配置', 'Use Paseo default') },
+  ...(paseoStatus.value?.profiles ?? []).map(profile => ({
+    value: profile.id,
+    label: `${profile.name} (${profile.model ? `${profile.provider}/${profile.model}` : profile.provider})`,
+  })),
+])
+const selectedPaseoProfile = computed(() => paseoStatus.value?.profiles.find(profile => profile.id === paseoProfileId.value))
+const paseoProfileSelection = computed({
+  get: () => paseoProfileId.value || defaultProfileValue,
+  set: (value: string) => { paseoProfileId.value = value === defaultProfileValue ? '' : value },
+})
+const paseoWorkspaceOptions = computed(() => [
+  { value: 'worktree', label: copy('隔离 Worktree 分支（推荐）', 'Isolated worktree branch (recommended)') },
+  { value: 'local', label: copy('本地工作区', 'Local workspace') },
+])
+const canDispatchToPaseo = computed(() => Boolean(paseoStatus.value?.available && project.value && project.value.trust === 'trusted' && !dispatching.value && text.value.trim()))
 const text = computed(() => workHandoffText({ locale: locale.value, project: project.value, work: props.work, objective: objective.value }))
 const sourceRef = computed(() => props.work?.item.sourceRef)
 const containerRef = computed(() => {
@@ -159,6 +185,63 @@ async function openTool(toolId: string, event: MouseEvent): Promise<void> {
   }
 }
 
+function defaultBranchForWork(work: { item: IntegrationEntity } | undefined): string {
+  if (!work)
+    return ''
+  const rawNumber = work.item.metadata?.number
+  if (typeof rawNumber === 'number' && Number.isInteger(rawNumber) && rawNumber > 0)
+    return `issue-${rawNumber}`
+  const slug = work.item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28)
+  return slug ? `task-${slug}` : ''
+}
+
+async function loadPaseoStatus(): Promise<void> {
+  const current = generation
+  try {
+    const result = await api.paseoStatus()
+    if (generation === current) {
+      paseoStatus.value = result
+      if (result.profiles.length && !result.profiles.some(profile => profile.id === paseoProfileId.value))
+        paseoProfileId.value = ''
+    }
+  }
+  catch {
+    if (generation === current)
+      paseoStatus.value = undefined
+  }
+}
+
+async function dispatchToPaseo(): Promise<void> {
+  if (!canDispatchToPaseo.value || !project.value)
+    return
+  const current = generation
+  dispatching.value = true
+  dispatchError.value = ''
+  dispatchResult.value = undefined
+  try {
+    const result = await api.dispatchToPaseo({
+      projectId: project.value.id,
+      confirmed: true,
+      prompt: text.value,
+      title: props.work?.item.title ?? project.value.name,
+      ...(paseoProfileId.value ? { profileId: paseoProfileId.value } : {}),
+      workspaceMode: paseoWorkspaceMode.value,
+      ...(paseoWorkspaceMode.value === 'worktree' && paseoBranchName.value.trim() ? { branchName: paseoBranchName.value.trim() } : {}),
+      openInDesktop: true,
+    })
+    if (generation === current)
+      dispatchResult.value = result
+  }
+  catch (caught) {
+    if (generation === current)
+      dispatchError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    if (generation === current)
+      dispatching.value = false
+  }
+}
+
 watch(() => [props.open, props.initialProjectId, props.work], () => {
   generation++
   if (!props.open)
@@ -173,7 +256,15 @@ watch(() => [props.open, props.initialProjectId, props.work], () => {
   bindingLoading.value = false
   saving.value = false
   scope.value = 'item'
+  paseoStatus.value = undefined
+  paseoProfileId.value = ''
+  paseoWorkspaceMode.value = 'worktree'
+  paseoBranchName.value = defaultBranchForWork(props.work)
+  dispatching.value = false
+  dispatchError.value = ''
+  dispatchResult.value = undefined
   void loadBinding()
+  void loadPaseoStatus()
 }, { immediate: true })
 watch(text, () => { copied.value = false })
 onUnmounted(() => { generation++ })
@@ -226,6 +317,41 @@ onUnmounted(() => { generation++ })
       </details>
       <p v-if="error" class="home-error" role="alert">{{ error }}</p>
       <p v-if="copied" class="home-hint" role="status">{{ copy('上下文已复制；在目标工具中粘贴后再开始执行。', 'Context copied. Paste it in the target tool before starting work.') }}</p>
+      <section v-if="paseoStatus?.available" class="handoff-paseo-section" :aria-labelledby="`${formId}-paseo`" data-testid="handoff-paseo-section">
+        <h3 :id="`${formId}-paseo`">{{ copy('直接派发到 Paseo', 'Dispatch to Paseo') }}</h3>
+        <div class="handoff-paseo-fields">
+          <Field :data-disabled="dispatching">
+            <FieldLabel :for="`${formId}-paseo-profile`">{{ copy('Agent Profile', 'Agent profile') }}</FieldLabel>
+            <FormSelect :id="`${formId}-paseo-profile`" v-model="paseoProfileSelection" :options="paseoProfileOptions" :disabled="dispatching" test-id="handoff-paseo-profile" />
+          </Field>
+          <Field :data-disabled="dispatching">
+            <FieldLabel :for="`${formId}-paseo-workspace`">{{ copy('工作区模式', 'Workspace mode') }}</FieldLabel>
+            <FormSelect :id="`${formId}-paseo-workspace`" :model-value="paseoWorkspaceMode" :options="paseoWorkspaceOptions" :disabled="dispatching" test-id="handoff-paseo-workspace" @update:model-value="value => paseoWorkspaceMode = value === 'local' ? 'local' : 'worktree'" />
+          </Field>
+          <Field v-if="paseoWorkspaceMode === 'worktree'" :data-disabled="dispatching" class="handoff-paseo-branch-field">
+            <FieldLabel :for="`${formId}-paseo-branch`">{{ copy('分支名（可选）', 'Branch name (optional)') }}</FieldLabel>
+            <Input :id="`${formId}-paseo-branch`" v-model="paseoBranchName" placeholder="craft-hub/issue-123" :disabled="dispatching" data-testid="handoff-paseo-branch" />
+          </Field>
+        </div>
+        <p v-if="selectedPaseoProfile?.notes" class="home-hint">{{ selectedPaseoProfile.notes }}</p>
+        <p v-if="!project" class="home-hint">{{ copy('请先在上方选择一个本机项目。', 'Select a local project above to dispatch directly.') }}</p>
+        <p v-else-if="project.trust !== 'trusted'" class="home-hint" role="note" data-testid="handoff-paseo-untrusted">
+          {{ copy(`项目「${project.name}」尚未信任，请先在项目页确认信任后再直接派发（仍可先复制上下文）。`, `Project “${project.name}” is untrusted. Trust it in Projects before dispatching directly (you can still copy context).`) }}
+        </p>
+        <div class="handoff-paseo-actions">
+          <UiButton variant="primary" size="compact" :disabled="!canDispatchToPaseo" data-testid="handoff-paseo-dispatch" @click="dispatchToPaseo">
+            <Icon v-if="dispatching" name="loading" />
+            {{ dispatching ? copy('正在派发…', 'Dispatching…') : copy('派发到 Paseo 并打开', 'Dispatch to Paseo & open') }}
+          </UiButton>
+        </div>
+        <p v-if="dispatchError" class="home-error" role="alert">{{ dispatchError }}</p>
+        <p v-if="dispatchResult" class="home-hint" role="status" data-testid="handoff-paseo-receipt">
+          {{ copy('已派发到 Paseo', 'Dispatched to Paseo') }}
+          <template v-if="dispatchResult.branchName"> · {{ dispatchResult.branchName }}</template>
+          <template v-if="dispatchResult.agentId"> · {{ dispatchResult.agentId }}</template>
+          <template v-if="!dispatchResult.openedInDesktop"> · {{ copy('（请在 Paseo Desktop 中打开）', '(open in Paseo Desktop)') }}</template>
+        </p>
+      </section>
       <section v-if="tools.length" class="handoff-tool-section" :aria-labelledby="`${formId}-tools`">
         <h3 :id="`${formId}-tools`">{{ copy('继续处理', 'Continue in a tool') }}</h3>
         <p class="home-hint">{{ copy('在目标工具中粘贴上下文。', 'Paste the context in your chosen tool.') }}</p>
@@ -265,6 +391,11 @@ onUnmounted(() => { generation++ })
 .handoff-preview-disclosure[open] summary .app-icon { transform: rotate(90deg); }
 .handoff-preview-disclosure summary:focus-visible, .handoff-tool-link:focus-visible { outline: var(--control-focus-width) solid var(--focus-ring); outline-offset: var(--control-focus-offset); border-radius: var(--control-radius); }
 .handoff-preview-disclosure[open] > [data-slot='field'] { margin-top: var(--space-3); }
+.handoff-paseo-section { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.handoff-paseo-section h3 { margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: var(--line-height-body); }
+.handoff-paseo-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.handoff-paseo-branch-field { grid-column: 1 / -1; }
+.handoff-paseo-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .handoff-tool-section { display: grid; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .handoff-tool-section h3 { margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: var(--line-height-body); }
 .home-handoff-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -276,7 +407,7 @@ onUnmounted(() => { generation++ })
 }
 .handoff-tool-link .app-icon { width: var(--select-arrow-size); height: var(--select-arrow-size); }
 @media (max-width: 760px) {
-  .handoff-project-fields { grid-template-columns: minmax(0, 1fr); }
+  .handoff-project-fields, .handoff-paseo-fields { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px), (pointer: coarse) {
   .handoff-preview-disclosure summary { min-height: var(--control-height-default); }

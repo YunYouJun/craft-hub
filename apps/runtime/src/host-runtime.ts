@@ -2,6 +2,7 @@ import type { YunleTodoHostAuth } from '@craft-hub/craft-hub-plugin-yunlefun-tod
 import type { CraftHubPlugin, DistributionConfig, HostExtensionManager, HostExtensionStatus, ProfileLease, WorkbenchCodexSetting } from 'craft-hub'
 import { dirname, resolve } from 'node:path'
 import codexConfigurationPlugin from '@craft-hub/craft-hub-plugin-codex'
+import { createGitHubProjectsPlugin } from '@craft-hub/craft-hub-plugin-github-projects'
 import { createYunlefunTodoPlugin } from '@craft-hub/craft-hub-plugin-yunlefun-todo'
 import { acquireProfileLease, CraftHubRuntime, getCraftHubConfigDir, loadCraftHubPlugins } from 'craft-hub'
 import xiaomiCloudManifest from '../../../packages/craft-hub-plugin-xiaomi-cloud/package.json' with { type: 'json' }
@@ -61,7 +62,7 @@ export function createBuiltinHostPlugins(options: { workstationDirectory: string
     return plugin
   })()
   return {
-    plugins: [codexConfigurationPlugin, workstation.plugin, createYunlefunTodoPlugin({ dataDir: options.dataDir, hostAuth: options.yunleTodoHostAuth })],
+    plugins: [codexConfigurationPlugin, workstation.plugin, createYunlefunTodoPlugin({ dataDir: options.dataDir, hostAuth: options.yunleTodoHostAuth }), createGitHubProjectsPlugin()],
     optionalPlugins: [
       { id: 'xiaomi-cloud', name: 'Xiaomi Cloud', version: xiaomiCloudManifest.version, load: loadXiaomiCloud, enabledByDefault: async () => false },
     ],

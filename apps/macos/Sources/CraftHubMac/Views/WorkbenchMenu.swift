@@ -14,6 +14,10 @@ struct WorkbenchMenu: View {
       show()
       model.selectSidebar(.builtin(.tasks))
     }
+    Button(text.copy("打开看板", "Open Board")) {
+      show()
+      model.selectSidebar(.builtin(.board))
+    }
     Button(text.commandPalette) { delegate.panels.showPalette() }
     Divider()
     Section(text.copy("今日重点", "Today’s Focus")) {

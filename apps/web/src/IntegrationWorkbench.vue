@@ -570,6 +570,8 @@ defineExpose({ refresh })
             :read-only="listReadOnly(block.id)"
             :filter-state="stateFor(block.id).filters"
             :items="entityPage(stateFor(block.id).result)!.items"
+            :collections="entityPage(stateFor(block.id).result)!.collections"
+            :default-view-mode="block.viewMode"
             :status-filter="block.statusFilter"
             :assignee-filter="block.assigneeFilter"
             :current-user="entityPage(stateFor(block.id).result)!.currentUser"
