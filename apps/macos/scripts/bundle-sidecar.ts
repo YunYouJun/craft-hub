@@ -19,7 +19,12 @@ export async function bundleSidecar(outDir: string): Promise<void> {
   await build({
     config: false,
     cwd: repositoryDir,
-    entry: { 'sidecar': 'apps/runtime/src/sidecar.ts', 'cli': 'packages/craft-hub/dist/cli.mjs', 'node-network-bootstrap': 'apps/runtime/src/node-network-bootstrap.ts' },
+    entry: {
+      'sidecar': 'apps/runtime/src/sidecar.ts',
+      'cli': 'packages/craft-hub/dist/cli.mjs',
+      'repositories': 'apps/runtime/src/repositories-cli.ts',
+      'node-network-bootstrap': 'apps/runtime/src/node-network-bootstrap.ts',
+    },
     outDir,
     format: 'esm',
     platform: 'node',

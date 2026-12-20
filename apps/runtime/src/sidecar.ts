@@ -19,6 +19,7 @@ import { createNativeNavigationService } from './native-navigation.ts'
 import { createProjectLaunchService } from './project-launch.ts'
 import { createSessionGuard, createSidecarRequestHandler } from './sidecar-host.ts'
 import { acquireSidecarProfileLease } from './sidecar-profile.ts'
+import { installWorkstationLauncher, WorkstationProjects, workstationProjects } from './workstation-projects.ts'
 import { takeConfigurationBackupKeys } from './workstation-runtime.ts'
 /* eslint-enable perfectionist/sort-imports */
 
@@ -55,8 +56,9 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
   const nativeChannel = process.env.CRAFT_HUB_NATIVE_HOST_CHANNEL === '1'
     ? new NativeHostChannel(process.stdin, process.stdout)
     : undefined
+  const workstationDirectory = fileURLToPath(new URL('../workstation-runtime', import.meta.url))
   const builtinPlugins = createBuiltinHostPlugins({
-    workstationDirectory: fileURLToPath(new URL('../workstation-runtime', import.meta.url)),
+    workstationDirectory,
     dataDir,
     configurationEnvironment,
     yunleTodoHostAuth: nativeChannel ? new NativeYunleAuthClient(nativeChannel) : undefined,
@@ -98,8 +100,16 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
     bundledControls.status,
     new Set(['workstation', ...builtinPlugins.plugins.map(plugin => plugin.id), ...builtinPlugins.optionalPlugins.map(plugin => plugin.id), runtime.distribution.id]),
   ))
+  const repositories = new WorkstationProjects(
+    id => runtime.projects.get(id),
+    workstationProjects(workstationDirectory),
+    () => installWorkstationLauncher(workstationDirectory),
+    () => runtime.projects.list(),
+  )
   const inspectActivity = async (): Promise<{ idle: boolean, reasons: string[] }> => {
     const reasons: string[] = []
+    if (repositories.busy)
+      reasons.push('workstation-projects')
     if (runtime.projectRunSummaries().some(summary => summary.running > 0))
       reasons.push('runs')
     if ((await runtime.agentTasks.list()).some(task => task.status === 'running'))
@@ -154,7 +164,7 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
     staticDir: fileURLToPath(new URL('../../web/dist', import.meta.url)),
     authorizeRequest: request => guard.authorize(request),
     handleHostRequest: async (request, response) => await activity.handle(request, response, guard) || await cloud?.handle(request, response, guard)
-      || await extensionHandler(request, response) || hostHandler(request, response),
+      || await repositories.handle(request, response, guard) || await extensionHandler(request, response) || hostHandler(request, response),
   })
   guard.setOrigin(server.url)
 

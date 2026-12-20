@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/YunYouJun/workstation.git",
-  "revision": "3eb0053288dc183c4e094b5e4b3ed4e486b89c53",
+  "revision": "c948dcd2442a3f60b752a0533fe51f4de70c27fb",
   "packageManager": "pnpm@11.21.0",
   "package": "@yunyoujun/workstation",
   "version": "0.1.0"

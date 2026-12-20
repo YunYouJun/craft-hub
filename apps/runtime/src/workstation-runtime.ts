@@ -1,6 +1,6 @@
 import type { CraftHubPlugin } from 'craft-hub'
 import { Buffer } from 'node:buffer'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -50,8 +50,11 @@ export function desktopWorkstation(options: {
   if (env.CRAFT_HUB_WORKSTATION_COMMAND)
     return installed()
   try {
-    resolveLocalExecutable('workstation', { homeDirectory: home, env })
-    return installed()
+    const executable = resolveLocalExecutable('workstation', { homeDirectory: home, env })
+    // A terminal link to this bundle still uses the managed backend and its selected Node.
+    const bundledCLI = join(options.directory, 'dist/cli.js')
+    if (!existsSync(bundledCLI) || realpathSync(executable.command) !== realpathSync(bundledCLI))
+      return installed()
   }
   catch { /* A fresh machine can use the signed application's own backend. */ }
   const bundled = readBundledWorkstation(options.directory)
