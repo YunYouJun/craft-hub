@@ -8,6 +8,7 @@ struct ProjectsView: View {
   @FocusState private var searchFocused: Bool
   let openProject: (String) -> Void
   let showWorkbench: () -> Void
+  @State private var repositoriesOpen = false
   @State private var choosingFolder = false
   @State private var receivingDrop = false
   private var text: L10n { L10n.text }
@@ -19,6 +20,9 @@ struct ProjectsView: View {
         Text("\(projects.projects.count)").foregroundStyle(.secondary)
         if projects.loading || projects.adding { ProgressView().controlSize(.small) }
         Spacer()
+        Button(text.copy("Git 仓库…", "Git Repositories…"), systemImage: "arrow.triangle.branch") {
+          repositoriesOpen = true
+        }
         Button(text.copy("完整工作台", "Full Workbench"), action: showWorkbench)
         Button(text.copy("添加项目…", "Add Projects…"), systemImage: "folder.badge.plus") { choosingFolder = true }
           .disabled(projects.adding).keyboardShortcut("o", modifiers: [.command, .shift])
@@ -71,6 +75,7 @@ struct ProjectsView: View {
         }.padding(.horizontal, NativePageLayout.horizontalInset).padding(.bottom)
       }
     }
+    .sheet(isPresented: $repositoriesOpen) { RepositoryBrowser(projects: projects) }
     .searchable(text: $projects.search, prompt: text.copy("按名称或路径搜索", "Search by name or path"))
     .searchFocused($searchFocused)
     .onChange(of: findRequest) { searchFocused = true }

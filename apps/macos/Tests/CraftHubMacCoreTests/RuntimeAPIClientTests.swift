@@ -283,3 +283,53 @@ private func response(_ request: URLRequest, _ json: String, status: Int = 200) 
   }
   await #expect(throws: (any Error).self) { try await client.requireIdleRuntime() }
 }
+
+@Test func workstationScanAndConfirmedPullUseSeparateRequests() async throws {
+  let client = try RuntimeAPIClient(connection: connection()) { request in
+    #expect(request.url?.path == "/api/native-host/repositories")
+    #expect(request.httpMethod == "POST")
+    let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+    if body["action"] as? String == "scan" {
+      #expect(body["root"] as? String == "/tmp/repos")
+      #expect(body["confirmed"] == nil)
+      return response(
+        request,
+        #"{"repositories":[{"path":"/tmp/repos/a","branch":"main","upstream":"origin/main","details":"clean"}]}"#)
+    }
+    #expect(body["confirmed"] as? Bool == true)
+    #expect(body["action"] as? String == "pull")
+    #expect(body["projectId"] as? String == "project")
+    #expect(body["upstream"] as? String == "origin/main")
+    return response(request, #"{"status":"updated"}"#)
+  }
+  let rows = try await client.repositories(root: "/tmp/repos")
+  let row = try #require(rows.first)
+  let result = try await client.pullRepository(row, projectID: "project")
+  #expect(result == "updated")
+}
+
+@Test func cleanupPreviewNeverAuthorizesMovingTheRepository() async throws {
+  let client = try RuntimeAPIClient(connection: connection()) { request in
+    #expect(request.url?.path == "/api/native-host/repositories")
+    let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+    #expect(body["path"] as? String == "/tmp/repos/a")
+    let move = body["action"] as? String == "cleanup-trash"
+    #expect(body["confirmed"] as? Bool == move)
+    #expect(body["acceptLocalData"] as? Bool == move)
+    if move {
+      #expect(body["review"] as? String == "checked")
+    } else {
+      #expect(body["action"] as? String == "cleanup-preview")
+      #expect(body["review"] == nil)
+    }
+    return response(
+      request,
+      #"{"path":"/tmp/repos/a","upstream":"origin/main","head":"sha","localCommits":0,"ignored":0,"historyObjects":1,"blockers":[],"review":"checked","moved":\#(move)}"#
+    )
+  }
+  let plan = try await client.repositoryCleanup(root: "/tmp/repos", path: "/tmp/repos/a")
+  #expect(plan.needsAcknowledgment && !plan.moved)
+  let result = try await client.repositoryCleanup(
+    root: "/tmp/repos", path: plan.path, review: plan.review, acceptLocalData: true)
+  #expect(result.moved)
+}

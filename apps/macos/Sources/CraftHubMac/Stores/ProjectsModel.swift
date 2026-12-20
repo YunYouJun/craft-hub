@@ -12,7 +12,7 @@ final class ProjectsModel {
   private(set) var loading = false
   private(set) var adding = false
   private(set) var error: String?
-  @ObservationIgnored private var client: RuntimeAPIClient?
+  @ObservationIgnored private(set) var client: RuntimeAPIClient?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var revision = 0
   @ObservationIgnored private var loadedRevision = -1

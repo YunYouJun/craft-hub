@@ -25,7 +25,7 @@ let package = Package(
         .product(name: "YunleAuthBrowser", package: "ylf"),
       ],
       resources: [
-        .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"),
+        .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"), .copy("Resources/RepositoryIcons"),
       ],
       swiftSettings: [.swiftLanguageMode(.v5)],
       linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),

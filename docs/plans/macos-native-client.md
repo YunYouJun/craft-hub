@@ -1,6 +1,18 @@
 # macOS 原生客户端目标
 
-2026-11-04 当前决定：[ADR 0014](../adr/0014-keep-electron-and-use-an-optional-resident-companion.md) 保持 Electron 主界面，复用 Augma 的原生常驻入口。下文全面原生化与独立主宿主计划保留为历史；不继续执行剩余页面迁移，也不删除原生候选、资料或草稿。
+当前以 [ADR 0017](../adr/0017-macos-native-primary-host-and-on-demand-runtime.md) 为准。macOS 使用 SwiftUI/AppKit 主宿主，文档空间、环境配置及插件工作台继续使用共享 Web 视图。
+
+## 待办与仓库管理
+
+侧栏、命令面板和菜单栏的「待办」直接打开云乐坊待办已有的全局集成视图。首页摘要和快速记录仍使用已有接口，不维护独立的待办列表实现。
+
+在「项目 → Git 仓库」按需启动应用内置的 Workstation。默认扫描 `~/repos`，也可选择其他目录。扫描只查看本地状态，落后数基于本地跟踪引用。添加项目不会自动授予信任。拉取前核对并信任项目，明确确认后由 Workstation 逐个检查并执行快进更新。
+
+如需从终端调用，可在同一窗口选择「安装命令行」，确认后创建指向应用内置 CLI 的 `~/.local/bin/workstation` 符号链接。不会覆盖现有文件或更改 PATH。终端需自行提供 Node.js，移动或删除应用会影响链接。
+
+## 历史记录
+
+2026-11-04 当时决定：[ADR 0014](../adr/0014-keep-electron-and-use-an-optional-resident-companion.md) 保持 Electron 主界面，复用 Augma 的原生常驻入口。下文全面原生化与独立主宿主计划保留为历史；不继续执行剩余页面迁移，也不删除原生候选、资料或草稿。
 
 日期：2026-10-22。状态：目标已提出；架构决定见 [ADR 0012](../adr/0012-make-a-macos-native-client-the-primary-desktop-host.md)，已接受工程实施。`apps/macos` 已有可运行原型，各平台正式发布的仍是 Electron。
 
