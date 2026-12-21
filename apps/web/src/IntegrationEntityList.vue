@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { AgentProgressSession, HandoffReceipt, IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
+import type { IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
-import { isActiveWorkItem, isPersonalWorkItem, workItemIdentityKey, workItemSourceKey, workItemSourceRefSchema } from 'craft-hub/work-items'
-import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
-import { api } from './api'
+import { isActiveWorkItem, isPersonalWorkItem, workItemIdentityKey, workItemSourceRefSchema } from 'craft-hub/work-items'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
+import WorkSession from './WorkSession.vue'
 import { Button as UiButton } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { FormSelect } from './components/ui/select'
@@ -40,82 +40,6 @@ const { t, locale } = useI18n()
 const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
 const handoffOpen = ref(false)
 const handoffWork = ref<{ source: HomeWorkSource, item: IntegrationEntity }>()
-const agentSessionsBySourceKey = ref(new Map<string, AgentProgressSession>())
-const handoffReceiptsBySourceKey = ref(new Map<string, HandoffReceipt>())
-
-async function loadAgentStatuses(): Promise<void> {
-  if (props.configurationActionId || props.readOnly || !handoffSource.value)
-    return
-  try {
-    const progress = await api.agentProgress()
-    const sessions = new Map<string, AgentProgressSession>()
-    for (const session of progress.sessions) {
-      const key = session.workItem?.sourceKey
-      if (key && !sessions.has(key))
-        sessions.set(key, session)
-    }
-    const receipts = new Map<string, HandoffReceipt>()
-    for (const receipt of progress.receipts) {
-      const key = receipt.workItem?.sourceKey
-      if (key && !receipts.has(key))
-        receipts.set(key, receipt)
-    }
-    agentSessionsBySourceKey.value = sessions
-    handoffReceiptsBySourceKey.value = receipts
-  }
-  catch { /* Status badges are optional enrichment. */ }
-}
-
-function itemAgentBadge(item: IntegrationEntity): { label: string, state: string, target: AgentProgressSession['harness'] | HandoffReceipt['target'], sessionId?: string } | undefined {
-  if (!workItemSourceRefSchema.safeParse(item.sourceRef).success || !item.sourceRef)
-    return undefined
-  const key = workItemSourceKey(item.sourceRef)
-  const session = agentSessionsBySourceKey.value.get(key)
-  if (session) {
-    const stateText = session.state === 'running'
-      ? copy('运行中', 'Running')
-      : session.state === 'waiting'
-        ? copy('待确认', 'Waiting')
-        : session.state === 'error'
-          ? copy('异常', 'Error')
-          : copy('空闲', 'Idle')
-    const harnessName = { paseo: 'Paseo', orca: 'Orca', codex: 'Codex', antigravity: 'Antigravity' }[session.harness]
-    return {
-      label: `${harnessName} · ${stateText}`,
-      state: session.state,
-      target: session.harness,
-      ...(session.canOpenSession ? { sessionId: session.id } : {}),
-    }
-  }
-  const receipt = handoffReceiptsBySourceKey.value.get(key)
-  if (receipt && receipt.mode === 'dispatch') {
-    return {
-      label: receipt.branchName ? `${copy('已派发', 'Dispatched')} · ${receipt.branchName}` : copy('已派发', 'Dispatched'),
-      state: 'dispatched',
-      target: receipt.target,
-      ...(receipt.sessionId ? { sessionId: receipt.sessionId } : {}),
-    }
-  }
-  return undefined
-}
-
-async function openItemAgent(item: IntegrationEntity): Promise<void> {
-  const badge = itemAgentBadge(item)
-  if (!badge)
-    return
-  try {
-    await api.openAgentTarget({ target: badge.target, ...(badge.sessionId ? { sessionId: badge.sessionId } : {}) })
-  }
-  catch { /* Keep card interactive without disturbing list state. */ }
-}
-
-onMounted(() => {
-  void loadAgentStatuses()
-})
-watch(handoffOpen, (open, wasOpen) => {
-  if (wasOpen && !open)
-    void loadAgentStatuses()
-})
 const handoffSource = computed<HomeWorkSource | undefined>(() => {
   const context = props.sourceContext
   if (!context || props.configurationActionId || props.readOnly)
@@ -614,9 +538,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
                 {{ item.metadata.repository }}<template v-if="item.metadata?.number">#{{ item.metadata.number }}</template>
               </span>
               <span v-if="entityPriority(item)" class="integration-priority-badge" :data-tone="entityPriority(item)!.tone ?? 'neutral'" :title="entityPriority(item)!.label">{{ entityPriority(item)!.label }}</span>
-              <button v-if="itemAgentBadge(item)" type="button" class="integration-agent-badge" :data-state="itemAgentBadge(item)!.state" :data-testid="`item-agent-badge`" @click.stop="openItemAgent(item)">
-                {{ itemAgentBadge(item)!.label }}
-              </button>
+              <WorkSession v-if="!readOnly && canPrepareHandoff(item)" :item="item" />
             </div>
             <component
               :is="selectable ? 'button' : item.url ? 'a' : 'div'"
@@ -708,9 +630,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
                   <span class="integration-entity-title">
                     <span v-if="item.metadata?.type" class="integration-type-badge" :data-type="String(item.metadata.type).toLowerCase()">{{ String(item.metadata.type).toUpperCase() }}</span>
                     <strong :title="item.title">{{ item.title }}</strong>
-                    <button v-if="!context && itemAgentBadge(item)" type="button" class="integration-agent-badge" :data-state="itemAgentBadge(item)!.state" @click.stop="openItemAgent(item)">
-                      {{ itemAgentBadge(item)!.label }}
-                    </button>
+                    <WorkSession v-if="!context && !readOnly && canPrepareHandoff(item)" :item="item" />
                     <span v-if="childCount" class="integration-child-count" :title="t('integrationChildCount', { count: String(childCount) })">{{ childCount }}</span>
                   </span>
                   <small v-if="context">{{ t('integrationParentContext') }}</small>
@@ -869,11 +789,6 @@ button.integration-entity-link { border: 0; background: transparent; text-align:
 .integration-board-card:hover { border-color: var(--border-strong); }
 .integration-board-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
 .integration-board-project-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--text-secondary); font-size: var(--font-size-micro); font-weight: 500; }
-.integration-agent-badge { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 0; border-radius: 999px; background: var(--surface-muted); color: var(--text-secondary); font: inherit; font-size: var(--font-size-micro); font-weight: 600; cursor: pointer; }
-.integration-agent-badge[data-state='running'] { background: var(--accent-soft); color: var(--accent); }
-.integration-agent-badge[data-state='waiting'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
-.integration-agent-badge[data-state='error'] { background: var(--danger-soft); color: var(--danger); }
-.integration-agent-badge:hover { text-decoration: underline; }
 .integration-board-repo { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--font-size-micro); font-variant-numeric: tabular-nums; }
 .integration-board-card-title { display: block; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--font-size-body); font-weight: 500; line-height: 1.4; text-align: start; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
 .integration-board-card-title:hover { color: var(--accent); }

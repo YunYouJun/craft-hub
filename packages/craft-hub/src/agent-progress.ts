@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { assertCommandWorkingDirectory } from './path-security'
 import { normalizeDomainPath, resolvePathDomain, resolveProjectDomain } from './personal-workbench'
+import { workItemSourceKey, workItemSourceRefSchema } from './work-items'
 
 const execute = promisify(execFile)
 const cliTimeoutMs = 4_000
@@ -109,19 +110,32 @@ export const handoffReceiptSchema = z.object({
   workItem: handoffWorkItemRefSchema.optional(),
 }).strict()
 
+const safeSessionIdSchema = z.string().trim().min(1).max(128).regex(
+  /^[A-Z0-9][\w.-]{0,127}$/i,
+  'Invalid session identifier',
+)
+
+const sessionTarget = z.object({ target: z.enum(['codex', 'paseo']), sessionId: safeSessionIdSchema }).strict()
+const linkSchema = sessionTarget.extend({ workItem: handoffWorkItemRefSchema.extend({ sourceKey: z.string().min(1).max(2048) }) })
+type SessionLink = z.infer<typeof linkSchema>
+
+/** Explicitly link a discovered session or clear a task's local link. */
+export const workSessionChangeSchema = z.object({
+  sourceRef: workItemSourceRefSchema,
+  title: z.string().trim().min(1).max(300),
+  session: sessionTarget.nullable(),
+}).strict()
+export type WorkSessionChange = z.infer<typeof workSessionChangeSchema>
+
 /** Combined snapshot of harness availability, live sessions, and recent handoff receipts. */
 export const agentProgressSnapshotSchema = z.object({
   version: z.literal(1),
   checkedAt: z.string().min(1).max(64),
   harnesses: z.array(agentHarnessStatusSchema),
   sessions: z.array(agentProgressSessionSchema),
+  links: z.array(linkSchema).optional(),
   receipts: z.array(handoffReceiptSchema),
 }).strict()
-
-const safeSessionIdSchema = z.string().trim().min(1).max(128).regex(
-  /^[A-Z0-9][\w.-]{0,127}$/i,
-  'Invalid session identifier',
-)
 
 /** Request to open a known local application, registered project, or specific session. */
 export const agentProgressOpenRequestSchema = z.object({
@@ -246,8 +260,20 @@ const defaultExecCommand: ExecCommandFn = async (command, args, options) => {
 
 const receiptsFileSchema = z.object({
   version: z.literal(1),
+  links: z.array(linkSchema).optional(),
   receipts: z.array(handoffReceiptSchema).max(maxReceipts),
 }).strict()
+
+function receiptLink(receipt: HandoffReceipt): SessionLink | undefined {
+  if (receipt.mode !== 'dispatch')
+    return
+  return linkSchema.safeParse({ target: receipt.target, sessionId: receipt.sessionId, workItem: receipt.workItem }).data
+}
+
+function replaceLink(links: SessionLink[], link: SessionLink): SessionLink[] {
+  return [link, ...links.filter(previous => previous.workItem.sourceKey !== link.workItem.sourceKey
+    && (previous.target !== link.target || previous.sessionId !== link.sessionId))]
+}
 
 function optionalString(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string')
@@ -482,10 +508,10 @@ export class AgentProgressService {
       return { version: 1, checkedAt, harnesses: unavailable, sessions: [], receipts: [] }
     }
 
-    const [projects, workDomains, receipts] = await Promise.all([
+    const [projects, workDomains, { receipts, links }] = await Promise.all([
       this.options.getProjects().catch(() => []),
       this.options.getWorkDomains().catch(() => undefined),
-      this.readReceipts(),
+      this.readHistory(),
     ])
 
     const [paseo, orca, codex, antigravity] = await Promise.allSettled([
@@ -524,23 +550,10 @@ export class AgentProgressService {
       }
     }
 
-    // Cross-reference persisted handoff receipts onto matching live sessions.
+    // A project, directory or branch may host several unrelated conversations.
     for (const session of sessions) {
-      if (session.workItem)
-        continue
-      const normalizedCwd = session.cwd ? normalizeDomainPath(session.cwd, this.homeDir) : undefined
-      const match = receipts.find((receipt) => {
-        if (receipt.target !== session.harness || !receipt.workItem)
-          return false
-        if (receipt.sessionId && receipt.sessionId === session.id)
-          return true
-        if (receipt.branchName && session.branch && receipt.branchName === session.branch)
-          return true
-        if (receipt.cwd && normalizedCwd && normalizeDomainPath(receipt.cwd, this.homeDir) === normalizedCwd && session.state === 'running')
-          return true
-        return false
-      })
-      if (match?.workItem)
+      const match = links.find(link => link.target === session.harness && link.sessionId === session.id)
+      if (match)
         session.workItem = match.workItem
     }
 
@@ -551,7 +564,7 @@ export class AgentProgressService {
       return (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '')
     })
 
-    return agentProgressSnapshotSchema.parse({ version: 1, checkedAt, harnesses, sessions, receipts })
+    return agentProgressSnapshotSchema.parse({ version: 1, checkedAt, harnesses, sessions, receipts, links })
   }
 
   /** Record a dispatch or launch receipt in the local OS data directory without storing prompts. */
@@ -587,9 +600,10 @@ export class AgentProgressService {
     })
 
     await this.enqueueWrite(async () => {
-      const existing = await this.readReceipts()
+      const { receipts: existing, links } = await this.readHistory()
+      const link = receiptLink(receipt)
       const next = [receipt, ...existing.filter(item => item.id !== receipt.id)].slice(0, maxReceipts)
-      await writeJsonAtomic(this.receiptsPath, { version: 1, receipts: next })
+      await writeJsonAtomic(this.receiptsPath, { version: 1, receipts: next, links: link ? replaceLink(links, link) : links })
     })
     return receipt
   }
@@ -870,6 +884,51 @@ export class AgentProgressService {
     }
   }
 
+  private readonly turnStates = new Map<string, { size: number, mtimeMs: number, state: AgentProgressState }>()
+
+  // Long turns can contain megabytes of tool output after task_started. Read backwards
+  // until a lifecycle event, retaining only the state and file metadata between polls.
+  private async codexTurnState(file: AgentProgressFileHandle, id: string, size: number, mtimeMs: number): Promise<AgentProgressState> {
+    const cached = this.turnStates.get(id)
+    if (cached?.size === size && cached.mtimeMs === mtimeMs)
+      return cached.state
+    const block = Buffer.alloc(Math.min(size, 256 * 1024))
+    let suffix = ''
+    const remember = (state: AgentProgressState): AgentProgressState => {
+      if (this.turnStates.size >= maxCodexRollouts * 2)
+        this.turnStates.clear()
+      this.turnStates.set(id, { size, mtimeMs, state })
+      return state
+    }
+    const limit = Math.max(0, size - 8 * 1024 * 1024)
+    for (let end = size; end > limit;) {
+      const start = Math.max(limit, end - block.length)
+      const { bytesRead } = await file.read(block, 0, end - start, start)
+      if (bytesRead !== end - start)
+        break
+      const lines = (block.toString('utf8', 0, bytesRead) + suffix).split('\n')
+      suffix = start ? lines.shift()!.slice(0, block.length) : ''
+      end = start
+      for (const line of lines.reverse()) {
+        if (!line.includes('event_msg') || !/task_started|task_complete|turn_aborted|turn_failed/.test(line))
+          continue
+        try {
+          const record = JSON.parse(line) as { type?: unknown, payload?: { type?: unknown } }
+          if (record.type !== 'event_msg')
+            continue
+          switch (record.payload?.type) {
+            case 'task_started': return remember('running')
+            case 'task_complete': return remember('completed')
+            case 'turn_aborted':
+            case 'turn_failed': return remember('error')
+          }
+        }
+        catch {}
+      }
+    }
+    return remember('idle')
+  }
+
   private async inspectCodexRollout(
     path: string,
     mtimeMs: number,
@@ -883,11 +942,8 @@ export class AgentProgressService {
       if (info.size <= 0)
         return undefined
       const headSize = Math.min(info.size, 64 * 1024)
-      const tailSize = Math.min(info.size, 256 * 1024)
       const head = Buffer.alloc(headSize)
-      const tail = Buffer.alloc(tailSize)
       await file.read(head, 0, headSize, 0)
-      await file.read(tail, 0, tailSize, Math.max(0, info.size - tailSize))
       const metadataLine = head.toString('utf8').split('\n').find(line => line.trim())
       if (!metadataLine)
         return undefined
@@ -909,24 +965,7 @@ export class AgentProgressService {
       const branch = optionalString(metadata.payload?.git?.branch, 256)
       const originator = optionalString(metadata.payload?.originator, 120)
 
-      let state: AgentProgressState = 'idle'
-      for (const line of tail.toString('utf8').split('\n')) {
-        if (!line.trim())
-          continue
-        try {
-          const record = JSON.parse(line) as { type?: unknown, payload?: { type?: unknown } }
-          if (record.type !== 'event_msg')
-            continue
-          if (record.payload?.type === 'task_started')
-            state = 'running'
-          else if (record.payload?.type === 'task_complete')
-            state = 'idle'
-          else if (record.payload?.type === 'turn_aborted' || record.payload?.type === 'turn_failed')
-            state = 'error'
-        }
-        catch {}
-      }
-
+      const state = await this.codexTurnState(file, id, info.size, mtimeMs)
       const folderLabel = cwd ? basename(cwd) : undefined
       const title = folderLabel && branch
         ? `${folderLabel} (${branch})`
@@ -1007,14 +1046,42 @@ export class AgentProgressService {
     }
   }
 
-  private async readReceipts(): Promise<HandoffReceipt[]> {
+  /** Persist exact session links independently of the bounded list of recent launches. */
+  async changeWorkSession(input: WorkSessionChange): Promise<void> {
+    if (this.options.hostEnvironment().kind !== 'local')
+      throw new AgentProgressError('Session links require a local host.', 403)
+    const { sourceRef, title, session } = workSessionChangeSchema.parse(input)
+    const sourceKey = workItemSourceKey(sourceRef)
+    if (session) {
+      const snapshot = await this.snapshot()
+      if (!snapshot.sessions.some(entry => entry.canOpenSession && entry.harness === session.target && entry.id === session.sessionId))
+        throw new AgentProgressError('Session unavailable. Refresh and try again.', 404)
+    }
+    await this.enqueueWrite(async () => {
+      const { receipts, links } = await this.readHistory()
+      if (session && links.some(link => link.target === session.target && link.sessionId === session.sessionId && link.workItem.sourceKey !== sourceKey))
+        throw new AgentProgressError('Session already linked to another item.', 400)
+      const next = session
+        ? replaceLink(links, linkSchema.parse({ ...session, workItem: { sourceKey, title, integrationId: sourceRef.instanceId } }))
+        : links.filter(link => link.workItem.sourceKey !== sourceKey)
+      await writeJsonAtomic(this.receiptsPath, { version: 1, receipts, links: next })
+    })
+  }
+
+  private async readHistory(): Promise<{ receipts: HandoffReceipt[], links: SessionLink[] }> {
     try {
       const content = await this.readFile(this.receiptsPath)
-      const parsed = receiptsFileSchema.parse(JSON.parse(content))
-      return parsed.receipts
+      const { receipts, links } = receiptsFileSchema.parse(JSON.parse(content))
+      // Import exact dispatches once. An explicitly empty list must survive a restart.
+      return { receipts, links: links ?? receipts.reduceRight<SessionLink[]>((all, receipt) => {
+        const link = receiptLink(receipt)
+        return link ? replaceLink(all, link) : all
+      }, []) }
     }
-    catch {
-      return []
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { receipts: [], links: [] }
+      throw new AgentProgressError('Unable to read local handoff history.', 502)
     }
   }
 

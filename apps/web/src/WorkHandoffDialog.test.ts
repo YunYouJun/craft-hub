@@ -74,6 +74,7 @@ describe('shared work handoff dialog', () => {
       copyText: vi.fn().mockResolvedValue(undefined),
       openWorkbenchTool: vi.fn().mockResolvedValue({ destination: 'application', application: 'orca', contextTransferred: false }),
     }
+    vi.spyOn(api, 'agentProgress').mockResolvedValue({ version: 1, checkedAt: 'now', harnesses: [], sessions: [], receipts: [] })
     vi.spyOn(api, 'workItemProjects').mockResolvedValue(snapshot())
     vi.spyOn(api, 'updateWorkItemProject').mockResolvedValue(snapshot([], 'b'.repeat(64)))
     vi.spyOn(api, 'removeWorkItemProject').mockResolvedValue(snapshot([], 'c'.repeat(64)))
@@ -130,6 +131,32 @@ describe('shared work handoff dialog', () => {
     button.click()
     await flushPromises()
   }
+
+  it('opens the exact linked session, keeps completion distinct from idle and unlinks locally', async () => {
+    const session = { target: 'paseo' as const, sessionId: 'session-1' }
+    vi.mocked(api.agentProgress).mockResolvedValue({
+      version: 1,
+      checkedAt: 'now',
+      harnesses: [],
+      receipts: [],
+      links: [{ ...session, workItem: { title: 'Review proposal', sourceKey: JSON.stringify(Object.values(sourceRef)) } }],
+      sessions: [{ id: session.sessionId, title: 'Review', harness: 'paseo', state: 'completed', canOpenSession: true, domain: 'personal' }],
+    })
+    const launch = vi.spyOn(api, 'openAgentTarget').mockResolvedValue({ ok: true, mode: 'session', ...session })
+    const update = vi.spyOn(api, 'changeWorkSession').mockResolvedValue({ ok: true })
+    await open()
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="item-agent-badge"]')!
+    expect(button.textContent).toContain('Completed')
+    button.click()
+    await flushPromises()
+    expect(launch).toHaveBeenCalledWith(session)
+    document.querySelectorAll('button').forEach((candidate) => {
+      if (candidate.textContent.trim() === 'Unlink')
+        candidate.click()
+    })
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith({ title: 'Review proposal', sourceRef, session: null })
+  })
 
   it('requires an explicit project choice and keeps complete context in a collapsed, labelled preview', async () => {
     await open()

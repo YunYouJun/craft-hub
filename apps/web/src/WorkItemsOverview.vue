@@ -12,6 +12,7 @@ import { useI18n } from './i18n'
 import { homeWorkGroups, homeWorkSources, matchesWorkbenchDomainView, resolveIntegrationDomain } from './personal-workbench'
 import { useWorkbenchStore } from './store'
 import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
+import WorkSession from './WorkSession.vue'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
 import WorkCollectionBrowser from './WorkCollectionBrowser.vue'
@@ -291,6 +292,7 @@ function coverageLabel(source: HomeWorkSource): string {
                         </span>
                         <Icon name="arrowRight" />
                       </button>
+                      <WorkSession v-if="item.sourceRef" :item="item" />
                       <UiButton variant="ghost" size="icon" class="home-icon-button" :aria-label="`${copy('准备交接', 'Prepare handoff')} ${item.title}`" @click="emit('prepareHandoff', { source, item })"><Icon name="copy" /></UiButton>
                     </div>
                   </template>
@@ -311,6 +313,7 @@ function coverageLabel(source: HomeWorkSource): string {
                       </span>
                       <Icon name="arrowRight" />
                     </button>
+                    <WorkSession v-if="item.sourceRef" :item="item" />
                     <UiButton variant="ghost" size="icon" class="home-icon-button" :aria-label="`${copy('准备交接', 'Prepare handoff')} ${item.title}`" @click="emit('prepareHandoff', { source, item })"><Icon name="copy" /></UiButton>
                   </div>
                 </div>

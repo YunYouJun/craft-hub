@@ -5,6 +5,7 @@ import Observation
 
 /// One window owns the pending work-item operation. Provider actions remain behind the runtime's trust boundary.
 @MainActor @Observable final class WorkItemQuickActionsModel {
+  let sessions = WorkSessionModel()
   let completion = WorkItemCompletionModel()
   enum Mode { case detail, status }
   struct Review: Identifiable {
@@ -69,6 +70,7 @@ import Observation
   func connect(_ client: RuntimeAPIClient?) {
     reset()
     self.client = client
+    sessions.connect(client)
     completion.connect(client)
   }
   private func reset() {

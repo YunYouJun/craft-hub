@@ -16,6 +16,8 @@ import { useI18n } from './i18n'
 import { workHandoffText } from './personal-workbench'
 import { useWorkbenchStore } from './store'
 
+import WorkSession from './WorkSession.vue'
+
 const props = defineProps<{ open: boolean, initialProjectId?: string, projects?: ProjectRecord[], work?: { source: HomeWorkSource, item: IntegrationEntity } }>()
 const emit = defineEmits<{ 'update:open': [open: boolean] }>()
 const store = useWorkbenchStore()
@@ -352,6 +354,7 @@ onUnmounted(() => { generation++ })
           <span v-if="work.item.statusLabel">{{ work.item.statusLabel }}</span>
         </p>
       </div>
+      <WorkSession v-if="work && sourceRef" :item="work.item" editable />
       <FieldGroup>
         <div class="handoff-project-fields">
           <Field :data-disabled="saving">

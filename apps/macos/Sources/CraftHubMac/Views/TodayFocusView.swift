@@ -98,6 +98,7 @@ struct TodayFocusView: View {
       }
     }
     .background(.background)
+    .task { await workItemActions.sessions.monitor() }
     .task(id: NativePreferences.shared.language) { await today.load() }
   }
 
@@ -293,6 +294,9 @@ struct TodayFocusView: View {
               Link(text.copy("打开原文", "Open Original"), destination: itemURL)
             }
             Button(text.copy("前往来源", "Open Source")) { navigate(item.path) }.buttonStyle(.borderless)
+            if let source = item.actionTarget?.item.sourceRef {
+              WorkSessionView(model: workItemActions.sessions, source: source)
+            }
             if let target = item.actionTarget, !target.isCloudTodo {
               WorkItemQuickActions(target: target, model: workItemActions)
             }

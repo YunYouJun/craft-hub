@@ -13,3 +13,9 @@ Shared project lists appear under **Shared ·** in the source browser. Filter by
 Open task details on macOS and choose **Link Project and Prepare Agent Handoff**. The existing handoff dialog saves a machine-local list default or a single task override. Review the project and context before choosing a tool. Linking a project does not grant trust, launch an agent or update the cloud task.
 
 Refresh checks the current membership and revision before reusing an in-memory snapshot. Unavailable shared lists are omitted and coverage is marked partial.
+
+## Agent sessions
+
+Use **Link Agent Session** in native task details or select an existing session in the handoff dialog. A successful Paseo dispatch with a session ID also links the task. Opening an app or working on the same branch does not identify a conversation. Each task has one current link, scoped to the source installation, account, list, kind and item. Unlinking keeps the original conversation and handoff history.
+
+The task list refreshes session progress every 15 seconds while active. Click a Codex or Paseo status to return to that conversation. A completed turn does not complete the cloud task. When a session leaves the live discovery window its state becomes unknown, and the saved session ID remains available for reopening.

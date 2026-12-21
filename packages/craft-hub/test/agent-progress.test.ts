@@ -42,7 +42,7 @@ describe('agent progress service', () => {
       },
     })
     const codexEvent = JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } })
-    const codexPayload = Buffer.from(`${codexLine}\n${JSON.stringify({ type: 'user_message', text: 'SECRET_PROMPT_DO_NOT_LEAK' })}\n${codexEvent}\n`, 'utf8')
+    const codexPayload = Buffer.from(`${codexLine}\n${JSON.stringify({ type: 'user_message', text: 'SECRET_PROMPT_DO_NOT_LEAK' })}\n${codexEvent}\n${'x'.repeat(310_000)}\n`, 'utf8')
 
     const execCommand = vi.fn(async (command: string, args: string[]) => {
       if (command.includes('paseo') && args[0] === 'ls') {
@@ -147,6 +147,42 @@ describe('agent progress service', () => {
     const agySessions = snapshot.sessions.filter(s => s.harness === 'antigravity')
     expect(agySessions).toHaveLength(1)
     expect(agySessions[0]).toMatchObject({ title: 'Plan domain views', state: 'running', canOpenSession: false })
+  })
+
+  it('retains explicit session links through restart and receipt eviction without guessing from a shared branch', async () => {
+    const sourceRef = { providerId: 'tasks', instanceId: 'tasks', accountId: 'alice', containerId: 'shared:list', kind: 'task', itemId: '1' }
+    const workItem = { title: 'Test', sourceKey: JSON.stringify(Object.values(sourceRef)) }
+    const session = { target: 'paseo' as const, sessionId: 'first' }
+    const rows = ['first', 'second'].map(id => ({ id, branch: 'main', cwd: '/project', status: 'running' }))
+    const create = (local = true) => new AgentProgressService({
+      dataDir,
+      getProjects: async () => [],
+      getProject: async () => projects[0]!,
+      getWorkDomains: async () => undefined,
+      hostEnvironment: () => local ? localHost : { ...localHost, kind: 'hosted' },
+      platform: 'darwin',
+      exists: () => false,
+      readDir: async () => [],
+      execCommand: async (_, args) => ({ stdout: args[0] === 'ls' ? JSON.stringify(rows) : '[]', stderr: '' }),
+    })
+    const service = create()
+    const change = { sourceRef, title: 'Test', session }
+    await expect(create(false).changeWorkSession(change)).rejects.toThrow()
+    await expect(service.changeWorkSession({ ...change, session: { ...session, sessionId: 'missing' } })).rejects.toThrow()
+    await service.recordReceipt({ target: 'paseo', mode: 'open', cwd: '/project', branchName: 'main', workItem, contextTransferred: false })
+    expect((await service.snapshot()).sessions.every(entry => !entry.workItem)).toBe(true)
+    await service.changeWorkSession(change)
+    await expect(service.changeWorkSession({ ...change, sourceRef: { ...sourceRef, accountId: 'other' } })).rejects.toThrow()
+    const restored = await create().snapshot()
+    expect(restored.sessions.find(entry => entry.id === 'first')?.workItem).toMatchObject(workItem)
+    expect(restored.sessions.find(entry => entry.id === 'second')?.workItem).toBeUndefined()
+    await service.recordReceipt({ target: 'paseo', mode: 'dispatch', workItem, sessionId: 'second', contextTransferred: true })
+    for (let i = 0; i < 100; i++)
+      await service.recordReceipt({ target: 'codex', mode: 'open', contextTransferred: false })
+    rows.length = 0
+    expect((await create().snapshot()).links).toMatchObject([{ sessionId: 'second', workItem }])
+    await service.changeWorkSession({ ...change, session: null })
+    expect((await create().snapshot()).links).toEqual([])
   })
 
   it('parses reachable Orca agents and guards launch validation and non-local hosts', async () => {

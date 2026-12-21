@@ -361,6 +361,9 @@ struct WorkItemRowView: View {
 
   private var actions: some View {
     HStack(spacing: 8) {
+      if let source = item.actionTarget?.item.sourceRef {
+        WorkSessionView(model: workItemActions.sessions, source: source)
+      }
       if let target = item.actionTarget, !target.isCloudTodo {
         WorkItemQuickActions(target: target, model: workItemActions)
       }

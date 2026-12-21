@@ -16,7 +16,7 @@ import { z, ZodError } from 'zod'
 import { handleAccountRequest } from './accounts'
 import { AgentConnectionService } from './agent-connection'
 import { handleAgentConnectionRequest } from './agent-connection-http'
-import { AgentProgressError, agentProgressOpenRequestSchema, recordHandoffReceiptRequestSchema } from './agent-progress'
+import { AgentProgressError, agentProgressOpenRequestSchema, recordHandoffReceiptRequestSchema, workSessionChangeSchema } from './agent-progress'
 import { applicationRevealRequestSchema } from './application-maintenance'
 import { CommandInputValidationError } from './command-inputs'
 import { CommandReviewError } from './command-review'
@@ -393,7 +393,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         return sendJson(response, 404, { error: 'Unknown work assistance operation' })
       }
 
-      if (url.pathname === '/api/agent-progress' || url.pathname === '/api/agent-progress/open' || url.pathname === '/api/agent-progress/receipts') {
+      if (url.pathname === '/api/agent-progress' || url.pathname === '/api/agent-progress/open' || url.pathname === '/api/agent-progress/receipts' || url.pathname === '/api/agent-progress/links') {
         const declaredOrigin = options.publicOrigin ?? runtime.accountProvider?.publicOrigin
         const origin = declaredOrigin ? new URL(declaredOrigin).origin : `http://${request.headers.host}`
         if ((!declaredOrigin && !addressesThisSocket(request.headers.host ?? '', request))
@@ -412,6 +412,10 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         if (request.method !== 'POST')
           return sendJson(response, 405, { error: 'Method not allowed' })
         try {
+          if (url.pathname === '/api/agent-progress/links') {
+            await runtime.agentProgress.changeWorkSession(workSessionChangeSchema.parse(await jsonBody(request, 32 * 1024)))
+            return sendJson(response, 200, { ok: true })
+          }
           if (url.pathname === '/api/agent-progress/open') {
             const input = agentProgressOpenRequestSchema.parse(await jsonBody(request, 16 * 1024))
             return sendJson(response, 200, await runtime.agentProgress.open(input))

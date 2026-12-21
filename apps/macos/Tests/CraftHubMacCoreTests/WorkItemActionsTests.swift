@@ -53,3 +53,17 @@ import Testing
   #expect(merged.status == "done" && merged.statusLabel == nil && merged.statusCategory == nil && !merged.active)
   #expect(original.refersToSameWorkItem(as: receipt))
 }
+
+@Test func sessionLinksUseTheCompleteWorkIdentityEvenAfterSessionsLeaveTheLiveWindow() throws {
+  let source = WorkItemSourceReference(
+    providerId: "todo", instanceId: "main", accountId: "me", containerId: "shared:a", kind: "task", itemId: "42")
+  let other = WorkItemSourceReference(
+    providerId: "todo", instanceId: "main", accountId: "other", containerId: "shared:a", kind: "task", itemId: "42")
+  let key = #"["todo","main","me","shared:a","task","42"]"#
+  let data = try JSONSerialization.data(withJSONObject: [
+    "sessions": [], "links": [["workItem": ["sourceKey": key], "target": "codex", "sessionId": "exact"]],
+  ])
+  let snapshot = try JSONDecoder().decode(WorkSessions.self, from: data)
+  #expect(snapshot.linked(to: source)?.sessionId == "exact")
+  #expect(snapshot.linked(to: other) == nil)
+}

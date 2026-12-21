@@ -35,6 +35,9 @@ struct WorkItemQuickActionsSheet: View {
           if model.mode == .detail, let item = model.item {
             VStack(alignment: .leading, spacing: 14) {
               WorkItemDetailView(item: item, loading: model.loading).frame(maxWidth: .infinity, alignment: .leading)
+              if !model.stale, !model.loading, let source = item.sourceRef {
+                WorkSessionView(model: model.sessions, source: source, title: item.title)
+              }
               if !model.stale, !model.loading, model.target?.isCloudTodo == true, let source = item.sourceRef,
                 let handoff = model.handoff
               {
