@@ -488,6 +488,19 @@ it('checks shared membership before writes, scopes identities, refreshes members
   expect(await work.list(context, {})).toMatchObject({ coverage: 'complete', items: [page.items[0]] })
 })
 
+it('refreshes shared permissions when an upgrade adds isAdmin without changing list revisions', async () => {
+  const { login, provider, remote, serverPage, context } = fixture()
+  await login()
+  const work = provider.workItems!
+  const list = { id: listId, title: 'Team', membershipInstanceId: 'member', listRevision: '1' }
+  for (const [isAdmin, canDelete] of [[undefined, undefined], [false, true], [true, true]] as const) {
+    const header = { ...list, isAdmin }
+    remote.mockResolvedValueOnce(serverPage('1')).mockResolvedValueOnce(Response.json({ lists: [header] })).mockResolvedValueOnce(Response.json({ list: header, members: [], tasks: [{ ...task, canDelete }] }))
+    expect((await work.list(context, {})).items[0]?.metadata?.canDelete).toBe(canDelete ?? false)
+  }
+  expect(remote.mock.calls.filter(([url]) => String(url).endsWith('/snapshot'))).toHaveLength(3)
+})
+
 it('checks fresh permissions, membership and versions when writing a shared task', async () => {
   const { login, provider, remote, context } = fixture()
   await login()

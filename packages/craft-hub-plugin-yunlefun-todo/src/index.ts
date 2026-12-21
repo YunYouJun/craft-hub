@@ -590,7 +590,9 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         const header = lists[index++]!
         const cached = previous.get(header.id)
         try {
-          const snapshot = cached?.list.listRevision === header.listRevision && cached.list.membershipInstanceId === header.membershipInstanceId
+          const snapshot = cached?.list.listRevision === header.listRevision
+            && cached.list.membershipInstanceId === header.membershipInstanceId
+            && cached.list.isAdmin === header.isAdmin
             ? cached
             : await client.snapshot(token, header.id)
           if (snapshot.list.membershipInstanceId !== header.membershipInstanceId)

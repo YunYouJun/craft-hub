@@ -18,7 +18,7 @@ const record = z.union([
 ])
 export type TodoRecord = z.infer<typeof record>
 export type ActiveTask = Extract<TodoRecord, { kind: 'task' }>
-const sharedList = z.object({ id: recordId, title: z.string().min(1), listRevision: z.string(), membershipInstanceId: z.string() })
+const sharedList = z.object({ id: recordId, title: z.string().min(1), listRevision: z.string(), isAdmin: z.boolean().optional(), membershipInstanceId: z.string() })
 const sharedTask = z.object({
   canDelete: z.boolean().optional(),
   ...recordBase,
