@@ -19,14 +19,16 @@ const record = z.union([
 export type TodoRecord = z.infer<typeof record>
 export type ActiveTask = Extract<TodoRecord, { kind: 'task' }>
 const sharedList = z.object({ id: recordId, title: z.string().min(1), listRevision: z.string(), membershipInstanceId: z.string() })
+const sharedTask = z.object({
+  canDelete: z.boolean().optional(),
+  ...recordBase,
+  deletedAt: z.string().nullable(),
+  value: taskValue.extend({ assigneeUid: z.string().nullish(), tags: z.array(z.string()).optional() }).nullable(),
+})
 const sharedSnapshot = z.object({
   list: sharedList,
   members: z.array(z.object({ uid: z.string(), displayName: z.string() })),
-  tasks: z.array(z.object({
-    ...recordBase,
-    deletedAt: z.string().nullable(),
-    value: taskValue.extend({ assigneeUid: z.string().nullish(), tags: z.array(z.string()).optional() }).nullable(),
-  })),
+  tasks: z.array(sharedTask),
 })
 export type SharedSnapshot = z.infer<typeof sharedSnapshot>
 const page = z.object({ records: z.array(record), cursor: z.string().regex(/^\d{1,19}$/), hasMore: z.boolean() })
@@ -47,7 +49,7 @@ export interface TodoMutation {
   id: string
   kind: 'task'
   version: number
-  value: ActiveTask['value']
+  value: ActiveTask['value'] | null
 }
 
 interface TodoClient {
@@ -60,6 +62,7 @@ interface TodoClient {
   pull: (access: string, cursor: string) => Promise<z.infer<typeof page>>
   sharedLists: (access: string) => Promise<{ lists: SharedSnapshot['list'][] }>
   snapshot: (access: string, id: string) => Promise<SharedSnapshot>
+  mutateShared: (access: string, listId: string, membershipInstanceId: string, mutation: TodoMutation) => Promise<z.infer<typeof sharedTask>>
   mutate: (access: string, mutation: TodoMutation) => Promise<TodoRecord>
 }
 
@@ -118,6 +121,17 @@ export function createTodoClient(fetcher: typeof fetch): TodoClient {
       if (result.list.id !== id)
         throw new TodoRequestError(502)
       return result
+    },
+    async mutateShared(access, listId, membershipInstanceId, mutation) {
+      const url = new URL(`/v1/shared-lists/${recordId.parse(listId)}/mutations`, todoOrigin)
+      const result = await request(url, z.object({ task: sharedTask }), { Authorization: `Bearer ${access}` }, {
+        membershipInstanceId,
+        mutationId: mutation.mutationId,
+        taskId: mutation.id,
+        expectedVersion: mutation.version,
+        value: mutation.value,
+      })
+      return result.task
     },
     async mutate(access: string, mutation: TodoMutation) {
       return (await request(new URL('/v1/todos/mutations', todoOrigin), z.object({ record }), { Authorization: `Bearer ${access}` }, { ...mutation })).record

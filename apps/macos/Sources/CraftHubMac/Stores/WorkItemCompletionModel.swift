@@ -5,6 +5,17 @@ import Observation
 
 extension WorkItemActionTarget {
   var isCloudTodo: Bool { item.sourceRef?.providerId == "yunlefun-todo" }
+  var canEditSharedTodo: Bool {
+    isCloudTodo && !readOnly && item.archived != true && item.sourceRef?.containerId.hasPrefix("shared:") == true
+      && item.metadata?["membershipInstanceId"] != nil && item.metadata?["todoVersion"] != nil
+      && item.statusUpdateAvailable == true
+  }
+  var canDeleteCloudTodo: Bool {
+    if canEditSharedTodo { return item.metadata?["canDelete"] == .bool(true) }
+    return isCloudTodo && !readOnly && item.archived != true
+      && item.sourceRef?.containerId.hasPrefix("shared:") == false
+      && item.statusUpdateAvailable == true && item.metadata?["todoVersion"] != nil
+  }
   var personalCompletion: Bool {
     item.sourceRef?.kind == "todo" && item.metadata?["personalCompletion"] == .bool(true)
   }
@@ -70,12 +81,29 @@ extension WorkItemActionTarget {
     await update(target, undoing: false)
   }
 
+  @ObservationIgnored var refreshAfterChange: (() async -> Void)?
+
+  func renameTask(_ target: WorkItemActionTarget, title: String) async {
+    let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard target.canEditSharedTodo, !name.isEmpty, name != target.item.title else { return }
+    await update(target, undoing: false, newTitle: name)
+  }
+
+  func deleteTask(_ target: WorkItemActionTarget) async {
+    guard target.canDeleteCloudTodo else { return }
+    await update(target, undoing: false, deleting: true)
+  }
+
   func undo() async {
     guard let notice, notice.target.isCloudTodo else { return }
     await update(notice.target.replacingItem(notice.receipt), undoing: true)
   }
 
-  private func update(_ target: WorkItemActionTarget, undoing: Bool) async {
+  private func update(_ target: WorkItemActionTarget, undoing: Bool, deleting: Bool = false, newTitle: String? = nil)
+    async
+  {
+    let operation =
+      deleting ? "work-items.delete" : (newTitle == nil ? "work-items.update-status" : "work-items.rename")
     guard let client, !pending, canStart(), !target.readOnly, target.showsCompletion,
       let ref = target.item.sourceRef, let previousStatus = target.item.status,
       !previousStatus.isEmpty, !undoing || notice != nil
@@ -96,7 +124,7 @@ extension WorkItemActionTarget {
     do {
       let catalog = try await client.nativeIntegrations()
       try check(token, epoch)
-      let actions = try resolve(catalog, integration: target.integrationId)
+      let actions = try resolve(catalog, integration: target.integrationId, operation: operation)
       let connection = try await client.integrationPresentation(
         integration: target.integrationId, action: actions.connection, project: target.projectId,
         input: target.connectionInput,
@@ -112,11 +140,15 @@ extension WorkItemActionTarget {
       // Re-read declarations after account verification; providers with workflow transitions never use this shortcut.
       let current = try await client.nativeIntegrations()
       try check(token, epoch)
-      guard try resolve(current, integration: target.integrationId) == actions else {
+      guard try resolve(current, integration: target.integrationId, operation: operation) == actions else {
         throw CompletionFailure.unavailable
       }
       var input = target.item.workItemInput
-      input["statusCategory"] = .string(undoing ? "open" : "done")
+      if let newTitle {
+        input["newTitle"] = .string(newTitle)
+      } else if !deleting {
+        input["statusCategory"] = .string(undoing ? "open" : "done")
+      }
       input["currentStatus"] = .string(previousStatus)
       input["title"] = .string(target.item.title)
       input["locale"] = .string(L10n.text.chinese ? "zh-CN" : "en")
@@ -125,10 +157,24 @@ extension WorkItemActionTarget {
       let result = try await client.integrationPresentation(
         integration: target.integrationId, action: actions.update, project: target.projectId,
         input: input, confirmed: true,
-        reviewedAction: ["operation": "work-items.update-status", "effect": "remote-write"])
+        reviewedAction: ["operation": operation, "effect": "remote-write"])
       try check(token, epoch)
       guard result.kind == "entity", let receipt = result.entity, receipt.sourceRef == ref,
-        target.item.refersToSameWorkItem(as: receipt),
+        target.item.refersToSameWorkItem(as: receipt)
+      else { throw RuntimeAPIError.invalidResponse }
+      if let newTitle {
+        guard receipt.title == newTitle, receipt.status == previousStatus else { throw RuntimeAPIError.invalidResponse }
+        notice = nil
+        await refreshAfterChange?()
+        return
+      }
+      if deleting {
+        guard receipt.archived == true, receipt.status == "deleted" else { throw RuntimeAPIError.invalidResponse }
+        notice = nil
+        await refreshAfterChange?()
+        return
+      }
+      guard
         undoing
           ? receipt.status == original.item.status && receipt.active
           : !receipt.active
@@ -169,14 +215,14 @@ extension WorkItemActionTarget {
     let connection: String
     let update: String
   }
-  private func resolve(_ catalog: NativeIntegrationCatalog, integration: String) throws -> Actions {
+  private func resolve(_ catalog: NativeIntegrationCatalog, integration: String, operation: String) throws -> Actions {
     guard let contribution = catalog.integrations.first(where: { $0.id == integration }),
       !contribution.actions.contains(where: { $0.operation == "work-items.transitions" }),
       let connection = contribution.actions.first(where: {
         $0.operation == "connection.status" && $0.effect == "remote-read" && $0.effectiveConfirmation == "never"
       }),
       let update = contribution.actions.first(where: {
-        $0.operation == "work-items.update-status" && $0.effect == "remote-write"
+        $0.operation == operation && $0.effect == "remote-write"
           && $0.effectiveConfirmation == "always"
       })
     else { throw CompletionFailure.unavailable }
@@ -193,7 +239,7 @@ extension WorkItemActionTarget {
         L10n.text.copy("来源账号已变化，请刷新后重试。", "The source account changed. Refresh before continuing.")
       case .unavailable:
         L10n.text.copy(
-          "当前无法快捷完成，请刷新待办来源。", "Quick completion is unavailable. Refresh the task source.")
+          "当前无法执行此操作，请刷新待办来源。", "This action is unavailable. Refresh the task source.")
       }
     }
   }

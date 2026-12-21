@@ -528,7 +528,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     return copy(context, '收件箱', 'Inbox')
   }
 
-  function entity(context: IntegrationProviderContext, record: ActiveTask, shared?: SharedSnapshot): IntegrationEntity {
+  function entity(context: IntegrationProviderContext, record: ActiveTask & { canDelete?: boolean }, shared?: SharedSnapshot): IntegrationEntity {
     const { value } = record
     const accountId = currentAccount()!.uid
     const containerId = shared ? `shared:${shared.list.id}` : value.listId ?? inbox
@@ -557,10 +557,15 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       status: value.status,
       statusCategory: value.status === 'completed' ? 'done' : value.status === 'inProgress' ? 'active' : 'open',
       statusLabel: copy(context, zhStatus, enStatus),
-      statusUpdateAvailable: !shared,
+      statusUpdateAvailable: true,
       updatedAt: record.updatedAt,
       important,
-      metadata: { listTitle, todoVersion: record.version, updatedAt: record.updatedAt },
+      metadata: {
+        listTitle,
+        todoVersion: record.version,
+        updatedAt: record.updatedAt,
+        ...(shared && { membershipInstanceId: shared.list.membershipInstanceId, canDelete: record.canDelete === true }),
+      },
       ...(important && { priority: { label: copy(context, '重要', 'Important'), tone: 'warning' } }),
       description: body?.contentType.toLowerCase() === 'text' ? body.content : listTitle,
       ...(due && { dueDate: { ...due, precision: 'date' } }),
@@ -663,7 +668,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     return task
   }
 
-  async function mutate(context: IntegrationProviderContext, mutation: TodoMutation): Promise<IntegrationEntity> {
+  async function mutate(context: IntegrationProviderContext, mutation: TodoMutation & { value: ActiveTask['value'] }): Promise<IntegrationEntity> {
     const result = await authorized(token => client.mutate(token, mutation))
     if (result.kind !== 'task' || result.id !== mutation.id || !result.value || result.value.status !== mutation.value.status)
       throw new TodoRequestError(502)
@@ -690,11 +695,76 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     } })
   }
 
+  async function changeShared(
+    context: IntegrationProviderContext,
+    input: Record<string, unknown>,
+    operation: 'rename' | 'delete' | 'status',
+    status?: ActiveTask['value']['status'],
+  ): Promise<IntegrationEntity> {
+    const ref = sourceRef.parse(input.sourceRef)
+    const listId = recordId.safeParse(ref.containerId.slice(7)).data
+    if (!context.confirmed || !ref.containerId.startsWith('shared:') || !listId || ref.accountId !== currentAccount()?.uid
+      || ref.instanceId !== (context.integrationId ?? id) || !input.membershipInstanceId) {
+      throw new Error(changed)
+    }
+    const snapshot = await authorized(token => client.snapshot(token, listId))
+    const task = snapshot.tasks.find(row => row.id === ref.itemId)
+    const undo = operation === 'status' && status !== 'completed' && input.currentStatus === undefined
+    const expected = undo && typeof input.todoVersion === 'number' ? input.todoVersion + 1 : input.todoVersion
+    if (!task?.value || task.deletedAt || task.version !== expected || snapshot.list.membershipInstanceId !== input.membershipInstanceId
+      || (operation !== 'status' && input.title !== task.value.title)
+      || (operation === 'delete' && task.canDelete !== true)
+      || (operation === 'status' && (!status || (task.value.status === 'completed') === (status === 'completed')
+        || (input.currentStatus !== undefined && input.currentStatus !== task.value.status)))) {
+      throw new Error(changed)
+    }
+
+    const title = operation === 'rename' ? captureInput.shape.title.parse(input.newTitle) : task.value.title
+    const value = operation === 'delete' ? null : { ...task.value, title, status: status ?? task.value.status }
+    const result = await authorized(token => client.mutateShared(token, listId, snapshot.list.membershipInstanceId, {
+      id: task.id,
+      version: task.version,
+      mutationId: randomUUID(),
+      kind: 'task',
+      value,
+    }))
+    snapshots.delete(listId)
+    if (result.id !== task.id || result.version <= task.version)
+      throw new TodoRequestError(502)
+    if (!value) {
+      if (!result.deletedAt || result.value !== null)
+        throw new TodoRequestError(502)
+      const before = entity(context, { ...task, kind: 'task', value: task.value, deletedAt: null }, snapshot)
+      return { ...before, archived: true, status: 'deleted', statusUpdateAvailable: false, metadata: { todoVersion: result.version } }
+    }
+    if (result.deletedAt || result.value?.title !== title || result.value.status !== value.status)
+      throw new TodoRequestError(502)
+    return entity(context, { ...result, kind: 'task', value: result.value, deletedAt: null, canDelete: task.canDelete }, snapshot)
+  }
+
+  async function deleteTask(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationEntity> {
+    if (!context.confirmed)
+      throw new Error('Confirm task deletion on the local host.')
+    if (sourceRef.safeParse(input.sourceRef).data?.containerId.startsWith('shared:'))
+      return changeShared(context, input, 'delete')
+    const task = await getTask(context, input)
+    if (task.version !== input.todoVersion || task.value.title !== input.title)
+      throw new Error(changed)
+    const mutation: TodoMutation = { id: task.id, mutationId: randomUUID(), kind: 'task', version: task.version, value: null }
+    const result = await authorized(token => client.mutate(token, mutation))
+    if (result.kind !== 'task' || result.id !== task.id || result.version <= task.version || !result.deletedAt || result.value !== null)
+      throw new TodoRequestError(502)
+    merge(records, result)
+    return { ...entity(context, task), archived: true, status: 'deleted', statusUpdateAvailable: false, metadata: { todoVersion: result.version } }
+  }
+
   async function updateStatus(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationEntity> {
     const done = input.statusCategory === 'done'
     const status = done ? 'completed' : statuses.safeParse(input.status ?? 'notStarted').data
     if (!context.confirmed || !status || (!done && (input.statusCategory !== 'open' || status === 'completed')))
       throw new Error('Confirm the task status change on the local host.')
+    if (sourceRef.safeParse(input.sourceRef).data?.containerId.startsWith('shared:'))
+      return changeShared(context, input, 'status', status)
     const task = await getTask(context, input)
     const reviewedVersion = input.todoVersion
     // Web undo sends the original row, while the native client sends the completion receipt.
@@ -738,6 +808,8 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         search: (context, query) => run(context, () => list(context, query)),
         get: (context, input) => run(context, () => detail(context, input)),
         create: (context, input) => run(context, () => create(context, input)),
+        rename: (context, input) => run(context, () => changeShared(context, input, 'rename')),
+        delete: (context, input) => run(context, () => deleteTask(context, input)),
         updateStatus: (context, input) => run(context, () => updateStatus(context, input)),
       },
     }],
@@ -750,6 +822,8 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         { id: 'tasks', title: 'Tasks', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never' },
         { id: 'task', title: 'Task details', operation: 'work-items.get', effect: 'remote-read', confirmation: 'never' },
         { id: 'create', title: 'Create task', operation: 'work-items.create', effect: 'remote-write', confirmation: 'always' },
+        { id: 'rename', title: 'Rename shared task', operation: 'work-items.rename', effect: 'remote-write', confirmation: 'always' },
+        { id: 'delete', title: 'Delete task', operation: 'work-items.delete', effect: 'remote-write', confirmation: 'always' },
         { id: 'status', title: 'Complete or reopen task', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always' },
       ],
       views: [{ id: 'tasks', title: 'YunLeFun To-Do', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [{ id: 'connection', type: 'connection-status', actionId: 'connection' }, { id: 'tasks', title: 'Tasks', type: 'entity-list', actionId: 'tasks', statusFilter: 'active', assigneeFilter: 'all' }] }],
@@ -758,6 +832,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         'Connection': '账号连接',
         'Connect account': '连接账号',
         'Tasks': '待办',
+        'Delete task': '删除待办',
         [changed]: '此待办已在云端变更，请刷新并核对后重试。',
         [signIn]: '请先登录云乐坊以同步待办。',
         'The selected list is unavailable. Refresh and choose a list.': '此清单已不可用，请刷新并重新选择。',

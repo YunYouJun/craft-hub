@@ -179,6 +179,28 @@ it('retries a 401 with a refreshed credential and retries the same capture acros
   expect(result.sourceRef).toMatchObject({ containerId: 'inbox' })
 })
 
+it('requires confirmation and a current personal task before accepting a delete receipt', async () => {
+  const { provider, context, remote, login, serverPage } = fixture()
+  await login()
+  const work = provider.workItems!
+  remote.mockResolvedValueOnce(serverPage('1', [task]))
+  const item = (await work.list(context, {})).items[0]!
+  const input = { sourceRef: item.sourceRef, title: item.title, todoVersion: item.metadata?.todoVersion }
+  await expect(work.delete!({ ...context, confirmed: false }, input)).rejects.toThrow()
+  await expect(work.delete!(context, { ...input, sourceRef: { ...item.sourceRef, containerId: 'shared:test' } })).rejects.toThrow()
+  remote.mockResolvedValueOnce(serverPage('1'))
+  await expect(work.delete!(context, { ...input, todoVersion: 0 })).rejects.toThrow('changed in the cloud')
+  remote.mockResolvedValueOnce(serverPage('1'))
+  remote.mockImplementationOnce(async (_url, init) => {
+    expect(JSON.parse(String(init?.body))).toMatchObject({ id: task.id, version: task.version, kind: 'task', value: null })
+    return Response.json({ record: { ...task, version: 2, deletedAt: updatedAt, value: null } })
+  })
+  expect(await work.delete!(context, input)).toMatchObject({ archived: true, status: 'deleted', sourceRef: item.sourceRef })
+  remote.mockResolvedValueOnce(serverPage('2'))
+  expect((await work.list(context, {})).items).toEqual([])
+  expect(remote.mock.calls.filter(([url]) => String(url).endsWith('/mutations'))).toHaveLength(1)
+})
+
 it('preserves imported task fields when completing and undoing, and refuses a stale row', async () => {
   const { provider, context, remote, login, serverPage } = fixture()
   await login()
@@ -422,7 +444,7 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   expect(vault.save).not.toHaveBeenCalled()
 })
 
-it('keeps shared lists read-only, scopes identities, refreshes membership and isolates capture', async () => {
+it('checks shared membership before writes, scopes identities, refreshes membership and isolates capture', async () => {
   const { login, provider, remote, serverPage, context } = fixture()
   const account = await login()
   const work = provider.workItems!
@@ -443,7 +465,7 @@ it('keeps shared lists read-only, scopes identities, refreshes membership and is
   expect(page.items[1]).toMatchObject({
     tags: ['AI', 'Mac'],
     assignees: [{ id: 'bob', label: 'Bob' }],
-    statusUpdateAvailable: false,
+    statusUpdateAvailable: true,
     sourceRef: { containerId: `shared:${listId}`, itemId: taskId },
     personalMembership: { relation: 'unknown' },
   })
@@ -464,4 +486,30 @@ it('keeps shared lists read-only, scopes identities, refreshes membership and is
   expect(await work.list(context, {})).toMatchObject({ coverage: 'partial', items: [page.items[0]] })
   remote.mockResolvedValueOnce(serverPage('1')).mockResolvedValueOnce(Response.json({ lists: [] }))
   expect(await work.list(context, {})).toMatchObject({ coverage: 'complete', items: [page.items[0]] })
+})
+
+it('checks fresh permissions, membership and versions when writing a shared task', async () => {
+  const { login, provider, remote, context } = fixture()
+  await login()
+  const work = provider.workItems!
+  const list = { id: listId, title: 'Team', membershipInstanceId: 'member', listRevision: '5' }
+  const value = { title: 'Review', status: 'notStarted', tags: ['bug'], assigneeUid: 'bob', body: { content: 'details' } }
+  const row = { ...task, value, canDelete: false }
+  const snapshot = () => Response.json({ list, members: [], tasks: [row] })
+  const sourceRef = { accountId: 'owner-1', containerId: `shared:${listId}`, itemId: taskId, kind: 'task', instanceId: 'yunlefun-todo', providerId: 'yunlefun-todo' }
+  const input = { sourceRef, membershipInstanceId: 'member', title: 'Review', todoVersion: 1, canDelete: true }
+  remote.mockResolvedValueOnce(snapshot())
+  await expect(work.delete!(context, input)).rejects.toThrow()
+  remote.mockResolvedValueOnce(snapshot())
+  await expect(work.rename!(context, { ...input, membershipInstanceId: 'old', newTitle: 'Edited' })).rejects.toThrow()
+  remote.mockResolvedValueOnce(snapshot()).mockImplementationOnce(async (url, init) => {
+    expect(String(url)).toContain(`/shared-lists/${listId}/mutations`)
+    const edited = { ...value, title: 'Edited' }
+    expect(JSON.parse(String(init?.body))).toMatchObject({ membershipInstanceId: 'member', taskId, expectedVersion: 1, value: edited })
+    return Response.json({ task: { ...row, version: 2, value: edited } })
+  })
+  expect(await work.rename!(context, { ...input, newTitle: 'Edited' })).toMatchObject({ title: 'Edited', sourceRef })
+  row.canDelete = true
+  remote.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(Response.json({ task: { ...row, version: 2, value: null, deletedAt: updatedAt } }))
+  expect(await work.delete!(context, input)).toMatchObject({ archived: true, status: 'deleted', sourceRef })
 })

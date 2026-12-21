@@ -22,6 +22,8 @@ export const integrationOperationSchema = z.enum([
   'work-items.list',
   'work-items.transitions',
   'work-items.update-status',
+  'work-items.delete',
+  'work-items.rename',
   'work-items.create',
   'workspaces.get',
   'repositories.search',
@@ -39,6 +41,8 @@ const remoteWriteOperations = new Set<IntegrationOperation>([
   'merge-requests.add-reviewer',
   'merge-requests.create',
   'work-items.update-status',
+  'work-items.delete',
+  'work-items.rename',
   'work-items.create',
 ])
 const integrationViewBlockSchema = z.object({
@@ -277,6 +281,10 @@ export interface WorkItemIntegrationAdapter {
    * native `status` to restore when reopening.
    */
   updateStatus?: (context: IntegrationProviderContext, input: Record<string, unknown>) => Promise<IntegrationEntity>
+  /** Delete a confirmed work item and return its archived receipt. */
+  delete?: (context: IntegrationProviderContext, input: Record<string, unknown>) => Promise<IntegrationEntity>
+  /** Rename a confirmed work item and return its receipt. */
+  rename?: (context: IntegrationProviderContext, input: Record<string, unknown>) => Promise<IntegrationEntity>
 }
 
 export interface IntegrationStatusTransition {
@@ -401,6 +409,8 @@ const operationSupport: Record<IntegrationOperation, (provider: IntegrationProvi
   'work-items.list': provider => provider.workItems !== undefined,
   'work-items.transitions': provider => provider.workItems?.transitions !== undefined,
   'work-items.update-status': provider => provider.workItems?.updateStatus !== undefined,
+  'work-items.delete': provider => provider.workItems?.delete !== undefined,
+  'work-items.rename': provider => provider.workItems?.rename !== undefined,
   'workspaces.get': provider => provider.workspaces?.get !== undefined,
   'repositories.search': provider => provider.repositories !== undefined,
   'merge-requests.list': provider => provider.mergeRequests !== undefined,
@@ -517,6 +527,8 @@ export class IntegrationRegistry {
       case 'work-items.list': return validateWorkItemPage(await requireAdapter(provider.workItems, action.operation).list(context, query), provider.id, options.contribution.id)
       case 'work-items.transitions': return requireMethod(provider.workItems?.transitions, action.operation)(context, input)
       case 'work-items.update-status': return validateWorkItem(await requireMethod(provider.workItems?.updateStatus, action.operation)(context, input), provider.id, options.contribution.id)
+      case 'work-items.delete': return validateWorkItem(await requireMethod(provider.workItems?.delete, action.operation)(context, input), provider.id, options.contribution.id)
+      case 'work-items.rename': return validateWorkItem(await requireMethod(provider.workItems?.rename, action.operation)(context, input), provider.id, options.contribution.id)
       case 'workspaces.get': return requireMethod(provider.workspaces?.get, action.operation)(context, input)
       case 'repositories.search': return requireAdapter(provider.repositories, action.operation).search(context, query)
       case 'merge-requests.list': return requireAdapter(provider.mergeRequests, action.operation).list(context, query)

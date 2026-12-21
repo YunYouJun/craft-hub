@@ -30,7 +30,13 @@ export function workItemActionTarget(item: IntegrationEntity, page: IntegrationE
       active: isActiveWorkItem(item),
       personal: isPersonalWorkItem(item, page.currentUser),
       ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
-      ...(item.metadata ? { metadata: Object.fromEntries(Object.entries(item.metadata).filter(([name]) => ['workspaceId', 'containerId', 'projectId', 'listId', 'type', 'personalCompletion', 'sourceAppBundleId'].includes(name))) } : {}),
+      ...(item.metadata
+        ? { metadata: Object.fromEntries(Object.entries(item.metadata).filter(([name, value]) =>
+            (name === 'todoVersion' && Number.isSafeInteger(value))
+            || (name === 'canDelete' && typeof value === 'boolean')
+            || (name === 'membershipInstanceId' && typeof value === 'string')
+            || ['workspaceId', 'containerId', 'projectId', 'listId', 'type', 'personalCompletion', 'sourceAppBundleId'].includes(name))) }
+        : {}),
       ...(item.status !== undefined ? { status: item.status } : {}),
       ...(item.statusLabel !== undefined ? { statusLabel: item.statusLabel } : {}),
       ...(item.statusCategory !== undefined ? { statusCategory: item.statusCategory } : {}),

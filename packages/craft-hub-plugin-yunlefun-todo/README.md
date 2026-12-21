@@ -8,7 +8,7 @@ Tasks already imported from Microsoft To Do appear when you sign in to the desti
 
 The desktop stores the renewable login grant in the operating system credential vault under this Craft Hub profile. The sync cursor and records live in memory for the active account. Quick capture keeps its draft and stable request ID locally so the same draft can be retried after a lost response. Reminders sync as task fields. Disconnect from the To-Do view to remove the local grant and clear the active snapshot.
 
-Shared project lists appear under **Shared ·** in the source browser. Filter by list, tag and assignee together. Only personal tasks and shared tasks assigned to the signed-in account enter Today’s focus. Shared tasks are read-only here. Use YunLeFun To-Do for membership, assignment and status changes. Quick capture only offers personal destinations.
+Shared project lists appear under **Shared ·** in the source browser. Filter by list, tag and assignee together. Only personal tasks and shared tasks assigned to the signed-in account enter Today’s focus. On macOS, rename shared tasks, complete or reopen them, and delete them when the server allows it. Manage membership and assignment in YunLeFun To-Do. Quick capture only offers personal destinations.
 
 Open task details on macOS and choose **Link Project and Prepare Agent Handoff**. The existing handoff dialog saves a machine-local list default or a single task override. Review the project and context before choosing a tool. Linking a project does not grant trust, launch an agent or update the cloud task.
 

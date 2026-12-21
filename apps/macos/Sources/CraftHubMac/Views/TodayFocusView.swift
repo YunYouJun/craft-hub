@@ -329,9 +329,18 @@ struct TodayFocusView: View {
                   text.copy("在浏览器中打开 \($0.host ?? $0.absoluteString)", "Open \($0.host ?? $0.absoluteString)")
                 } ?? text.copy("前往来源", "Open Source"))
             HStack(spacing: 8) {
-              PluginIconView(
-                icon: source?.icon ?? "builtin:list",
-                fallbackSymbol: "checklist", size: 14)
+              if let target = item.actionTarget, target.isCloudTodo, let icon = CloudTodoApp.icon {
+                Button {
+                  CloudTodoApp.open(target)
+                } label: {
+                  Image(nsImage: icon).renderingMode(.original).resizable().frame(width: 16, height: 16)
+                }.buttonStyle(.plain).help(text.copy("在云待办中打开", "Open in YunTodo"))
+                  .accessibilityLabel(text.copy("在云待办中打开", "Open in YunTodo"))
+              } else {
+                PluginIconView(
+                  icon: source?.icon ?? "builtin:list",
+                  fallbackSymbol: "checklist", size: 14)
+              }
               Text(item.project ?? item.sourceTitle).help(item.sourceTitle)
               if let status = item.status, item.actionTarget?.isCloudTodo != true {
                 Text("·").accessibilityHidden(true)
@@ -359,6 +368,7 @@ struct TodayFocusView: View {
     .padding(.vertical, 8)
     .contextMenu {
       if let target = item.actionTarget {
+        if target.isCloudTodo { CloudTodoActions(target: target, actions: workItemActions) }
         Button(text.copy("查看详情", "View Details")) {
           Task { await workItemActions.open(target, mode: .detail) }
         }

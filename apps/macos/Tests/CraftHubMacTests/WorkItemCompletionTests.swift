@@ -46,6 +46,14 @@ actor CompletionFixture {
           "effectiveConfirmation": "never",
         ],
         [
+          "id": "rename", "title": "Rename", "operation": "work-items.rename", "effect": "remote-write",
+          "effectiveConfirmation": "always",
+        ],
+        [
+          "id": "delete", "title": "Delete", "operation": "work-items.delete", "effect": "remote-write",
+          "effectiveConfirmation": "always",
+        ],
+        [
           "id": "status", "title": "Complete", "operation": "work-items.update-status", "effect": "remote-write",
           "effectiveConfirmation": writable ? "always" : "never",
         ],
@@ -66,6 +74,15 @@ actor CompletionFixture {
       json = ["integrations": [["id": "todos", "actions": actions, "views": []]], "diagnostics": []]
     } else if action == "connection" {
       json = ["version": 1, "kind": "connection", "connection": ["connected": true, "session": ["cacheKey": account]]]
+    } else if action == "rename" {
+      var receipt = completionEntity(container: "shared:list")
+      receipt["title"] = "Revised"
+      json = ["version": 1, "kind": "entity", "entity": receipt]
+    } else if action == "delete" {
+      var receipt = completionEntity(status: "deleted", container: wrongReceipt ? "other" : "inbox")
+      receipt["archived"] = true
+      receipt["active"] = false
+      json = ["version": 1, "kind": "entity", "entity": receipt]
     } else if action == "get" {
       json = ["version": 1, "kind": "entity", "entity": completionEntity(personal: true)]
     } else if action == "open" {
@@ -111,8 +128,16 @@ func completionEntity(status: String = "inProgress", container: String = "inbox"
   ]
 }
 
-func completionTarget(readOnly: Bool = false, writable: Bool = true) throws -> WorkItemActionTarget {
-  var json = completionEntity()
+func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelete: Bool? = nil) throws
+  -> WorkItemActionTarget
+{
+  var json = completionEntity(container: sharedDelete == nil ? "inbox" : "shared:list")
+  var metadata: [String: Any] = ["todoVersion": 3]
+  if let sharedDelete {
+    metadata["membershipInstanceId"] = "current"
+    metadata["canDelete"] = sharedDelete
+  }
+  json["metadata"] = metadata
   json["statusUpdateAvailable"] = writable
   return WorkItemActionTarget(
     integrationId: "todos",
@@ -278,4 +303,60 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true) throws -> W
   await actions.completion.undo()
   #expect(await fixture.writes.count == 1)
   #expect(await fixture.requests.filter { $0.url!.lastPathComponent == "connection" }.count == 1)
+}
+
+@MainActor @Test func cloudTodoLinksOnlyTargetPersonalTasks() {
+  let id = UUID().uuidString
+  func link(_ container: String) -> URL? {
+    CloudTodoApp.link(
+      for: WorkItemSourceReference(
+        providerId: "yunlefun-todo", instanceId: "todos", accountId: "owner", containerId: container,
+        kind: "task", itemId: id))
+  }
+  #expect(link("inbox")?.absoluteString == "fun.yunle.todo://open?taskId=\(id)")
+  #expect(link("shared:list") == nil)
+}
+
+@MainActor @Test func cloudTodoDeletionReviewsTheVersionAndRefreshesOnlyAfterMatchingReceipt() async throws {
+  let fixture = CompletionFixture()
+  let model = try completionModel(fixture)
+  var refreshed = 0
+  model.completion.refreshAfterChange = { refreshed += 1 }
+  await model.completion.deleteTask(try completionTarget(readOnly: true))
+  await model.completion.deleteTask(try completionTarget(writable: false))
+  #expect(await fixture.requests.isEmpty)
+  await model.completion.deleteTask(try completionTarget())
+  #expect(refreshed == 1)
+  #expect(model.completion.notice == nil)
+  let request = try #require(await fixture.requests.last)
+  #expect(request.url?.lastPathComponent == "delete")
+  let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+  #expect(body["confirmed"] as? Bool == true)
+  #expect((body["input"] as? [String: Any])?["todoVersion"] as? Int == 3)
+  await fixture.configure(wrongReceipt: true)
+  await model.completion.deleteTask(try completionTarget())
+  #expect(model.completion.uncertain)
+  #expect(refreshed == 1)
+}
+
+@MainActor @Test func sharedTaskRenameKeepsMembershipAndDeleteUsesServerPermission() async throws {
+  let fixture = CompletionFixture()
+  let model = try completionModel(fixture)
+  let target = try completionTarget(sharedDelete: false)
+  let admin = try completionTarget(sharedDelete: true)
+  #expect(admin.canDeleteCloudTodo)
+  #expect(!target.canDeleteCloudTodo)
+  await model.completion.deleteTask(target)
+  #expect(await fixture.requests.isEmpty)
+  var refreshed = 0
+  model.completion.refreshAfterChange = { refreshed += 1 }
+  await model.completion.renameTask(target, title: " Revised ")
+  #expect(refreshed == 1)
+  let request = try #require(await fixture.requests.last)
+  #expect(request.url?.lastPathComponent == "rename")
+  let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+  let input = try #require(body["input"] as? [String: Any])
+  #expect(input["newTitle"] as? String == "Revised")
+  #expect(input["membershipInstanceId"] as? String == "current")
+  #expect(input["todoVersion"] as? Int == 3)
 }

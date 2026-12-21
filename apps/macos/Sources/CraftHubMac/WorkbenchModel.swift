@@ -199,6 +199,7 @@ final class WorkbenchModel {
       guard let self else { return }
       await self.today.refreshWorkItems()
     }
+    workItemActions.completion.refreshAfterChange = { [weak self] in await self?.today.refreshWorkItems() }
     workItemActions.completion.completed = { [weak self] target, receipt, undoing in
       self?.today.applyCompletion(target, receipt: receipt, undoing: undoing)
     }

@@ -297,6 +297,14 @@ struct WorkItemRowView: View {
 
   private var accessibleRow: some View {
     row
+      .contentShape(Rectangle())
+      .contextMenu {
+        if let target = item.actionTarget, target.isCloudTodo {
+          CloudTodoActions(target: target, actions: workItemActions)
+          Divider()
+        }
+        Button(text.copy("复制标题", "Copy Title"), action: copyTitle)
+      }
       .accessibilityElement(children: .contain)
       .accessibilityAction(
         named: Text(text.copy("查看详情", "View Details")), openDetails
@@ -376,6 +384,10 @@ struct WorkItemRowView: View {
           .help(text.copy("在浏览器中打开 \(url.host ?? url.absoluteString)", "Open \(url.host ?? url.absoluteString)"))
       }
       Menu {
+        if let target = item.actionTarget, target.isCloudTodo {
+          CloudTodoActions(target: target, actions: workItemActions)
+          Divider()
+        }
         Button(text.copy("复制标题", "Copy Title"), action: copyTitle)
       } label: {
         Image(systemName: "ellipsis")

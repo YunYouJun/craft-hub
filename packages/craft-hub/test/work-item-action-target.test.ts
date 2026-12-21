@@ -33,6 +33,14 @@ it('retains native routing and status without forwarding descriptions or arbitra
   expect(JSON.stringify(target)).not.toMatch(/Full detail|not-for-overview|private|description/)
 })
 
+it('preserves only numeric task versions for reviewed native mutations', () => {
+  for (const todoVersion of [7, 'invalid', null, 1.5]) {
+    const page: IntegrationEntityPage = { currentUser: { id: 'account' }, items: [{ id: 'task', title: 'Review', assignees: [{ id: 'account' }], metadata: { todoVersion, note: 'private' } }] }
+    const browser = todayWorkBrowser(page, Date.now(), { integrationId: 'work' })
+    expect(browser.items[0]?.actionTarget?.item.metadata).toEqual(todoVersion === 7 ? { todoVersion } : {})
+  }
+})
+
 it('scopes same-ID items to their provider identity and preserves cached readonly state', () => {
   const sourceRef = { providerId: 'provider', instanceId: 'work', accountId: 'account', containerId: 'one', kind: 'task' as const, itemId: 'same' }
   const page: IntegrationEntityPage = { currentUser: { id: 'account' }, cache: { reason: 'offline', readOnly: true }, items: [
