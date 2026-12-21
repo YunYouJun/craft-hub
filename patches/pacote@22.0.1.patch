@@ -1,0 +1,68 @@
+diff --git a/lib/dir.js b/lib/dir.js
+--- a/lib/dir.js
++++ b/lib/dir.js
+@@ -4,6 +4,7 @@
+ const packlist = require('npm-packlist')
+ const runScript = require('@npmcli/run-script')
+ const tar = require('tar')
++const { Readable } = require('node:stream')
+ const { Minipass } = require('minipass')
+ const PackageJson = require('@npmcli/package-json')
+ const Fetcher = require('./fetcher.js')
+@@ -83,7 +84,7 @@
+       })
+       .then(async files => {
+         const { options, cleanup } = await this.#tarOptions()
+-        const source = tar.c(options, files)
++        const source = Readable.fromWeb(tar.c(options, files))
+         // the strip temp file must outlive content consumption, so clean up once the stream is done
+         source.once('end', cleanup)
+         source.once('error', cleanup)
+diff --git a/lib/fetcher.js b/lib/fetcher.js
+--- a/lib/fetcher.js
++++ b/lib/fetcher.js
+@@ -388,29 +388,20 @@
+-  #extract (dest, tarball) {
+-    const extractor = tar.x(this.#tarxOptions({ cwd: dest }))
+-    const p = new Promise((resolve, reject) => {
+-      extractor.on('end', () => {
+-        resolve({
+-          resolved: this.resolved,
+-          integrity: this.integrity && String(this.integrity),
+-          from: this.from,
+-        })
+-      })
+-
+-      extractor.on('error', er => {
+-        log.warn('tar', er.message)
+-        log.silly('tar', er)
+-        reject(er)
+-      })
+-
+-      tarball.on('error', er => reject(er))
+-    })
+-
+-    tarball.pipe(extractor)
+-    return p
+-  }
+-
++  async #extract (dest, tarball) {
++    try {
++      await tar.x({ ...this.#tarxOptions({ cwd: dest }), input: tarball })
++    } catch (er) {
++      log.warn('tar', er.message)
++      log.silly('tar', er)
++      throw er
++    }
++    return {
++      resolved: this.resolved,
++      integrity: this.integrity && String(this.integrity),
++      from: this.from,
++    }
++  }
++
+   // always ensure that entries are at least as permissive as our configured
+   // dmode/fmode, but never more permissive than the umask allows.
+   #entryMode (path, mode, type) {
+     const m = /Directory|GNUDumpDir/.test(type) ? this.dmode
+       : /File$/.test(type) ? this.fmode

@@ -49,6 +49,7 @@ overrides:
   lodash.unset: 4.18.0
   markdown-it@>=14.0.0 <14.3.3: 14.3.3
   nanoid: ^3.3.18
+  node-gyp@>=13.0.0 <13.2.0: 13.2.0
   postcss-selector-parser@>=7.0.0 <7.1.6: 7.1.6
   proxy-addr@>=1.1.0 <2.0.8: 2.0.8
   qs: ^6.16.1
@@ -73,6 +74,8 @@ packageExtensions:
 
 patchedDependencies:
   node-pty@1.1.0: patches/node-pty@1.1.0.patch
+  # Adapt pacote’s Node streams to tar 8 until upstream supports its Web Streams API.
+  pacote@22.0.1: patches/pacote@22.0.1.patch
 
 allowBuilds:
   core-js-pure: true
