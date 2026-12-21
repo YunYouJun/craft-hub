@@ -54,7 +54,9 @@ struct ProjectCommandView: View {
                   Button(text.copy("审阅发布计划…", "Review Release Plan…"), action: openWeb)
                 } else {
                   inputs
-                  if model.previewing { ProgressView(text.copy("正在解析参数", "Resolving Inputs")).controlSize(.small) }
+                  if model.previewing {
+                    NativeLoadingView(title: text.copy("正在解析参数", "Resolving Inputs"), style: .section)
+                  }
                   if let error = model.previewError { NativeErrorView(message: error) }
                   if let invocation = model.invocation { invocationView(invocation) }
                   HStack {
