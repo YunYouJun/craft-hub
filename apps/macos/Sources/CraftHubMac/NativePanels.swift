@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import SwiftUI
+import YunleAccountHost
 
 /// Owns reusable native windows; closing a panel hides it without destroying its draft or search store.
 @MainActor
@@ -11,7 +12,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
   var showMainWindow: () -> Void = {}
   var onSurfaceOpened: () -> Void = {}
   var signInYunleFun: (() -> Void)?
-  var yunleAuth: NativeYunleAuthModel?
+  var yunleAuth: YunleAccountPlugin?
   private var palettePanel: NSPanel?
   private var capturePanel: NSPanel?
   private var hotKey: EventHotKeyRef?

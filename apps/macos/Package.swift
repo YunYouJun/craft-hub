@@ -16,13 +16,19 @@ let package = Package(
   ],
   targets: [
     .target(name: "CraftHubMacCore", swiftSettings: [.swiftLanguageMode(.v5)]),
+    .target(
+      name: "YunleAccountHost",
+      dependencies: [
+        "CraftHubMacCore", .product(name: "YunleAuth", package: "ylf"),
+        .product(name: "YunleAuthBrowser", package: "ylf"),
+      ],
+      swiftSettings: [.swiftLanguageMode(.v5)]),
     .executableTarget(
       name: "CraftHubMac",
       dependencies: [
-        "CraftHubMacCore", .product(name: "Sparkle", package: "Sparkle"),
+        "CraftHubMacCore", "YunleAccountHost", .product(name: "Sparkle", package: "Sparkle"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
         .product(name: "YunleAuth", package: "ylf"),
-        .product(name: "YunleAuthBrowser", package: "ylf"),
         .product(name: "YunleAccountUI", package: "ylf"),
       ],
       resources: [
@@ -35,7 +41,7 @@ let package = Package(
     .testTarget(
       name: "CraftHubMacTests",
       dependencies: [
-        "CraftHubMac", "CraftHubMacCore", .product(name: "SwiftTerm", package: "SwiftTerm"),
+        "CraftHubMac", "CraftHubMacCore", "YunleAccountHost", .product(name: "SwiftTerm", package: "SwiftTerm"),
         .product(name: "YunleAuth", package: "ylf"),
       ],
       swiftSettings: [.swiftLanguageMode(.v5)]),

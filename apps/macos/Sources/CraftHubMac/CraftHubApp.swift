@@ -2,6 +2,7 @@ import AppIntents
 import AppKit
 import CraftHubMacCore
 import SwiftUI
+import YunleAccountHost
 
 /// Native macOS primary host (ADR 0017).
 @main
@@ -104,8 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   let instance: NativeInstance?
   let launchError: String?
   var isPrimary: Bool { instance?.isPrimary == true }
-  lazy var yunleAuth = NativeYunleAuthModel()
-  lazy var sidecar = RuntimeSidecar(yunleAuth: yunleAuth.makeBridge())
+  lazy var yunleAuth = YunleAccountPlugin(storageDirectory: NativeStorage.directory) { zh, en in
+    L10n.text.copy(zh, en)
+  }
+  lazy var sidecar = RuntimeSidecar(yunleAuth: yunleAuth.todoBridge())
   lazy var model = WorkbenchModel(todayCache: TodayFocusSnapshotCache(directory: NativeStorage.directory))
   lazy var updater = NativeUpdater()
   lazy var defaultLinks = DefaultLinkModel()

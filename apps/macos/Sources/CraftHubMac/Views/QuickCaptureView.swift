@@ -1,13 +1,14 @@
 import AppKit
 import CraftHubMacCore
 import SwiftUI
+import YunleAccountHost
 
 struct QuickCaptureView: View {
   @Bindable var model: QuickCaptureModel
   let dismiss: () -> Void
   let openIntegrations: () -> Void
   var signInYunleFun: (() -> Void)? = nil
-  var yunleAuth: NativeYunleAuthModel? = nil
+  var yunleAuth: YunleAccountPlugin? = nil
   @FocusState private var focused: Bool
   private var text: L10n { L10n.text }
 

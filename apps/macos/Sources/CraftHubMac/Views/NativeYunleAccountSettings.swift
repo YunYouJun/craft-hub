@@ -1,4 +1,5 @@
 import SwiftUI
+import YunleAccountHost
 import YunleAuth
 
 private struct PendingYunleSignOut: Identifiable {
@@ -9,7 +10,7 @@ private struct PendingYunleSignOut: Identifiable {
 }
 
 struct NativeYunleAccountSettings: View {
-  @Bindable var model: NativeYunleAuthModel
+  @Bindable var model: YunleAccountPlugin
   @State private var pendingSignOut: PendingYunleSignOut?
   private var text: L10n { .text }
 
@@ -35,14 +36,12 @@ struct NativeYunleAccountSettings: View {
       .font(.caption)
       .foregroundStyle(.secondary)
       HStack {
-        if model.isBusy || model.snapshot.busy {
+        if model.snapshot.status != .guest && (model.isBusy || model.snapshot.busy) {
           ProgressView().controlSize(.small)
         }
         switch model.snapshot.status {
         case .guest:
-          Button(text.copy("登录云乐坊账号…", "Sign in with YunLeFun…")) {
-            Task { await model.signIn(mode: .standard) }
-          }
+          YunleLoginButtons(account: model)
         case .reauthRequired:
           Button(text.copy("重新授权云乐坊账号…", "Re-sign in with YunLeFun…")) {
             Task { await model.signIn(mode: .standard) }
@@ -101,5 +100,26 @@ struct NativeYunleAccountSettings: View {
     case .reauthRequired:
       return text.copy("需要重新登录", "Re-authentication Required")
     }
+  }
+}
+
+struct YunleLoginButtons: View {
+  let account: YunleAccountPlugin
+  private var text: L10n { .text }
+
+  var body: some View {
+    HStack {
+      Button(text.copy("使用已有账号", "Continue with Existing Account")) {
+        Task { await account.signIn() }
+      }
+      .buttonStyle(.borderedProminent)
+      Button(text.copy("登录其他账号…", "Sign In with Another Account…")) {
+        Task { await account.signIn(mode: .switchAccount) }
+      }
+      if account.isBusy || account.snapshot.busy {
+        ProgressView().controlSize(.small)
+      }
+    }
+    .disabled(account.isBusy || account.snapshot.busy)
   }
 }

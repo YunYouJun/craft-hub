@@ -2,6 +2,7 @@ import CraftHubMacCore
 import CryptoKit
 import Foundation
 import Testing
+import YunleAccountHost
 import YunleAuth
 
 @testable import CraftHubMac
@@ -95,8 +96,8 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   let storage = InMemoryAuthStorage()
   let prodDir = URL(fileURLWithPath: "/tmp/craft-hub-prod-profile")
   let testDir = URL(fileURLWithPath: "/tmp/craft-hub-test-profile")
-  let prodModel = NativeYunleAuthModel(environment: [:], storageDirectory: prodDir, storage: storage)
-  let testModel = NativeYunleAuthModel(environment: [:], storageDirectory: testDir, storage: storage)
+  let prodModel = YunleAccountPlugin(environment: [:], storageDirectory: prodDir, storage: storage)
+  let testModel = YunleAccountPlugin(environment: [:], storageDirectory: testDir, storage: storage)
 
   try storage.writeSession(
     PersistedAuthSession(
@@ -164,8 +165,8 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
 
   await prodSignals.wait(forCount: 1)
   await testSignals.wait(forCount: 1)
-  let prodStatus = await prodModel.makeBridge().status()
-  let testStatus = await testModel.makeBridge().status()
+  let prodStatus = await prodModel.todoBridge().status()
+  let testStatus = await testModel.todoBridge().status()
   #expect(prodStatus.signedIn)
   #expect(prodStatus.uid == "uid-prod-1")
   #expect(prodStatus.sessionId == "sid-prod-1")
@@ -185,18 +186,18 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
 
   // Mismatched expectedUID or expectedSessionId must fail with .accountChanged across both bridge and model signOut.
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await prodModel.makeBridge().accessToken(
+    try await prodModel.todoBridge().accessToken(
       forceRefresh: false, expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
   }
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await prodModel.makeBridge().accessToken(
+    try await prodModel.todoBridge().accessToken(
       forceRefresh: false, expectedUID: "uid-prod-1", expectedSessionId: "sid-other")
   }
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await prodModel.makeBridge().signOut(expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
+    try await prodModel.todoBridge().signOut(expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
   }
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await prodModel.makeBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-other")
+    try await prodModel.todoBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-other")
   }
   await prodModel.signOut(expectedUID: "uid-other", expectedSessionId: "sid-prod-1")
   #expect(prodModel.snapshot.status == .authenticated)
@@ -206,7 +207,7 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   // Keychain deletion failure must surface via both bridge signOut and model signOut, retaining session.
   storage.failDelete = true
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await prodModel.makeBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
+    try await prodModel.todoBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
   }
   await prodModel.signOut()
   #expect(prodModel.snapshot.status == .authenticated)
@@ -215,27 +216,27 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   storage.failDelete = false
 
   // Session-bound markReauthRequired updates status without affecting another profile.
-  try await prodModel.makeBridge().markReauthRequired(
+  try await prodModel.todoBridge().markReauthRequired(
     expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1", message: "Expired")
-  let reauthStatus = await prodModel.makeBridge().status()
+  let reauthStatus = await prodModel.todoBridge().status()
   #expect(reauthStatus.reauthRequired)
 
   // Observer restart after session sign-out must reflect the current snapshot instead of a stale init snapshot.
   prodModel.stop()
-  try await prodModel.makeBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
+  try await prodModel.todoBridge().signOut(expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
   let restartCountBefore = prodSignals.events.count
   prodModel.start()
   await prodSignals.wait(forCount: restartCountBefore + 1)
   #expect(prodModel.snapshot.status == .guest)
 
   // Resource mismatch override fails closed.
-  let mismatchedModel = NativeYunleAuthModel(
+  let mismatchedModel = YunleAccountPlugin(
     environment: ["CRAFT_HUB_YUNLE_TODO_RESOURCE": "https://other.example"],
     storageDirectory: prodDir,
     storage: storage)
   #expect(mismatchedModel.errorMessage != nil)
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await mismatchedModel.makeBridge().accessToken(
+    try await mismatchedModel.todoBridge().accessToken(
       forceRefresh: false, expectedUID: "uid-prod-1", expectedSessionId: "sid-prod-1")
   }
 }
@@ -268,10 +269,10 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
     return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
   }
 
-  let model = NativeYunleAuthModel(environment: [:], storageDirectory: dir, storage: storage, transport: transport)
+  let model = YunleAccountPlugin(environment: [:], storageDirectory: dir, storage: storage, transport: transport)
   model.start()
   defer { model.stop() }
-  _ = await model.makeBridge().status()
+  _ = await model.todoBridge().status()
 
   // Initial authorization code exchange with token_type="DPoP" must fail without persisting session.
   try storage.writePendingFlow(
@@ -309,15 +310,15 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
       displayName: "Tok User"),
     namespace: model.config.storageNamespace)
 
-  let refreshModel = NativeYunleAuthModel(
+  let refreshModel = YunleAccountPlugin(
     environment: [:], storageDirectory: dir, storage: storage, transport: transport)
   refreshModel.start()
   defer { refreshModel.stop() }
-  _ = await refreshModel.makeBridge().status()
+  _ = await refreshModel.todoBridge().status()
   await waitForCondition { refreshModel.snapshot.status == .authenticated }
 
   await #expect(throws: NativeYunleAuthBridgeError.self) {
-    try await refreshModel.makeBridge().accessToken(
+    try await refreshModel.todoBridge().accessToken(
       forceRefresh: true, expectedUID: "uid-tok-1", expectedSessionId: "sid-tok-1")
   }
   #expect(await transportMode.tokenCalls == 2)
@@ -482,4 +483,46 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(actions.completion.error == nil)
   #expect(!actions.completion.uncertain)
   #expect(actions.completion.activeTarget == nil)
+}
+
+@MainActor @Test func todoLoginPublishesOneRefreshAfterValidatedCallback() async throws {
+  let storage = InMemoryAuthStorage()
+  let account = YunleAccountPlugin(
+    environment: [:], storageDirectory: URL(fileURLWithPath: "/tmp/craft-hub-login-test"),
+    storage: storage,
+    transport: { request in
+      let url = try #require(request.url)
+      let json =
+        url.path.hasSuffix("/oauth2/token")
+        ? #"{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":300}"#
+        : #"{"sub":"user-1"}"#
+      return (Data(json.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    })
+  let signals = AuthSignalWaiter()
+  account.onAuthStateChanged = { signals.record(isInitialRestore: $0, uid: $1) }
+  account.start()
+  defer { account.stop() }
+  await waitForCondition { !signals.events.isEmpty }
+  #expect(account.offersLogin(integrationID: "yunlefun-todo", state: "disconnected"))
+  #expect(!account.offersLogin(integrationID: "other", state: "disconnected"))
+  #expect(!account.offersLogin(integrationID: "yunlefun-todo", state: "error"))
+  let config = account.config
+  #expect(config.promptPolicy.standard == [.consent])
+  #expect(config.promptPolicy.switchAccount.contains(.login))
+  #expect(config.redirect.uriString == "craft-hub:/oauth/callback")
+  #expect(config.resource == NativeYunleAuthNamespace.officialTodoResource)
+  try storage.writePendingFlow(
+    PendingAuthFlow(
+      attemptID: UUID(), state: "test-state", nonce: "nonce", codeVerifier: "verifier",
+      redirectURI: config.redirect.uriString, issuer: config.issuerURL, clientID: config.clientID,
+      resource: config.resource, namespace: config.storageNamespace,
+      createdAtMs: Int64(Date().timeIntervalSince1970 * 1000)),
+    namespace: config.storageNamespace)
+  let callback = try #require(
+    URL(string: "\(config.redirect.uriString)?code=fixture&state=test-state&iss=\(config.issuerURL)"))
+  #expect(account.handleCallbackURL(callback))
+  await waitForCondition { !account.hasActiveWork }
+  #expect(await account.todoBridge().status().signedIn)
+  #expect(!account.offersLogin(integrationID: "yunlefun-todo", state: "disconnected"))
+  #expect(signals.events.filter { !$0.isInitialRestore }.compactMap(\.uid) == ["user-1"])
 }

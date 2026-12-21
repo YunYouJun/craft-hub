@@ -7,7 +7,7 @@ import YunleAuth
 import YunleAuthBrowser
 
 private final class WeakModelBox: @unchecked Sendable {
-  weak var value: NativeYunleAuthModel?
+  weak var value: YunleAccountPlugin?
 }
 
 private actor NativeYunleAuthCoordinator {
@@ -225,8 +225,15 @@ private struct NativeYunleAuthBridgeAdapter: NativeYunleAuthProvider {
 /// Manages the native YunLeFun OAuth 2.1 + PKCE session via `YunleAuth` in the macOS Keychain.
 @MainActor
 @Observable
-final class NativeYunleAuthModel {
-  let config: YunleAuthConfig
+package final class YunleAccountPlugin {
+  private let copy: (String, String) -> String
+  package static let todoIntegrationID = "yunlefun-todo"
+
+  package func offersLogin(integrationID: String?, state: String) -> Bool {
+    integrationID == Self.todoIntegrationID && state == "disconnected" && snapshot.status != .authenticated
+  }
+
+  package let config: YunleAuthConfig
   private let coordinator: NativeYunleAuthCoordinator
   @ObservationIgnored private let bridge: any NativeYunleAuthProvider
   @ObservationIgnored private let browserSession = YunleWebAuthSession()
@@ -239,14 +246,14 @@ final class NativeYunleAuthModel {
   @ObservationIgnored private var sawStateMismatchStreamDuringCallback = false
   @ObservationIgnored private var suppressNextStateMismatchStreamSnapshot = false
 
-  @ObservationIgnored var ensurePresentationWindow: (() -> Void)?
-  @ObservationIgnored var onAuthStateChanged: ((_ isInitialRestore: Bool, _ uid: String?) -> Void)?
+  @ObservationIgnored package var ensurePresentationWindow: (() -> Void)?
+  @ObservationIgnored package var onAuthStateChanged: ((_ isInitialRestore: Bool, _ uid: String?) -> Void)?
 
-  private(set) var snapshot = AuthSnapshot(status: .guest)
-  private(set) var isBusy = false
-  private(set) var errorMessage: String?
+  package private(set) var snapshot = AuthSnapshot(status: .guest)
+  package private(set) var isBusy = false
+  package private(set) var errorMessage: String?
 
-  var hasActiveWork: Bool { isBusy || bridgeActive || callbackTask != nil }
+  package var hasActiveWork: Bool { isBusy || bridgeActive || callbackTask != nil }
 
   private static func nonEmpty(_ value: String?) -> String? {
     guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -282,12 +289,14 @@ final class NativeYunleAuthModel {
     }
   }
 
-  init(
+  package init(
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    storageDirectory: URL = NativeStorage.directory,
+    storageDirectory: URL,
+    copy: @escaping (String, String) -> String = { _, en in en },
     storage: (any AuthSessionStorage)? = nil,
     transport: AuthHttpTransport? = nil
   ) {
+    self.copy = copy
     let issuerURL = Self.nonEmpty(environment["CRAFT_HUB_YUNLE_AUTH_ISSUER"]) ?? YunleAuthConfig.defaultIssuerURL
     let clientID = Self.nonEmpty(environment["CRAFT_HUB_YUNLE_CLIENT_ID"]) ?? "craft-hub-macos"
     let requestedResource = Self.nonEmpty(environment["CRAFT_HUB_YUNLE_TODO_RESOURCE"])?
@@ -326,43 +335,43 @@ final class NativeYunleAuthModel {
     self.bridge = NativeYunleAuthBridgeAdapter(coordinator: authCoordinator)
     modelBox.value = self
     if mismatch {
-      self.errorMessage = L10n.text.copy(
+      self.errorMessage = copy(
         "CRAFT_HUB_YUNLE_TODO_RESOURCE 与受支持的云乐坊待办资源不匹配，已阻止凭据使用。",
         "CRAFT_HUB_YUNLE_TODO_RESOURCE does not match the supported YunLeFun To-Do resource.")
     }
   }
 
-  func makeBridge() -> any NativeYunleAuthProvider {
+  package func todoBridge() -> any NativeYunleAuthProvider {
     bridge
   }
 
-  func start() {
+  package func start() {
     guard observerTask == nil else { return }
     let coordinator = self.coordinator
-    observerTask = Task {
+    observerTask = Task { @MainActor [weak self] in
       await coordinator.ensureInitialized()
       guard !Task.isCancelled else { return }
       let stream = await coordinator.snapshots()
-      for await next in stream {
-        if Task.isCancelled { break }
-        let stillAlive = await MainActor.run { [weak self] () -> Bool in
-          guard let self else { return false }
-          self.applySnapshot(next)
-          return true
-        }
-        if !stillAlive { break }
+      // A callback can commit directly before an older busy/guest event reaches the main actor.
+      // Treat stream events as notifications and avoid overwriting a newer direct commit.
+      for await _ in stream {
+        guard let self, !Task.isCancelled else { break }
+        let previous = self.snapshot
+        let latest = await coordinator.currentSnapshot()
+        guard !Task.isCancelled, self.snapshot == previous else { continue }
+        self.applySnapshot(latest)
       }
     }
   }
 
-  func stop() {
+  package func stop() {
     observerTask?.cancel()
     observerTask = nil
     callbackTask?.cancel()
     callbackTask = nil
   }
 
-  func signIn(mode: AuthSignInMode = .standard, anchor: ASPresentationAnchor? = nil) async {
+  package func signIn(mode: AuthSignInMode = .standard, anchor: ASPresentationAnchor? = nil) async {
     guard !isBusy, !coordinator.configurationMismatch else { return }
     isBusy = true
     suppressNextStateMismatchStreamSnapshot = false
@@ -376,13 +385,14 @@ final class NativeYunleAuthModel {
     do {
       await coordinator.ensureInitialized()
       guard let presentationAnchor = await resolveAnchor(anchor) else {
-        errorMessage = L10n.text.copy("无法打开授权窗口，请先打开主窗口后重试。", "No window available for sign-in presentation.")
+        errorMessage = copy("无法打开授权窗口，请先打开主窗口后重试。", "No window available for sign-in presentation.")
         return
       }
       let request = try await coordinator.client.beginSignIn(mode: mode)
       attemptID = request.attemptID
       activeAttemptID = request.attemptID
-      let callbackURL = try await browserSession.authenticate(request: request, anchor: presentationAnchor)
+      let callbackURL = try await browserSession.authenticate(
+        request: request, anchor: presentationAnchor, prefersEphemeralSession: mode == .switchAccount)
       let result = await coordinator.performCompleteCallback(url: callbackURL, attemptID: request.attemptID)
       switch result {
       case .success(let updated):
@@ -410,7 +420,7 @@ final class NativeYunleAuthModel {
     }
   }
 
-  func signOut(expectedUID: String? = nil, expectedSessionId: String? = nil) async {
+  package func signOut(expectedUID: String? = nil, expectedSessionId: String? = nil) async {
     guard !isBusy else { return }
     isBusy = true
     errorMessage = nil
@@ -420,13 +430,13 @@ final class NativeYunleAuthModel {
         expectedUID: expectedUID ?? snapshot.uid, expectedSessionId: expectedSessionId ?? snapshot.sessionID)
       applySnapshot(latest)
     } catch NativeYunleAuthBridgeError.accountChanged {
-      errorMessage = L10n.text.copy(
+      errorMessage = copy(
         "当前账号已切换，已取消退出操作。",
         "The signed-in account changed; sign-out was canceled.")
       let actual = await coordinator.currentSnapshot()
       applySnapshot(actual)
     } catch {
-      errorMessage = L10n.text.copy(
+      errorMessage = copy(
         "未能清除本机钥匙串登录态，当前仍保持已登录状态。",
         "Could not remove the Keychain session on this Mac; the account remains signed in.")
       let actual = await coordinator.currentSnapshot()
@@ -434,7 +444,7 @@ final class NativeYunleAuthModel {
     }
   }
 
-  func handleCallbackURL(_ url: URL) -> Bool {
+  package func handleCallbackURL(_ url: URL) -> Bool {
     guard url.scheme?.lowercased() == "craft-hub",
       url.host == nil || url.host?.isEmpty == true,
       url.path == "/oauth/callback"

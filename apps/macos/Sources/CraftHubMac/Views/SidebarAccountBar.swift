@@ -1,9 +1,10 @@
 import SwiftUI
+import YunleAccountHost
 import YunleAccountUI
 import YunleAuth
 
 struct SidebarAccountBar: View {
-  @Environment(NativeYunleAuthModel.self) private var account: NativeYunleAuthModel?
+  @Environment(YunleAccountPlugin.self) private var account: YunleAccountPlugin?
   let open: (SettingsPane) -> Void
   private var text: L10n { .text }
 
