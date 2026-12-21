@@ -8,6 +8,7 @@ import {
   computeDocumentRevision,
   DocumentSpaceError,
   DocumentSpaceService,
+  extractDocumentChecklists,
   LocalDocumentSpaceStore,
   LocalFilesystemDocumentSpaceProvider,
   normalizeDocumentPath,
@@ -235,5 +236,89 @@ describe('document spaces', () => {
     })
     unsubscribe()
     expect(seen.flat()).toContain('watch.md')
+  })
+
+  it('extracts read-only GFM checklists while skipping frontmatter and fenced code blocks', () => {
+    const raw = [
+      '---',
+      'title: Sprint Notes',
+      'note: "- [ ] not a task in frontmatter"',
+      '---',
+      '',
+      '# Sprint Notes',
+      '',
+      '## Design',
+      '- [ ] Audit card spacing',
+      '  * [x] Align tokens',
+      '+ [X] Verify contrast',
+      '',
+      '```md',
+      '- [ ] Ignored inside backtick fence',
+      '```',
+      '',
+      '~~~markdown',
+      '- [ ] Ignored inside tilde fence',
+      '~~~',
+      '',
+      '### Ship',
+      '- [ ]   ',
+      '- [ ] Publish release notes',
+    ].join('\n')
+
+    const items = extractDocumentChecklists(raw, 'sprint.md', {
+      title: 'Sprint Notes',
+      updatedAt: '2026-12-21T00:00:00.000Z',
+      status: 'active',
+    })
+
+    expect(items).toEqual([
+      { id: 'sprint.md:9', path: 'sprint.md', documentTitle: 'Sprint Notes', documentStatus: 'active', line: 9, text: 'Audit card spacing', checked: false, section: 'Design', updatedAt: '2026-12-21T00:00:00.000Z' },
+      { id: 'sprint.md:10', path: 'sprint.md', documentTitle: 'Sprint Notes', documentStatus: 'active', line: 10, text: 'Align tokens', checked: true, section: 'Design', updatedAt: '2026-12-21T00:00:00.000Z' },
+      { id: 'sprint.md:11', path: 'sprint.md', documentTitle: 'Sprint Notes', documentStatus: 'active', line: 11, text: 'Verify contrast', checked: true, section: 'Design', updatedAt: '2026-12-21T00:00:00.000Z' },
+      { id: 'sprint.md:23', path: 'sprint.md', documentTitle: 'Sprint Notes', documentStatus: 'active', line: 23, text: 'Publish release notes', checked: false, section: 'Ship', updatedAt: '2026-12-21T00:00:00.000Z' },
+    ])
+  })
+
+  it('aggregates read-only checklists with folder scoping, symlink skipping, and partial truncation flags', async () => {
+    const dataDir = await createTempDir('craft-hub-ds-checklists-data-')
+    const spaceRoot = await createTempDir('craft-hub-ds-checklists-root-')
+    const outsideDir = await createTempDir('craft-hub-ds-checklists-out-')
+
+    await mkdir(join(spaceRoot, 'daily'), { recursive: true })
+    await mkdir(join(spaceRoot, 'launch'), { recursive: true })
+    await mkdir(join(spaceRoot, '.git'), { recursive: true })
+    await writeFile(join(spaceRoot, 'roadmap.md'), '---\ntitle: Roadmap\nstatus: active\n---\n\n# Roadmap\n- [x] Ship v1\n- [ ] Ship v2\n', 'utf8')
+    await writeFile(join(spaceRoot, 'daily', '2026-12-21.md'), '# Today\n- [ ] Review PR\n', 'utf8')
+    await writeFile(join(spaceRoot, 'launch', 'index.md'), '# Launch\n- [ ] Write announcement\n', 'utf8')
+    await writeFile(join(spaceRoot, '.git', 'ignored.md'), '# Ignored\n- [ ] Should never appear\n', 'utf8')
+    await writeFile(join(outsideDir, 'escape.md'), '# Escape\n- [ ] External\n', 'utf8')
+    if (process.platform !== 'win32')
+      await symlink(join(outsideDir, 'escape.md'), join(spaceRoot, 'linked.md'), 'file')
+
+    const service = new DocumentSpaceService(dataDir)
+    services.push(service)
+    const space = await service.addLocalSpace({ path: spaceRoot })
+
+    const result = await service.listChecklists(space.id)
+    expect(result.partial).toBe(false)
+    expect(result.items.map(item => item.text)).toContain('Review PR')
+    expect(result.items.map(item => item.text)).toContain('Write announcement')
+    expect(result.items.map(item => item.text)).toContain('Ship v2')
+    expect(result.items.map(item => item.text)).toContain('Ship v1')
+    expect(result.items.map(item => item.text)).not.toContain('Should never appear')
+    expect(result.items.map(item => item.text)).not.toContain('External')
+    // Unchecked items sort ahead of checked items.
+    expect(result.items.at(-1)?.checked).toBe(true)
+
+    const dailyOnly = await service.listChecklists(space.id, { folderPath: 'daily' })
+    expect(dailyOnly.partial).toBe(false)
+    expect(dailyOnly.items.map(item => item.text)).toEqual(['Review PR'])
+
+    const fileTruncated = await service.listChecklists(space.id, { maxFiles: 1 })
+    expect(fileTruncated.partial).toBe(true)
+
+    const itemTruncated = await service.listChecklists(space.id, { maxItems: 2 })
+    expect(itemTruncated.partial).toBe(true)
+    expect(itemTruncated.items).toHaveLength(2)
   })
 })

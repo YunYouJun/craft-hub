@@ -166,3 +166,20 @@ func nativeCommandsNeverSwitchToTheEmbeddedWebPalette(_ destination: Destination
   model.updateText(model.document.text)
   #expect(model.document == reviewed)
 }
+
+@MainActor @Test func captureSeedPrefillsEmptyDraftAndNeverOverwritesExistingUnsavedDraft() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = QuickCaptureModel(store: CaptureDraftStore(url: directory.appendingPathComponent("draft.json")))
+
+  model.opened(seed: CaptureSeed(title: "Follow up spec", notes: "From document: Plan"))
+  #expect(model.document.text == "Follow up spec")
+  #expect(model.document.draft.title == "Follow up spec")
+  #expect(model.document.draft.notes == "From document: Plan")
+  #expect(model.seedNotice == nil)
+
+  model.opened(seed: CaptureSeed(title: "Replacement", notes: "Should stay ignored"))
+  #expect(model.document.draft.title == "Follow up spec")
+  #expect(model.document.draft.notes == "From document: Plan")
+  #expect(model.seedNotice != nil)
+}

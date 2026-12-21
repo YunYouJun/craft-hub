@@ -1044,6 +1044,10 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
             const parent = url.searchParams.get('parent') ?? ''
             return sendJson(response, 200, await runtime.documentSpaces.listNodes(spaceId, parent))
           }
+          if (request.method === 'GET' && parts.length === 4 && parts[3] === 'checklists') {
+            const folder = url.searchParams.get('folder') ?? ''
+            return sendJson(response, 200, await runtime.documentSpaces.listChecklists(spaceId, folder ? { folderPath: folder } : undefined))
+          }
           if (request.method === 'GET' && parts.length === 4 && parts[3] === 'document') {
             const docPath = url.searchParams.get('path')
             if (!docPath)

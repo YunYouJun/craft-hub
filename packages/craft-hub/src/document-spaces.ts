@@ -138,6 +138,25 @@ export interface DocumentSpaceChangeEvent {
   paths: string[]
 }
 
+/** One read-only GFM checklist item extracted from a Markdown document inside a space. */
+export interface DocumentChecklistItem {
+  id: string
+  path: string
+  documentTitle: string
+  documentStatus?: string
+  line: number
+  text: string
+  checked: boolean
+  section?: string
+  updatedAt: string
+}
+
+/** Read-only aggregation result of Markdown checklists inside a space or subfolder. */
+export interface DocumentChecklistsResult {
+  items: DocumentChecklistItem[]
+  partial: boolean
+}
+
 /** Request to register a machine-local directory as a Document Space. */
 export interface LocalDocumentSpaceInput {
   path: string
@@ -151,6 +170,7 @@ export interface DocumentSpaceProvider {
   listSpaces: () => Promise<DocumentSpace[]>
   listNodes: (spaceId: string, parentPath?: string) => Promise<DocumentNode[]>
   readDocument: (spaceId: string, docPath: string) => Promise<DocumentRecord>
+  listChecklists?: (spaceId: string, options?: { folderPath?: string, maxFiles?: number, maxItems?: number }) => Promise<DocumentChecklistsResult>
   writeDocument?: (spaceId: string, docPath: string, input: DocumentWriteInput) => Promise<DocumentWriteResult>
   createDocument?: (spaceId: string, input: DocumentCreateInput) => Promise<DocumentRecord>
   moveDocument?: (spaceId: string, input: DocumentMoveInput) => Promise<DocumentRecord>
@@ -213,6 +233,102 @@ export const documentMoveInputSchema = z.strictObject({
 export const documentDailyInputSchema = z.strictObject({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must use YYYY-MM-DD format').optional(),
 })
+
+const taskLinePattern = /^\s*[-*+]\s+\[([ x])\][ \t](.*)$/i
+const headingLinePattern = /^#{1,6}[ \t]+(\S.*)$/
+const fenceOpenPattern = /^\s*(`{3,}|~{3,})/
+const maxChecklistScanFiles = 500
+const maxChecklistScanItems = 2000
+
+function clampLimit(requested: number | undefined, ceiling: number): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested) || requested < 1)
+    return ceiling
+  return Math.min(ceiling, Math.floor(requested))
+}
+
+function frontmatterEndLineIndex(lines: readonly string[]): number {
+  if (lines[0] !== '---')
+    return -1
+  for (let index = 1; index < lines.length; index++) {
+    if (lines[index] === '---')
+      return index
+  }
+  return -1
+}
+
+function updateFenceState(
+  line: string,
+  activeFence: { char: string, length: number } | undefined,
+): { char: string, length: number } | undefined {
+  if (activeFence) {
+    const closeMatch = /^\s*([`~]+)\s*$/.exec(line)
+    if (closeMatch && closeMatch[1]![0] === activeFence.char && closeMatch[1]!.length >= activeFence.length)
+      return undefined
+    return activeFence
+  }
+  const openMatch = fenceOpenPattern.exec(line)
+  if (openMatch)
+    return { char: openMatch[1]![0]!, length: openMatch[1]!.length }
+  return undefined
+}
+
+/** Extract read-only GFM checklist items from raw Markdown, skipping YAML frontmatter and fenced code blocks. */
+export function extractDocumentChecklists(
+  rawContent: string,
+  docPath: string,
+  metadata: { title: string, updatedAt: string, status?: string },
+): DocumentChecklistItem[] {
+  const lines = rawContent.split(/\r?\n/)
+  const fmEnd = frontmatterEndLineIndex(lines)
+  const items: DocumentChecklistItem[] = []
+  let activeFence: { char: string, length: number } | undefined
+  let currentSection: string | undefined
+
+  for (let index = fmEnd + 1; index < lines.length; index++) {
+    const lineText = lines[index] ?? ''
+    const nextFence = updateFenceState(lineText, activeFence)
+    if (nextFence !== activeFence) {
+      activeFence = nextFence
+      continue
+    }
+    if (activeFence)
+      continue
+
+    const headingMatch = headingLinePattern.exec(lineText)
+    if (headingMatch) {
+      currentSection = headingMatch[1]?.replace(/[ \t]+#+$/, '').trim() || undefined
+      continue
+    }
+
+    const taskMatch = taskLinePattern.exec(lineText)
+    if (!taskMatch)
+      continue
+    const text = taskMatch[2]!.trim()
+    if (!text)
+      continue
+    const line = index + 1
+    items.push({
+      id: `${docPath}:${line}`,
+      path: docPath,
+      documentTitle: metadata.title,
+      ...(metadata.status ? { documentStatus: metadata.status } : {}),
+      line,
+      text,
+      checked: taskMatch[1]!.toLowerCase() === 'x',
+      ...(currentSection ? { section: currentSection } : {}),
+      updatedAt: metadata.updatedAt,
+    })
+  }
+
+  return items
+}
+
+function compareDocumentChecklists(left: DocumentChecklistItem, right: DocumentChecklistItem): number {
+  return Number(left.checked) - Number(right.checked)
+    || right.updatedAt.localeCompare(left.updatedAt)
+    || left.path.localeCompare(right.path)
+    || left.line - right.line
+}
 
 const storedSpacesSchema = z.object({
   schemaVersion: z.literal(1),
@@ -698,6 +814,73 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
       breadcrumbs,
       ...(folderRel ? { folderPath: folderRel } : {}),
     }
+  }
+
+  /** Aggregate read-only GFM checklist items across Markdown files inside a local space (or optional subfolder). */
+  async listChecklists(
+    spaceId: string,
+    options: { folderPath?: string, maxFiles?: number, maxItems?: number } = {},
+  ): Promise<DocumentChecklistsResult> {
+    const space = await this.requireSpace(spaceId)
+    const baseRel = normalizeDocumentPath(options.folderPath ?? '', { allowEmpty: true })
+    await assertWithinSpaceRoot(space.rootPath, baseRel)
+    const fileLimit = clampLimit(options.maxFiles, maxChecklistScanFiles)
+    const itemLimit = clampLimit(options.maxItems, maxChecklistScanItems)
+
+    const items: DocumentChecklistItem[] = []
+    let scannedFiles = 0
+    let partial = false
+
+    const walk = async (relDir: string, depth: number): Promise<void> => {
+      const absDir = await assertWithinSpaceRoot(space.rootPath, relDir)
+      let entries
+      try {
+        entries = await readdir(absDir, { withFileTypes: true })
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR')
+          return
+        throw error
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || forbiddenSegments.has(entry.name) || entry.isSymbolicLink())
+          continue
+        const childRel = relDir ? `${relDir}/${entry.name}` : entry.name
+        if (entry.isDirectory()) {
+          if (depth >= documentSpaceWatchDepth) {
+            partial = true
+            continue
+          }
+          await walk(childRel, depth + 1)
+          continue
+        }
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md'))
+          continue
+        if (scannedFiles >= fileLimit) {
+          partial = true
+          return
+        }
+        scannedFiles++
+        const absFile = await assertWithinSpaceRoot(space.rootPath, childRel)
+        const [rawContent, fileStats] = await Promise.all([readFile(absFile, 'utf8'), stat(absFile)])
+        const meta = extractDocumentMetadata(childRel, rawContent)
+        const extracted = extractDocumentChecklists(rawContent, childRel, {
+          title: meta.title,
+          updatedAt: fileStats.mtime.toISOString(),
+          ...(meta.status ? { status: meta.status } : {}),
+        })
+        for (const item of extracted) {
+          if (items.length >= itemLimit) {
+            partial = true
+            return
+          }
+          items.push(item)
+        }
+      }
+    }
+
+    await walk(baseRel, 0)
+    return { items: items.sort(compareDocumentChecklists), partial }
   }
 
   /** Atomically write updated Markdown/frontmatter while enforcing optimistic revision checks. */
@@ -1310,6 +1493,78 @@ export class DocumentSpaceService {
   async readDocument(spaceId: string, docPath: string): Promise<DocumentRecord> {
     const provider = await this.providerFor(spaceId)
     return provider.readDocument(spaceId, docPath)
+  }
+
+  /** Aggregate read-only Markdown checklist items across a space using provider scanning or a bounded read fallback. */
+  async listChecklists(
+    spaceId: string,
+    options: { folderPath?: string, maxFiles?: number, maxItems?: number } = {},
+  ): Promise<DocumentChecklistsResult> {
+    const provider = await this.providerFor(spaceId)
+    if (provider.listChecklists)
+      return provider.listChecklists(spaceId, options)
+
+    const fileLimit = clampLimit(options.maxFiles, maxChecklistScanFiles)
+    const itemLimit = clampLimit(options.maxItems, maxChecklistScanItems)
+    const items: DocumentChecklistItem[] = []
+    let scannedFiles = 0
+    let partial = false
+    const seenDocs = new Set<string>()
+    const baseRel = normalizeDocumentPath(options.folderPath ?? '', { allowEmpty: true })
+
+    const scanDoc = async (docPath: string): Promise<void> => {
+      if (seenDocs.has(docPath))
+        return
+      if (scannedFiles >= fileLimit) {
+        partial = true
+        return
+      }
+      seenDocs.add(docPath)
+      scannedFiles++
+      const doc = await provider.readDocument(spaceId, docPath)
+      const status = typeof doc.frontmatter.status === 'string' && doc.frontmatter.status.trim()
+        ? doc.frontmatter.status.trim()
+        : undefined
+      for (const item of extractDocumentChecklists(doc.rawContent, doc.path, {
+        title: doc.title,
+        updatedAt: doc.updatedAt,
+        ...(status ? { status } : {}),
+      })) {
+        if (items.length >= itemLimit) {
+          partial = true
+          return
+        }
+        items.push(item)
+      }
+    }
+
+    const walk = async (parentPath: string, depth: number): Promise<void> => {
+      const nodes = await provider.listNodes(spaceId, parentPath)
+      for (const node of nodes) {
+        if (node.kind === 'folder') {
+          if (depth >= documentSpaceWatchDepth) {
+            partial = true
+            continue
+          }
+          await walk(node.path, depth + 1)
+        }
+        else if (node.kind === 'bundle') {
+          if (node.primaryDocumentPath)
+            await scanDoc(node.primaryDocumentPath)
+          if (depth >= documentSpaceWatchDepth) {
+            partial = true
+            continue
+          }
+          await walk(node.path, depth + 1)
+        }
+        else {
+          await scanDoc(node.path)
+        }
+      }
+    }
+
+    await walk(baseRel, 0)
+    return { items: items.sort(compareDocumentChecklists), partial }
   }
 
   /** Update a document with optimistic revision protection. */

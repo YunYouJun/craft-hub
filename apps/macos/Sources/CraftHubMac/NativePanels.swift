@@ -37,7 +37,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
     palettePanel!.displayIfNeeded()
     PerformanceTrace.mark(.palettePresented)
   }
-  func showCapture() {
+  func showCapture(seed: CaptureSeed? = nil) {
     PerformanceTrace.mark(.captureRequested)
     palettePanel?.orderOut(nil)
     palette.closed()
@@ -63,7 +63,7 @@ final class NativePanels: NSObject, NSWindowDelegate {
           },
           yunleAuth: yunleAuth))
     }
-    capture.opened()
+    capture.opened(seed: seed)
     capturePanel?.title = L10n.text.copy("快速记录", "Quick Capture")
     onSurfaceOpened()
     present(capturePanel!)

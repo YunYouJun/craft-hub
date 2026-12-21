@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import type { Editor } from '@tiptap/core'
 import type { DocumentPropertyValue, DocumentRecord, DocumentSpace } from 'craft-hub'
+import type { FormSelectOption } from '../components/ui/select'
+import type { CaptureSeed } from '../native-host'
 import type { SlashCommandItem } from './SlashCommandMenu.vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Button as UiButton } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { NavigationItem, NavigationList } from '../components/ui/navigation'
+import { FormSelect } from '../components/ui/select'
 import { useI18n } from '../i18n'
 import Icon from '../NavigationIcon.vue'
+import { formatDocumentStatusLabel, resolveDocumentStatusTone } from './document-status'
 import { formatRawDocument, markdownToTiptap, parseRawDocument, tiptapToMarkdown } from './markdown-codec'
 import SlashCommandMenu from './SlashCommandMenu.vue'
 import { createDocumentEditorExtensions, resolveSpaceAssetUrl } from './tiptap-extensions'
@@ -41,6 +46,7 @@ const emit = defineEmits<{
   requestSubpageCard: []
   toggleFocus: []
   copyHandoff: [selectionText: string]
+  captureTodo: [seed: CaptureSeed]
 }>()
 
 const { locale } = useI18n()
@@ -48,6 +54,7 @@ const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
 
 const isReadOnly = computed(() => Boolean(props.space.readOnly || props.document.readOnly))
 const mode = ref<'visual' | 'markdown'>('visual')
+const canvasScrolled = ref(false)
 const titleDraft = ref(props.document.title)
 const frontmatterDraft = ref<Record<string, unknown>>({ ...props.document.frontmatter })
 const markdownDraft = ref(props.document.markdown)
@@ -76,6 +83,17 @@ const activeTags = computed<string[]>(() => {
 })
 
 const activeStatus = computed(() => typeof frontmatterDraft.value.status === 'string' ? frontmatterDraft.value.status : '')
+const activeStatusTone = computed(() => resolveDocumentStatusTone(activeStatus.value))
+const statusSelectValue = computed(() => activeStatus.value || '__none__')
+const statusSelectOptions = computed<FormSelectOption[]>(() => {
+  const base = ['draft', 'active', 'review', 'ready', 'archived']
+  if (activeStatus.value && !base.includes(activeStatus.value))
+    base.push(activeStatus.value)
+  return [
+    { value: '__none__', label: copy('无', 'None') },
+    ...base.map(value => ({ value, label: formatDocumentStatusLabel(value, locale.value) })),
+  ]
+})
 
 const customProperties = computed<Array<[string, DocumentPropertyValue]>>(() => {
   const result: Array<[string, DocumentPropertyValue]> = []
@@ -293,8 +311,8 @@ function handleRawInput(): void {
   emitCurrentDraft()
 }
 
-function updateStatusProperty(event: Event): void {
-  const nextStatus = (event.target as HTMLSelectElement).value
+function updateStatusProperty(nextValue: string): void {
+  const nextStatus = nextValue === '__none__' ? '' : nextValue
   const nextFrontmatter = { ...frontmatterDraft.value }
   if (nextStatus)
     nextFrontmatter.status = nextStatus
@@ -302,6 +320,12 @@ function updateStatusProperty(event: Event): void {
     delete nextFrontmatter.status
   frontmatterDraft.value = nextFrontmatter
   emitCurrentDraft()
+}
+
+function handleCanvasScroll(event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLElement)
+    canvasScrolled.value = target.scrollTop > 0
 }
 
 function addTag(): void {
@@ -418,13 +442,30 @@ function triggerSave(): void {
   emit('save', flushDraft())
 }
 
-function triggerCopyHandoff(): void {
-  let selectedText = ''
+function currentSelectionText(): string {
   if (mode.value === 'visual' && editor.value) {
     const { from, to, empty } = editor.value.state.selection
     if (!empty)
-      selectedText = editor.value.state.doc.textBetween(from, to, '\n')
+      return editor.value.state.doc.textBetween(from, to, '\n')
   }
+  return ''
+}
+
+function buildTodoSeed(preferredTitle?: string): CaptureSeed {
+  const docTitle = titleDraft.value.trim() || props.document.title
+  const title = (preferredTitle?.trim() || currentSelectionText().trim() || docTitle).slice(0, 500)
+  return {
+    title,
+    notes: copy(`来源文档：${docTitle}`, `From document: ${docTitle}`),
+  }
+}
+
+function triggerCaptureTodo(preferredTitle?: string): void {
+  emit('captureTodo', buildTodoSeed(preferredTitle))
+}
+
+function triggerCopyHandoff(): void {
+  const selectedText = currentSelectionText()
   emit('copyHandoff', selectedText)
   handoffCopied.value = true
   if (handoffResetTimer)
@@ -470,30 +511,24 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="craft-editor-shell" @keydown.meta.s.prevent="triggerSave" @keydown.ctrl.s.prevent="triggerSave">
-    <header class="craft-editor-toolbar">
+    <header class="craft-editor-toolbar" :class="{ scrolled: canvasScrolled }">
       <div class="craft-editor-toolbar-left">
-        <div class="craft-mode-switch" role="tablist" :aria-label="copy('编辑模式', 'Editor mode')">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="mode === 'visual'"
-            :class="{ active: mode === 'visual' }"
+        <NavigationList role="group" variant="segmented" :aria-label="copy('编辑模式', 'Editor mode')">
+          <NavigationItem
+            :aria-pressed="mode === 'visual'"
             data-testid="mode-visual"
             @click="switchMode('visual')"
           >
             {{ copy('所见即所得', 'Visual') }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="mode === 'markdown'"
-            :class="{ active: mode === 'markdown' }"
+          </NavigationItem>
+          <NavigationItem
+            :aria-pressed="mode === 'markdown'"
             data-testid="mode-markdown"
             @click="switchMode('markdown')"
           >
             Markdown
-          </button>
-        </div>
+          </NavigationItem>
+        </NavigationList>
 
         <span
           class="craft-save-pill"
@@ -519,6 +554,10 @@ onBeforeUnmount(() => {
           <Icon name="collection" />
           {{ copy('子页面卡片', 'Subpage card') }}
         </UiButton>
+        <UiButton size="compact" variant="ghost" data-testid="toolbar-send-to-todo" @click="triggerCaptureTodo()">
+          <Icon name="list" />
+          {{ copy('转为云待办', 'Send to To-Do') }}
+        </UiButton>
         <UiButton size="compact" variant="secondary" data-testid="copy-ai-handoff" @click="triggerCopyHandoff">
           <Icon :name="handoffCopied ? 'check' : 'copy'" />
           {{ handoffCopied ? copy('已复制上下文', 'Copied') : copy('复制 AI 上下文', 'AI Handoff') }}
@@ -542,7 +581,7 @@ onBeforeUnmount(() => {
 
     <p v-if="saveError" class="craft-save-error" role="alert">{{ saveError }}</p>
 
-    <div class="craft-canvas-scroll">
+    <div class="craft-canvas-scroll" @scroll="handleCanvasScroll">
       <div class="craft-canvas-column">
         <figure v-if="coverPreviewUrl" class="craft-document-cover">
           <img :src="coverPreviewUrl" :alt="titleDraft" />
@@ -560,22 +599,18 @@ onBeforeUnmount(() => {
           />
 
           <div class="craft-properties-row">
-            <label v-if="!isReadOnly || activeStatus" class="craft-property-chip">
+            <div v-if="!isReadOnly || activeStatus" class="craft-property-chip craft-status-chip" :data-tone="activeStatusTone">
+              <span class="craft-status-dot" aria-hidden="true" />
               <span class="craft-property-key">{{ copy('状态', 'Status') }}</span>
-              <select
-                :value="activeStatus"
+              <FormSelect
+                :model-value="statusSelectValue"
+                :options="statusSelectOptions"
                 :disabled="isReadOnly"
-                class="craft-property-select"
-                aria-label="Document status"
-                @change="updateStatusProperty"
-              >
-                <option value="">{{ copy('无', 'None') }}</option>
-                <option value="draft">{{ copy('草稿', 'draft') }}</option>
-                <option value="active">{{ copy('进行中', 'active') }}</option>
-                <option value="ready">{{ copy('就绪', 'ready') }}</option>
-                <option value="archived">{{ copy('归档', 'archived') }}</option>
-              </select>
-            </label>
+                :aria-label="copy('文档状态', 'Document status')"
+                test-id="document-status-select"
+                @update:model-value="updateStatusProperty"
+              />
+            </div>
 
             <span v-for="tag in activeTags" :key="tag" class="craft-tag-chip">
               #{{ tag }}
@@ -617,6 +652,8 @@ onBeforeUnmount(() => {
           <button type="button" :class="{ active: editor.isActive('heading', { level: 2 }) }" title="Heading 2" @mousedown.prevent="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
           <button type="button" :class="{ active: editor.isActive('heading', { level: 3 }) }" title="Heading 3" @mousedown.prevent="editor.chain().focus().toggleHeading({ level: 3 }).run()">H3</button>
           <button type="button" :class="{ active: editor.isActive('link') }" title="Link" @mousedown.prevent="linkInputOpen = !linkInputOpen">Link</button>
+          <span class="craft-bubble-divider" />
+          <button type="button" data-testid="bubble-send-to-todo" :title="copy('发送到云待办', 'Send selection to Cloud To-Do')" @mousedown.prevent="triggerCaptureTodo(currentSelectionText())">To-Do</button>
           <form v-if="linkInputOpen" class="craft-bubble-link-form" @submit.prevent="applySelectionLink">
             <Input v-model="linkUrlInput" placeholder="https://..." aria-label="Link URL" />
             <UiButton type="submit" size="compact" variant="primary">{{ copy('应用', 'Set') }}</UiButton>
@@ -664,9 +701,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid transparent;
   background: var(--surface);
   padding: var(--space-2) var(--space-4);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.craft-editor-toolbar.scrolled {
+  border-bottom-color: var(--border);
 }
 .craft-editor-toolbar-left,
 .craft-editor-toolbar-right {
@@ -674,28 +715,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-.craft-mode-switch {
-  display: inline-flex;
-  gap: 2px;
-  border: 1px solid var(--navigation-track-border);
-  border-radius: var(--control-radius);
-  background: var(--navigation-track-background);
-  padding: 2px;
-}
-.craft-mode-switch button {
-  min-height: 24px;
-  border-radius: var(--navigation-segmented-item-radius);
-  background: transparent;
-  padding: 2px 10px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-.craft-mode-switch button.active {
-  background: var(--navigation-selection-background);
-  color: var(--text);
-  box-shadow: var(--navigation-selection-shadow);
 }
 .craft-save-pill {
   border-radius: var(--radius-pill);
@@ -737,9 +756,9 @@ onBeforeUnmount(() => {
   background: var(--surface);
 }
 .craft-canvas-column {
-  width: min(740px, 100%);
+  width: min(760px, 100%);
   margin: 0 auto;
-  padding: var(--space-5) var(--page-padding-inline) 72px;
+  padding: var(--space-5) var(--page-padding-inline) 80px;
 }
 .craft-document-cover {
   margin: 0 0 var(--space-4);
@@ -747,6 +766,7 @@ onBeforeUnmount(() => {
   border-radius: var(--panel-radius);
   border: 1px solid var(--border);
   max-height: 220px;
+  box-shadow: var(--surface-shadow);
 }
 .craft-document-cover img {
   display: block;
@@ -799,12 +819,35 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-weight: 500;
 }
-.craft-property-select {
+.craft-status-chip {
+  padding: 2px 4px 2px 10px;
+}
+.craft-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--muted);
+}
+.craft-status-chip[data-tone='planning'] .craft-status-dot {
+  background: var(--status-planning);
+}
+.craft-status-chip[data-tone='active'] .craft-status-dot {
+  background: var(--accent);
+}
+.craft-status-chip[data-tone='review'] .craft-status-dot {
+  background: var(--status-review);
+}
+.craft-status-chip[data-tone='resolved'] .craft-status-dot {
+  background: var(--status-resolved);
+}
+.craft-status-chip :deep(.ui-select-trigger) {
+  min-width: 84px;
+  height: 24px;
   border: 0;
-  outline: none;
-  background-color: transparent;
-  padding-inline: 0 18px;
-  color: var(--text);
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 2px 24px;
   font-size: var(--font-size-caption);
   font-weight: 500;
 }

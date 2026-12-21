@@ -1,18 +1,29 @@
 <script setup lang="ts">
-import type { DocumentCard, DocumentNode, DocumentRecord, DocumentSpace, DocumentSpaceChangeEvent } from 'craft-hub'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import type { DocumentCard, DocumentChecklistItem, DocumentNode, DocumentRecord, DocumentSpace, DocumentSpaceChangeEvent } from 'craft-hub'
+import type { FormSelectOption } from './components/ui/select'
+import type { CaptureSeed } from './native-host'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { Button as UiButton } from './components/ui/button'
 import { DialogShell } from './components/ui/dialog'
 import { Input } from './components/ui/input'
+import { LoadingState } from './components/ui/loading'
+import { NavigationItem, NavigationList } from './components/ui/navigation'
+import { FormSelect } from './components/ui/select'
+import { SkeletonList } from './components/ui/skeleton'
+import { ActionToast, useActionToast } from './components/ui/toast'
 import { subscribeDocumentSpaceChanges } from './document-space-events'
 import CraftDocumentEditor from './documents/CraftDocumentEditor.vue'
+import { formatDocumentStatusLabel, resolveDocumentStatusTone, resolveNodeCoverUrl } from './documents/document-status'
+import DocumentChecklistsView from './documents/DocumentChecklistsView.vue'
+import DocumentCollectionView from './documents/DocumentCollectionView.vue'
 import DocumentConflictBanner from './documents/DocumentConflictBanner.vue'
 import DocumentTreeBranch from './documents/DocumentTreeBranch.vue'
 import { formatRawDocument } from './documents/markdown-codec'
 import { useI18n } from './i18n'
 import { reportNativeDraftDirty } from './native-host'
 import Icon from './NavigationIcon.vue'
+import { quickCaptureBridgeKey } from './quick-capture'
 import { matchesShortcut } from './shortcuts'
 import { useWorkbenchStore } from './store'
 import VisualIcon from './VisualIcon.vue'
@@ -31,7 +42,10 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:focusMode': [value: boolean]
   'navigate': [spaceId: string, docPath?: string]
+  'capture-todo': [seed: CaptureSeed]
 }>()
+
+const openQuickCapture = inject(quickCaptureBridgeKey, undefined)
 
 const store = useWorkbenchStore()
 const { locale } = useI18n()
@@ -51,7 +65,21 @@ const nodesLoading = ref(false)
 const nodesError = ref('')
 const selectedFolderPath = ref(props.rootPath ?? '')
 const searchQuery = ref('')
-const collectionViewMode = ref<'grid' | 'list'>('grid')
+const collectionViewMode = ref<'grid' | 'list' | 'table'>('grid')
+const activeView = ref<'collection' | 'checklists' | 'document'>('collection')
+const mainScrolled = ref(false)
+const failedCardCovers = reactive<Record<string, boolean>>({})
+
+const checklists = ref<DocumentChecklistItem[]>([])
+const checklistsPartial = ref(false)
+const checklistsLoadedForSpace = ref('')
+const checklistsStale = ref(false)
+const checklistsLoading = ref(false)
+const checklistsError = ref('')
+
+const spaceOptions = computed<FormSelectOption[]>(() =>
+  spaces.value.map(space => ({ value: space.id, label: space.title })),
+)
 
 const activeDocument = ref<DocumentRecord>()
 const documentLoading = ref(false)
@@ -78,8 +106,7 @@ const createTitle = ref('')
 const createSubmitting = ref(false)
 const createError = ref('')
 
-const handoffToast = ref('')
-let handoffToastTimer: ReturnType<typeof setTimeout> | undefined
+const { message: actionToast, notify: notifyToast } = useActionToast()
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined
 let stopSpaceEvents: (() => void) | undefined
 
@@ -95,18 +122,7 @@ const activeBundleDir = computed(() => {
 
 const rootNodes = computed(() => nodesByParent[props.rootPath ?? ''] ?? [])
 
-const collectionNodes = computed(() => {
-  const list = nodesByParent[selectedFolderPath.value] ?? []
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q)
-    return list
-  return list.filter(node =>
-    node.title.toLowerCase().includes(q)
-    || node.name.toLowerCase().includes(q)
-    || (node.summary?.toLowerCase().includes(q) ?? false)
-    || (node.tags?.some(tag => tag.toLowerCase().includes(q)) ?? false),
-  )
-})
+const collectionNodes = computed(() => nodesByParent[selectedFolderPath.value] ?? [])
 
 const breadcrumbs = computed(() => {
   if (!activeSpace.value)
@@ -128,6 +144,86 @@ function resetSpaceTreeState(): void {
     delete nodesByParent[key]
   for (const key of Object.keys(expandedFolders))
     delete expandedFolders[key]
+  for (const key of Object.keys(failedCardCovers))
+    delete failedCardCovers[key]
+}
+
+async function flushPendingDraftIfNeeded(): Promise<boolean> {
+  if (conflictState.value || saving.value)
+    return false
+  if (draftDirty.value && activeDocument.value && !isReadOnly.value)
+    return saveNow()
+  return true
+}
+
+async function guardNavigationBeforeLeavingDocument(): Promise<boolean> {
+  const ok = await flushPendingDraftIfNeeded()
+  if (!ok) {
+    notifyToast(copy('当前文档尚未保存或存在冲突，请先处理后再切换。', 'Save or resolve conflicts in the current document before leaving.'), true)
+    return false
+  }
+  return true
+}
+
+function handleCaptureTodo(seed: CaptureSeed): void {
+  emit('capture-todo', seed)
+  openQuickCapture?.(seed)
+}
+
+async function loadSpaceChecklists(): Promise<void> {
+  const spaceId = activeSpaceId.value
+  if (!spaceId)
+    return
+  checklistsLoading.value = true
+  checklistsError.value = ''
+  try {
+    const result = await api.documentSpaceChecklists(spaceId, props.rootPath ?? '')
+    if (activeSpaceId.value !== spaceId)
+      return
+    checklists.value = result.items
+    checklistsPartial.value = result.partial
+    checklistsLoadedForSpace.value = spaceId
+    checklistsStale.value = false
+  }
+  catch (caught) {
+    if (activeSpaceId.value !== spaceId)
+      return
+    checklistsError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    if (activeSpaceId.value === spaceId)
+      checklistsLoading.value = false
+  }
+}
+
+async function openChecklistsView(): Promise<void> {
+  if (!activeSpaceId.value)
+    return
+  if (!await guardNavigationBeforeLeavingDocument())
+    return
+  clearAutosave()
+  activeDocument.value = undefined
+  conflictState.value = undefined
+  draftDirty.value = false
+  activeView.value = 'checklists'
+  mainScrolled.value = false
+  emit('navigate', activeSpaceId.value)
+  if (checklistsLoadedForSpace.value !== activeSpaceId.value || checklistsStale.value)
+    await loadSpaceChecklists()
+}
+
+function handleMainScroll(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLElement))
+    return
+  if (target.matches('.spaces-collection-view, .spaces-checklists-view, .craft-canvas-scroll'))
+    mainScrolled.value = target.scrollTop > 0
+}
+
+function subpageCoverUrl(card: DocumentCard): string {
+  if (!activeSpaceId.value || failedCardCovers[card.path])
+    return ''
+  return resolveNodeCoverUrl(activeSpaceId.value, card)
 }
 
 async function loadNodes(parentPath = ''): Promise<DocumentNode[]> {
@@ -152,10 +248,12 @@ async function loadNodes(parentPath = ''): Promise<DocumentNode[]> {
 async function openDocument(docPath: string, options: { emitNav?: boolean } = { emitNav: true }): Promise<void> {
   if (!activeSpaceId.value || !docPath)
     return
-  if (draftDirty.value && !conflictState.value && activeDocument.value && !isReadOnly.value && activeDocument.value.path !== docPath)
-    await saveNow()
+  if (activeDocument.value?.path !== docPath && !await guardNavigationBeforeLeavingDocument())
+    return
 
   clearAutosave()
+  activeView.value = 'document'
+  mainScrolled.value = false
   documentLoading.value = true
   documentError.value = ''
   conflictState.value = undefined
@@ -186,13 +284,22 @@ async function openDocument(docPath: string, options: { emitNav?: boolean } = { 
 async function selectSpace(spaceId: string, initialDoc?: string): Promise<void> {
   if (!spaceId)
     return
+  if (activeSpaceId.value && activeSpaceId.value !== spaceId && !await guardNavigationBeforeLeavingDocument())
+    return
   clearAutosave()
   activeSpaceId.value = spaceId
   activeDocument.value = undefined
+  activeView.value = 'collection'
+  mainScrolled.value = false
   conflictState.value = undefined
   draftDirty.value = false
   saveError.value = ''
   documentError.value = ''
+  checklists.value = []
+  checklistsPartial.value = false
+  checklistsLoadedForSpace.value = ''
+  checklistsStale.value = false
+  checklistsError.value = ''
   selectedFolderPath.value = props.rootPath ?? ''
   resetSpaceTreeState()
   const rootList = await loadNodes(props.rootPath ?? '')
@@ -244,7 +351,12 @@ async function toggleFolder(folderPath: string): Promise<void> {
 
 async function selectNode(node: DocumentNode): Promise<void> {
   if (node.kind === 'folder') {
+    if (!await guardNavigationBeforeLeavingDocument())
+      return
+    clearAutosave()
     activeDocument.value = undefined
+    activeView.value = 'collection'
+    mainScrolled.value = false
     selectedFolderPath.value = node.path
     expandedFolders[node.path] = true
     await loadNodes(node.path)
@@ -255,8 +367,13 @@ async function selectNode(node: DocumentNode): Promise<void> {
   await openDocument(node.primaryDocumentPath ?? node.path)
 }
 
-function enterCollectionFolder(folderPath = ''): void {
+async function enterCollectionFolder(folderPath = ''): Promise<void> {
+  if (!await guardNavigationBeforeLeavingDocument())
+    return
+  clearAutosave()
   activeDocument.value = undefined
+  activeView.value = 'collection'
+  mainScrolled.value = false
   conflictState.value = undefined
   draftDirty.value = false
   selectedFolderPath.value = folderPath
@@ -395,9 +512,11 @@ function handleDraftUpdate(payload: { title: string, frontmatter: Record<string,
   }, 800)
 }
 
-async function saveNow(force = false, explicitPayload?: { markdown: string, frontmatter: Record<string, unknown> }): Promise<void> {
-  if (!activeSpaceId.value || !activeDocument.value || isReadOnly.value || saving.value)
-    return
+async function saveNow(force = false, explicitPayload?: { markdown: string, frontmatter: Record<string, unknown> }): Promise<boolean> {
+  if (!activeSpaceId.value || !activeDocument.value || isReadOnly.value)
+    return true
+  if (saving.value)
+    return false
   clearAutosave()
   const payload = explicitPayload ?? editorRef.value?.flushDraft() ?? {
     markdown: draftMarkdown.value,
@@ -421,7 +540,7 @@ async function saveNow(force = false, explicitPayload?: { markdown: string, fron
         message: result.message,
         localContent: formatRawDocument(payload.markdown, payload.frontmatter),
       }
-      return
+      return false
     }
     activeDocument.value = result.document
     lastKnownRevision.value = result.document.revision
@@ -431,9 +550,15 @@ async function saveNow(force = false, explicitPayload?: { markdown: string, fron
     draftDirty.value = false
     conflictState.value = undefined
     await loadNodes(result.document.folderPath ?? '')
+    if (activeView.value === 'checklists')
+      void loadSpaceChecklists()
+    else if (checklistsLoadedForSpace.value === activeSpaceId.value)
+      checklistsStale.value = true
+    return true
   }
   catch (caught) {
     saveError.value = caught instanceof Error ? caught.message : String(caught)
+    return false
   }
   finally {
     saving.value = false
@@ -475,15 +600,10 @@ async function handleCopyHandoff(selectionText: string): Promise<void> {
   const payload = lines.join('\n')
   try {
     await navigator.clipboard?.writeText(payload)
-    handoffToast.value = copy('已复制 AI / Paseo 上下文', 'Copied AI / Paseo handoff context')
-    if (handoffToastTimer)
-      clearTimeout(handoffToastTimer)
-    handoffToastTimer = setTimeout(() => {
-      handoffToast.value = ''
-    }, 2200)
+    notifyToast(copy('已复制 AI / Paseo 上下文', 'Copied AI / Paseo handoff context'))
   }
   catch {
-    handoffToast.value = copy('复制失败，请检查剪贴板权限', 'Clipboard unavailable')
+    notifyToast(copy('复制失败，请检查剪贴板权限', 'Clipboard unavailable'), true)
   }
 }
 
@@ -497,6 +617,12 @@ async function handleExternalChange(event: DocumentSpaceChangeEvent): Promise<vo
       affectedDirs.add(changedPath.slice(0, slash))
   }
   await Promise.all([...affectedDirs].map(dir => loadNodes(dir).catch(() => [])))
+  if (event.paths.some(path => path.toLowerCase().endsWith('.md'))) {
+    if (activeView.value === 'checklists')
+      void loadSpaceChecklists()
+    else if (checklistsLoadedForSpace.value === activeSpaceId.value)
+      checklistsStale.value = true
+  }
 
   const currentDoc = activeDocument.value
   if (!currentDoc || !event.paths.includes(currentDoc.path))
@@ -559,6 +685,8 @@ watch(() => [props.initialSpaceId, props.initialDocPath] as const, ([spaceId, do
   }
   if (!docPath && prevDocPath && spaceId === activeSpaceId.value) {
     activeDocument.value = undefined
+    if (activeView.value === 'document')
+      activeView.value = 'collection'
     conflictState.value = undefined
     draftDirty.value = false
   }
@@ -581,8 +709,6 @@ onBeforeUnmount(() => {
   if (!props.embedded)
     window.removeEventListener('keydown', onKeydown)
   clearAutosave()
-  if (handoffToastTimer)
-    clearTimeout(handoffToastTimer)
   stopSpaceEvents?.()
   reportNativeDraftDirty(false)
 })
@@ -593,18 +719,15 @@ onBeforeUnmount(() => {
     <aside v-if="!focusMode" class="spaces-sidebar" data-testid="spaces-sidebar">
       <header class="spaces-sidebar-header">
         <div class="spaces-selector-row">
-          <select
+          <FormSelect
             v-if="spaces.length"
-            :value="activeSpaceId"
-            class="spaces-selector"
-            aria-label="Document space"
-            data-testid="space-selector"
-            @change="selectSpace(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="space in spaces" :key="space.id" :value="space.id">
-              {{ space.title }}
-            </option>
-          </select>
+            class="spaces-selector-control"
+            :model-value="activeSpaceId"
+            :options="spaceOptions"
+            :aria-label="copy('文档空间', 'Document space')"
+            test-id="space-selector"
+            @update:model-value="value => selectSpace(value)"
+          />
           <strong v-else class="spaces-sidebar-title">{{ copy('文档空间', 'Document Spaces') }}</strong>
 
           <UiButton
@@ -631,19 +754,36 @@ onBeforeUnmount(() => {
           </UiButton>
         </div>
 
-        <div v-if="activeSpace" class="spaces-quick-actions">
-          <UiButton
+        <NavigationList v-if="activeSpace" variant="sidebar" class="spaces-primary-nav" :aria-label="copy('空间视图', 'Space views')">
+          <NavigationItem
+            :aria-current="activeView === 'collection' && selectedFolderPath === (rootPath ?? '') ? 'page' : undefined"
+            data-testid="space-all-docs-button"
+            @click="enterCollectionFolder(rootPath ?? '')"
+          >
+            <template #icon><Icon name="collection" /></template>
+            <span class="ui-navigation-label">{{ copy('全部文档', 'All Documents') }}</span>
+          </NavigationItem>
+          <NavigationItem
             v-if="!activeSpace.readOnly"
-            size="compact"
-            variant="secondary"
             data-testid="daily-note-button"
             @click="openTodayDailyNote"
           >
-            <Icon name="calendar" />
-            {{ copy('今日笔记', 'Daily Note') }}
-          </UiButton>
+            <template #icon><Icon name="calendar" /></template>
+            <span class="ui-navigation-label">{{ copy('今日笔记', 'Daily Note') }}</span>
+            <kbd class="spaces-nav-hint">⌘J</kbd>
+          </NavigationItem>
+          <NavigationItem
+            :aria-current="activeView === 'checklists' ? 'page' : undefined"
+            data-testid="space-checklists-button"
+            @click="openChecklistsView"
+          >
+            <template #icon><Icon name="list" /></template>
+            <span class="ui-navigation-label">{{ copy('文档检查清单', 'Checklists') }}</span>
+          </NavigationItem>
+        </NavigationList>
+
+        <div v-if="activeSpace && activeSpace.capabilities.create && !activeSpace.readOnly" class="spaces-quick-actions">
           <UiButton
-            v-if="activeSpace.capabilities.create && !activeSpace.readOnly"
             size="compact"
             variant="secondary"
             data-testid="new-document-button"
@@ -653,7 +793,6 @@ onBeforeUnmount(() => {
             {{ copy('新建页面', 'New page') }}
           </UiButton>
           <UiButton
-            v-if="activeSpace.capabilities.create && !activeSpace.readOnly"
             size="compact"
             variant="ghost"
             :title="copy('新建目录卡片包', 'New folder bundle')"
@@ -670,7 +809,7 @@ onBeforeUnmount(() => {
           <input
             v-model="searchQuery"
             type="search"
-            :placeholder="copy('过滤文档与卡片…', 'Filter pages and cards…')"
+            :placeholder="copy('过滤文档、卡片与清单…', 'Filter pages, cards, and checklists…')"
             aria-label="Filter documents"
             data-testid="space-search-input"
           />
@@ -681,9 +820,7 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="spaces-tree-scroll">
-        <p v-if="spacesLoading || (nodesLoading && !rootNodes.length)" class="spaces-tree-empty">
-          {{ copy('正在加载文档空间…', 'Loading spaces…') }}
-        </p>
+        <SkeletonList v-if="spacesLoading || (nodesLoading && !rootNodes.length)" :label="copy('正在加载文档空间…', 'Loading spaces…')" :rows="5" :meta="false" />
         <p v-else-if="nodesError" class="spaces-tree-error">{{ nodesError }}</p>
         <p v-else-if="activeSpace && !rootNodes.length" class="spaces-tree-empty">
           {{ copy('此目录中还没有 Markdown 文档。', 'No Markdown documents in this folder yet.') }}
@@ -694,7 +831,7 @@ onBeforeUnmount(() => {
           :nodes-by-parent="nodesByParent"
           :expanded-folders="expandedFolders"
           :active-doc-path="activeDocument?.path ?? ''"
-          :active-folder-path="selectedFolderPath"
+          :active-folder-path="activeView === 'collection' ? selectedFolderPath : ''"
           :search-query="searchQuery"
           @toggle-folder="toggleFolder"
           @select-node="selectNode"
@@ -702,8 +839,8 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <main class="spaces-main">
-      <div v-if="handoffToast" class="spaces-toast" role="status">{{ handoffToast }}</div>
+    <main class="spaces-main" @scroll.capture="handleMainScroll">
+      <ActionToast :message="actionToast" />
 
       <section v-if="!spacesLoading && !spaces.length" class="spaces-empty-onboarding" data-testid="spaces-empty-state">
         <div class="spaces-empty-card">
@@ -722,12 +859,16 @@ onBeforeUnmount(() => {
       </section>
 
       <template v-else-if="activeSpace">
-        <nav v-if="breadcrumbs.length || activeDocument" class="spaces-breadcrumbs" aria-label="Document breadcrumbs">
+        <nav v-if="breadcrumbs.length || activeDocument || activeView === 'checklists'" class="spaces-breadcrumbs" :class="{ scrolled: mainScrolled }" aria-label="Document breadcrumbs">
           <button type="button" class="spaces-breadcrumb-item" data-testid="breadcrumb-root" @click="enterCollectionFolder(rootPath ?? '')">
             <Icon name="folderOpen" />
             {{ activeSpace.title }}
           </button>
-          <template v-for="(crumb, index) in breadcrumbs" :key="crumb.path">
+          <template v-if="activeView === 'checklists'">
+            <Icon name="arrowRight" class="spaces-breadcrumb-sep" />
+            <span class="spaces-breadcrumb-item current">{{ copy('文档检查清单', 'Checklists') }}</span>
+          </template>
+          <template v-for="(crumb, index) in breadcrumbs" v-else :key="crumb.path">
             <Icon name="arrowRight" class="spaces-breadcrumb-sep" />
             <button
               type="button"
@@ -750,12 +891,9 @@ onBeforeUnmount(() => {
           </UiButton>
         </nav>
 
-        <section v-if="documentLoading && !activeDocument" class="spaces-loading-panel">
-          <Icon name="loading" />
-          <span>{{ copy('正在打开文档…', 'Opening document…') }}</span>
-        </section>
+        <LoadingState v-if="activeView === 'document' && documentLoading && !activeDocument" class="spaces-loading-panel" :label="copy('正在打开文档…', 'Opening document…')" variant="page" />
 
-        <section v-else-if="activeDocument" class="spaces-document-view">
+        <section v-else-if="activeView === 'document' && activeDocument" class="spaces-document-view">
           <DocumentConflictBanner
             v-if="conflictState"
             :path="activeDocument.path"
@@ -784,6 +922,7 @@ onBeforeUnmount(() => {
             @request-subpage-card="openCreateDialog('subpage-card')"
             @toggle-focus="emit('update:focusMode', !focusMode)"
             @copy-handoff="handleCopyHandoff"
+            @capture-todo="handleCaptureTodo"
           />
 
           <footer v-if="activeDocument.cards.length || activeBundleDir" class="spaces-subpage-strip" data-testid="subpage-cards-strip">
@@ -800,107 +939,69 @@ onBeforeUnmount(() => {
                 {{ copy('添加子页面卡片', 'Add subpage card') }}
               </UiButton>
             </div>
-            <div v-if="activeDocument.cards.length" class="spaces-card-grid compact">
+            <div v-if="activeDocument.cards.length" class="spaces-subpage-grid">
               <button
                 v-for="card in activeDocument.cards"
                 :key="card.path"
                 type="button"
-                class="spaces-collection-card"
+                class="spaces-subpage-card"
                 data-testid="subpage-card-item"
                 @click="openSubpageFromCard(card)"
               >
-                <span class="spaces-card-icon">
-                  <VisualIcon v-if="card.icon" :icon="card.icon" :fallback="card.kind === 'bundle' ? 'folderOpen' : 'docs'" />
-                  <Icon v-else :name="card.kind === 'bundle' ? 'folderOpen' : 'docs'" />
+                <span v-if="subpageCoverUrl(card)" class="spaces-subpage-cover">
+                  <img :src="subpageCoverUrl(card)" :alt="card.title" loading="lazy" @error="failedCardCovers[card.path] = true" />
                 </span>
-                <span class="spaces-card-body">
-                  <strong>{{ card.title }}</strong>
-                  <small v-if="card.summary">{{ card.summary }}</small>
-                  <small v-else>{{ card.path }}</small>
+                <span class="spaces-subpage-content">
+                  <span class="spaces-card-icon">
+                    <VisualIcon v-if="card.icon" :icon="card.icon" :fallback="card.kind === 'bundle' ? 'folderOpen' : 'docs'" />
+                    <Icon v-else :name="card.kind === 'bundle' ? 'folderOpen' : 'docs'" />
+                  </span>
+                  <span class="spaces-card-body">
+                    <span class="spaces-card-title-row">
+                      <strong>{{ card.title }}</strong>
+                      <span
+                        v-if="card.status"
+                        class="doc-status-pill"
+                        :data-tone="resolveDocumentStatusTone(card.status)"
+                      >
+                        {{ formatDocumentStatusLabel(card.status, locale) }}
+                      </span>
+                    </span>
+                    <small v-if="card.summary">{{ card.summary }}</small>
+                    <small v-else>{{ card.path }}</small>
+                  </span>
                 </span>
               </button>
             </div>
           </footer>
         </section>
 
-        <section v-else class="spaces-collection-view" data-testid="collection-view">
-          <header class="spaces-collection-header">
-            <div>
-              <h1>{{ selectedFolderPath ? selectedFolderPath.split('/').at(-1) : activeSpace.title }}</h1>
-              <p v-if="activeSpace.description">{{ activeSpace.description }}</p>
-              <code v-else-if="activeSpace.rootPath">{{ activeSpace.rootPath }}</code>
-            </div>
-            <div class="spaces-collection-actions">
-              <div class="spaces-view-toggle" role="tablist" aria-label="Collection view layout">
-                <button
-                  type="button"
-                  role="tab"
-                  :aria-selected="collectionViewMode === 'grid'"
-                  :class="{ active: collectionViewMode === 'grid' }"
-                  data-testid="collection-view-grid"
-                  @click="collectionViewMode = 'grid'"
-                >
-                  {{ copy('卡片网格', 'Cards') }}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  :aria-selected="collectionViewMode === 'list'"
-                  :class="{ active: collectionViewMode === 'list' }"
-                  data-testid="collection-view-list"
-                  @click="collectionViewMode = 'list'"
-                >
-                  {{ copy('列表', 'List') }}
-                </button>
-              </div>
-              <UiButton
-                v-if="activeSpace.capabilities.create && !activeSpace.readOnly"
-                size="compact"
-                variant="primary"
-                @click="openCreateDialog('document')"
-              >
-                <Icon name="plus" />
-                {{ copy('新建页面', 'New page') }}
-              </UiButton>
-            </div>
-          </header>
+        <DocumentChecklistsView
+          v-else-if="activeView === 'checklists'"
+          :space="activeSpace"
+          :items="checklists"
+          :partial="checklistsPartial"
+          :loading="checklistsLoading"
+          :error="checklistsError"
+          :search-query="searchQuery"
+          @refresh="loadSpaceChecklists"
+          @open-document="openDocument"
+          @capture-todo="handleCaptureTodo"
+        />
 
-          <div v-if="collectionNodes.length" :class="collectionViewMode === 'grid' ? 'spaces-card-grid' : 'spaces-card-list'">
-            <button
-              v-for="node in collectionNodes"
-              :key="node.path"
-              type="button"
-              class="spaces-collection-card"
-              :data-testid="`collection-node-${node.path}`"
-              @click="selectNode(node)"
-            >
-              <span class="spaces-card-icon">
-                <VisualIcon
-                  v-if="node.icon"
-                  :icon="node.icon"
-                  :fallback="node.kind === 'bundle' ? 'folderOpen' : node.kind === 'folder' ? 'folder' : 'docs'"
-                />
-                <Icon v-else :name="node.kind === 'bundle' ? 'folderOpen' : node.kind === 'folder' ? 'folder' : 'docs'" />
-              </span>
-              <span class="spaces-card-body">
-                <span class="spaces-card-title-row">
-                  <strong>{{ node.title }}</strong>
-                  <span v-if="node.status" class="spaces-card-badge">{{ node.status }}</span>
-                  <span v-else-if="node.kind === 'bundle'" class="spaces-card-badge">{{ copy('卡片包', 'Bundle') }}</span>
-                </span>
-                <small v-if="node.summary">{{ node.summary }}</small>
-                <span v-if="node.tags?.length || node.updatedAt" class="spaces-card-meta">
-                  <span v-for="tag in (node.tags ?? []).slice(0, 3)" :key="tag">#{{ tag }}</span>
-                  <time v-if="node.updatedAt">{{ new Date(node.updatedAt).toLocaleDateString(locale) }}</time>
-                </span>
-              </span>
-            </button>
-          </div>
-          <div v-else class="spaces-collection-empty">
-            <Icon name="docs" />
-            <p>{{ copy('点击左上角“今日笔记”或“新建页面”开始创作。', 'Click Daily Note or New page to start writing.') }}</p>
-          </div>
-        </section>
+        <DocumentCollectionView
+          v-else
+          :space="activeSpace"
+          :folder-path="selectedFolderPath"
+          :nodes="collectionNodes"
+          :loading="nodesLoading"
+          :search-query="searchQuery"
+          :view-mode="collectionViewMode"
+          @update:view-mode="mode => collectionViewMode = mode"
+          @select-node="selectNode"
+          @create-document="openCreateDialog('document')"
+          @create-bundle="openCreateDialog('bundle')"
+        />
       </template>
     </main>
 
@@ -986,16 +1087,28 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
 }
-.spaces-selector {
+.spaces-selector-control {
   min-width: 0;
-  height: 32px;
   flex: 1;
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--font-size-body);
+}
+.spaces-selector-control :deep(.ui-select-trigger) {
   font-weight: 600;
+}
+.spaces-primary-nav {
+  width: 100%;
+}
+.spaces-primary-nav :deep(.ui-navigation-item) {
+  width: 100%;
+  justify-content: flex-start;
+}
+.spaces-nav-hint {
+  margin-left: auto;
+  border-radius: 5px;
+  background: var(--surface-hover);
+  padding: 1px 5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-tiny);
 }
 .spaces-sidebar-title {
   flex: 1;
@@ -1136,29 +1249,19 @@ onBeforeUnmount(() => {
   overflow: hidden;
   background: var(--surface);
 }
-.spaces-toast {
-  position: absolute;
-  top: var(--space-3);
-  right: var(--space-4);
-  z-index: 20;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  padding: 4px 12px;
-  color: var(--success);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  box-shadow: var(--menu-shadow);
-}
 .spaces-breadcrumbs {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  border-bottom: 1px solid var(--border);
-  background: var(--workbench-chrome);
+  border-bottom: 1px solid transparent;
+  background: var(--surface);
   padding: 6px var(--space-4);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.spaces-breadcrumbs.scrolled {
+  border-bottom-color: var(--border);
 }
 .spaces-breadcrumb-item {
   display: inline-flex;
@@ -1227,12 +1330,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-caption);
 }
 .spaces-loading-panel {
-  display: flex;
   flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  color: var(--muted);
 }
 .spaces-document-view {
   display: flex;
@@ -1260,90 +1358,58 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-caption);
   font-weight: 600;
 }
-.spaces-collection-view {
-  flex: 1;
-  min-width: 0;
-  overflow: auto;
-  padding: var(--space-5) var(--page-padding-inline);
-}
-.spaces-collection-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.spaces-collection-header h1 {
-  margin: 0;
-  font-size: var(--page-title-size);
-}
-.spaces-collection-header p,
-.spaces-collection-header code {
-  display: block;
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.spaces-collection-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.spaces-view-toggle {
-  display: inline-flex;
-  gap: 2px;
-  border: 1px solid var(--navigation-track-border);
-  border-radius: var(--control-radius);
-  background: var(--navigation-track-background);
-  padding: 2px;
-}
-.spaces-view-toggle button {
-  min-height: 24px;
-  border-radius: var(--navigation-segmented-item-radius);
-  background: transparent;
-  padding: 2px 10px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.spaces-view-toggle button.active {
-  background: var(--navigation-selection-background);
-  color: var(--text);
-  box-shadow: var(--navigation-selection-shadow);
-}
-.spaces-card-grid {
+.spaces-subpage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-3);
 }
-.spaces-card-grid.compact {
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-}
-.spaces-card-list {
-  display: grid;
-  gap: var(--space-2);
-}
-.spaces-collection-card {
+.spaces-subpage-card {
   display: flex;
+  flex-direction: column;
   min-width: 0;
-  align-items: flex-start;
-  gap: var(--space-3);
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--surface);
-  padding: var(--space-3) var(--space-4);
+  padding: 0;
   color: var(--text);
   text-align: left;
-  transition: border-color var(--motion-duration-fast) ease, background-color var(--motion-duration-fast) ease;
+  box-shadow: var(--surface-shadow);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
-.spaces-collection-card:hover {
-  border-color: var(--border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .spaces-subpage-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--surface-shadow-hover);
+  }
+}
+.spaces-subpage-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 8;
+  max-height: 92px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
   background: var(--surface-subtle);
+}
+.spaces-subpage-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.spaces-subpage-content {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
 }
 .spaces-card-icon {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   flex: none;
   place-items: center;
   border-radius: var(--control-radius);
@@ -1354,11 +1420,12 @@ onBeforeUnmount(() => {
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 4px;
+  gap: 3px;
 }
 .spaces-card-title-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
 }
 .spaces-card-title-row strong {
@@ -1367,13 +1434,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   font-size: var(--font-size-body);
   font-weight: 600;
-}
-.spaces-card-badge {
-  border-radius: var(--radius-pill);
-  background: var(--surface-muted);
-  padding: 1px 7px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
 }
 .spaces-card-body small {
   display: -webkit-box;
@@ -1384,20 +1444,37 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-caption);
   line-height: 1.45;
 }
-.spaces-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  color: var(--muted);
+.doc-status-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  padding: 1px 7px;
+  color: var(--text-secondary);
   font-size: var(--font-size-caption);
+  font-weight: 500;
+  white-space: nowrap;
 }
-.spaces-collection-empty {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-2);
-  padding: var(--space-6);
+.doc-status-pill[data-tone='planning'] {
+  background: color-mix(in srgb, var(--status-planning) 14%, var(--surface));
+  color: var(--status-planning);
+}
+.doc-status-pill[data-tone='active'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.doc-status-pill[data-tone='review'] {
+  background: color-mix(in srgb, var(--status-review) 14%, var(--surface));
+  color: var(--status-review);
+}
+.doc-status-pill[data-tone='resolved'] {
+  background: color-mix(in srgb, var(--status-resolved) 14%, var(--surface));
+  color: var(--status-resolved);
+}
+.doc-status-pill[data-tone='archived'] {
+  background: var(--surface-muted);
   color: var(--muted);
-  text-align: center;
 }
 .spaces-dialog-form {
   display: grid;

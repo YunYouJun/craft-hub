@@ -369,3 +369,31 @@ it('restores a pending capture retry destination across temporary disconnect and
   expect(wrapper.text()).toContain('Retry personal note')
   wrapper.unmount()
 })
+
+it('prefills title and notes from a seed when empty, and preserves an existing unsaved draft', async () => {
+  vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_integration, action) => {
+    if (action === 'connection')
+      return { connected: true, accountLabel: 'Owner', session: { cacheKey: 'owner-key' }, capabilities: { create: true } }
+    if (action === 'tasks')
+      return { items: [], collections: [{ id: 'one', title: 'Tasks' }] }
+    return { id: 'new', title: 'Follow up spec' }
+  })
+
+  const emptyWrapper = mount(QuickCaptureDialog, {
+    props: { open: true, seed: { id: 1, title: 'Follow up spec', notes: 'From document: Release Plan' } },
+    global: { stubs },
+  })
+  await flushPromises()
+  expect(emptyWrapper.find<HTMLInputElement>('input[maxlength="500"]').element.value).toBe('Follow up spec')
+  expect(emptyWrapper.find<HTMLTextAreaElement>('details textarea').element.value).toBe('From document: Release Plan')
+  expect(emptyWrapper.find('[data-testid="capture-seed-notice"]').exists()).toBe(false)
+
+  await emptyWrapper.setProps({
+    seed: { id: 2, title: 'Incoming checklist item', notes: 'Should not overwrite' },
+  })
+  await flushPromises()
+  expect(emptyWrapper.find<HTMLInputElement>('input[maxlength="500"]').element.value).toBe('Follow up spec')
+  expect(emptyWrapper.find<HTMLTextAreaElement>('details textarea').element.value).toBe('From document: Release Plan')
+  expect(emptyWrapper.find('[data-testid="capture-seed-notice"]').exists()).toBe(true)
+  emptyWrapper.unmount()
+})

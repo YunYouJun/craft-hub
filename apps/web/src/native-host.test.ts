@@ -86,6 +86,11 @@ it('opens native panels only with a macOS bridge and reports application readine
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'settings' })
   expect(requestNativePanel('capture')).toBe(true)
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'capture' })
+  expect(requestNativePanel('capture', undefined, { title: '  Follow up  ', notes: 'From document: Spec' })).toBe(true)
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: 'capture',
+    seed: { title: 'Follow up', notes: 'From document: Spec' },
+  })
   nativeWorkbenchReady()
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'ready' })
   reportNativeDraftDirty(true)

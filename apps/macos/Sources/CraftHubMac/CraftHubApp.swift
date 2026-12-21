@@ -227,6 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.panels.showPalette(mode: CommandPaletteModel.Category(rawValue: mode ?? "all") ?? .all)
       }
     }
+    model.presentCapture = { [weak self] seed in
+      self?.panels.showCapture(seed: seed)
+    }
     sidecar.onConnectionChange = { [weak self] connection in
       guard let self else { return }
       let client = connection.map { RuntimeAPIClient(connection: $0) }

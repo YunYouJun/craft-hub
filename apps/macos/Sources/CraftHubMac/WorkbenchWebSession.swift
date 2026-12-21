@@ -146,7 +146,21 @@ final class WorkbenchWebSession {
         if let dirty = body["dirty"] as? Bool { model.setWebDraftDirty(dirty) }
       case "settings": model.run("settings")
       case "palette": model.presentPanel?("palette", body["mode"] as? String)
-      case "capture": model.presentPanel?("capture", nil)
+      case "capture":
+        let seedDict = body["seed"] as? [String: Any]
+        let rawTitle = (seedDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawNotes = (seedDict?["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seed: CaptureSeed? =
+          rawTitle.isEmpty
+          ? nil
+          : CaptureSeed(
+            title: String(rawTitle.prefix(500)),
+            notes: rawNotes?.isEmpty == false ? String(rawNotes!.prefix(2000)) : nil)
+        if let presentCapture = model.presentCapture {
+          presentCapture(seed)
+        } else {
+          model.presentPanel?("capture", nil)
+        }
       default: break
       }
     }

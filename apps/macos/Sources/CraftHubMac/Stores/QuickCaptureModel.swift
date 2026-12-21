@@ -3,6 +3,11 @@ import CraftHubMacCore
 import CryptoKit
 import Observation
 
+struct CaptureSeed: Equatable, Sendable {
+  let title: String
+  let notes: String?
+}
+
 @MainActor @Observable
 final class QuickCaptureModel {
   var document: CaptureDocument { didSet { persist() } }
@@ -13,6 +18,7 @@ final class QuickCaptureModel {
   private(set) var analyzing = false
   private(set) var previewing = false
   private(set) var aiAvailable = false
+  private(set) var seedNotice: String?
   var error: String?
   private(set) var persistenceError: String?
   private(set) var recoveryRequired = false
@@ -121,13 +127,46 @@ final class QuickCaptureModel {
       Task { await load() }
     }
   }
-  func opened() {
+  func opened(seed: CaptureSeed? = nil) {
+    if let seed { applySeed(seed) }
     isOpen = true
     focus = UUID()
     Task { await load() }
   }
   func closed() {
     isOpen = false
+    seedNotice = nil
+  }
+  private func applySeed(_ seed: CaptureSeed) {
+    let title = String(seed.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+    guard !title.isEmpty else { return }
+    let trimmedNotes = seed.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let notes = String(trimmedNotes.prefix(2000))
+    let hasExistingDraft =
+      !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !document.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !document.draft.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || document.requestID != nil
+    if hasExistingDraft {
+      seedNotice = text.copy(
+        "已有未保存草稿，未覆盖原内容。",
+        "Existing unsaved draft preserved; new item was not overwritten.")
+      return
+    }
+    seedNotice = nil
+    error = nil
+    previewTask?.cancel()
+    previewing = false
+    revision += 1
+    document.text = title
+    document.draft.title = title
+    document.draft.notes = notes
+    document.draft.dueLocal = nil
+    document.draft.remind = false
+    document.draft.important = false
+    document.draft.warnings = []
+    document.receipt = nil
+    parsedDraft = document.draft
   }
   func persist() {
     guard !recoveryRequired else { return }
@@ -153,6 +192,7 @@ final class QuickCaptureModel {
   }
   func editedText() {
     revision += 1
+    seedNotice = nil
     document.receipt = nil
     error = nil
     previewTask?.cancel()
@@ -174,6 +214,7 @@ final class QuickCaptureModel {
   }
   func editedDraft() {
     revision += 1
+    seedNotice = nil
     previewing = false
     previewTask?.cancel()
     document.receipt = nil
@@ -294,6 +335,7 @@ final class QuickCaptureModel {
       // If this write fails, retain the old request ID and draft so a retry can recover the receipt safely.
       try store.save(cleared)
       document = cleared
+      seedNotice = nil
       focus = UUID()
     } catch {
       guard authGen == accountGeneration else { return }

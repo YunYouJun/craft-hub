@@ -9,7 +9,7 @@ import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { captureDueInstant, localDateTime, parseQuickCapture } from './quick-capture'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean, seed?: { id: number, title: string, notes?: string } }>()
 const emit = defineEmits<{ 'update:open': [value: boolean], saved: [], connect: [] }>()
 const { locale } = useI18n()
 const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
@@ -30,6 +30,9 @@ const aiAvailable = ref(false)
 const shortcutRegistered = ref<boolean>()
 const error = ref('')
 const saved = ref('')
+const seedNotice = ref('')
+const lastAppliedSeedId = ref(0)
+let suppressNextPreview = false
 const ownerAccount = useLocalStorage('craft-hub-capture-owner', '')
 const attempt = useLocalStorage('craft-hub-capture-attempt', { id: '', fingerprint: '' }, { flush: 'sync' })
 let generation = 0
@@ -44,14 +47,54 @@ function focusInput(event: Event): void {
 }
 
 function preview(): void {
+  if (suppressNextPreview)
+    return
   const parsed = parseQuickCapture(text.value, lists.value)
   draft.value = { ...parsed, listId: parsed.listId ?? draft.value.listId }
   previewFields = { title: draft.value.title, listId: draft.value.listId }
+  seedNotice.value = ''
   saved.value = ''
   error.value = ''
 }
 watch(text, preview, { flush: 'sync' })
 watch(draft, () => { saved.value = '' }, { deep: true, flush: 'sync' })
+
+function applySeedIfPresent(): void {
+  const incoming = props.seed
+  if (!incoming || incoming.id === lastAppliedSeedId.value)
+    return
+  lastAppliedSeedId.value = incoming.id
+  const title = incoming.title.trim().slice(0, 500)
+  const notes = incoming.notes?.trim().slice(0, 2000) ?? ''
+  if (!title)
+    return
+  const hasExistingDraft = Boolean(
+    text.value.trim()
+    || draft.value.title.trim()
+    || draft.value.notes.trim()
+    || attempt.value.id,
+  )
+  if (hasExistingDraft) {
+    seedNotice.value = copy(
+      '已有未保存草稿，未覆盖原内容。',
+      'Existing unsaved draft preserved; new item was not overwritten.',
+    )
+    return
+  }
+  seedNotice.value = ''
+  saved.value = ''
+  error.value = ''
+  suppressNextPreview = true
+  text.value = title
+  suppressNextPreview = false
+  const parsed = parseQuickCapture(title, lists.value)
+  draft.value = {
+    ...parsed,
+    listId: parsed.listId ?? draft.value.listId,
+    notes,
+  }
+  previewFields = { title: draft.value.title, listId: draft.value.listId }
+}
 
 function readPendingAttempt(): { accountId?: string, listId?: string } | null {
   if (!attempt.value.id || !attempt.value.fingerprint)
@@ -174,6 +217,7 @@ async function save(): Promise<void> {
     const listTitle = selectedList.value!.title
     text.value = ''
     draft.value = { ...parseQuickCapture('', lists.value), listId: draft.value.listId }
+    seedNotice.value = ''
     saved.value = copy(`已保存到「${listTitle}」：${item.title}`, `Saved to ${listTitle}: ${item.title}`)
     emit('saved')
   }
@@ -184,8 +228,9 @@ async function save(): Promise<void> {
   }
   finally { saving.value = false }
 }
-watch(() => props.open, (open) => {
+watch(() => [props.open, props.seed?.id] as const, ([open]) => {
   if (open) {
+    applySeedIfPresent()
     void load()
     void api.workAssistantStatus().then(status => aiAvailable.value = status.available).catch(() => { aiAvailable.value = false })
     void window.craftHubDesktop?.quickCaptureStatus?.().then(status => shortcutRegistered.value = status.registered)
@@ -195,6 +240,7 @@ watch(() => props.open, (open) => {
     connectionVerified.value = false
     connection.value = undefined
     lists.value = []
+    seedNotice.value = ''
   }
 }, { immediate: true })
 onUnmounted(() => { generation++ })
@@ -228,6 +274,7 @@ onUnmounted(() => { generation++ })
         <p v-for="warning in draft.warnings" :key="warning" class="capture-warning">{{ warning }}</p>
       </div>
       <p v-if="loading" role="status">{{ copy('正在读取待办清单…', 'Loading To-do lists…') }}</p>
+      <p v-if="seedNotice" role="status" class="capture-warning" data-testid="capture-seed-notice">{{ seedNotice }}</p>
       <p v-if="error" role="alert" class="capture-warning">{{ error }}</p>
       <p v-if="saved && connectionVerified && connection?.connected && connection.session?.cacheKey === ownerAccount" role="status" class="capture-success">{{ saved }}</p>
       <p v-if="shortcutRegistered === false" class="capture-warning">{{ copy('全局快捷键被其他应用占用，可从首页打开快速记录。', 'The global shortcut is unavailable. Use Quick capture on Home.') }}</p>

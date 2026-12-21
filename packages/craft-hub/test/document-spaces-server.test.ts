@@ -215,4 +215,37 @@ describe('document spaces HTTP server & host workbenches', () => {
     expect(docRes.status).toBe(200)
     expect(await docRes.json()).toMatchObject({ spaceId: 'acme-space', path: 'intro.md', readOnly: true })
   })
+
+  it('serves read-only aggregated checklists with optional folder scoping', async () => {
+    const dataDir = await createTempDir('craft-hub-ds-checklists-srv-data-')
+    const spaceRoot = await createTempDir('craft-hub-ds-checklists-srv-root-')
+    await writeFile(join(spaceRoot, 'plan.md'), '---\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n- [ ] Draft spec\n- [x] Kickoff\n', 'utf8')
+
+    const runtime = new CraftHubRuntime({ dataDir })
+    const server = await startCraftHubServer({ port: 0, runtime })
+    servers.push(server)
+
+    const added = await fetch(`${server.url}/api/document-spaces/local`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: spaceRoot, title: 'Checklists Space' }),
+    })
+    const space = await added.json() as { id: string }
+
+    const res = await fetch(`${server.url}/api/document-spaces/${space.id}/checklists`)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { items: Array<{ path: string, text: string, checked: boolean }>, partial: boolean }
+    expect(body.partial).toBe(false)
+    expect(body.items).toHaveLength(2)
+    expect(body.items[0]).toMatchObject({ path: 'plan.md', text: 'Draft spec', checked: false })
+    expect(body.items[1]).toMatchObject({ path: 'plan.md', text: 'Kickoff', checked: true })
+
+    // The removed /tasks/toggle mutation route is no longer exposed.
+    const removedRes = await fetch(`${server.url}/api/document-spaces/${space.id}/tasks/toggle`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: 'plan.md', line: 7, checked: true }),
+    })
+    expect(removedRes.status).toBe(404)
+  })
 })

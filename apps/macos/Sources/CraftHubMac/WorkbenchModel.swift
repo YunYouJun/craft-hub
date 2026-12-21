@@ -70,6 +70,7 @@ final class WorkbenchModel {
   @ObservationIgnored private var retainedWebSession: WorkbenchWebSession?
   @ObservationIgnored var restartRuntime: (() async throws -> Void)?
   @ObservationIgnored var presentPanel: ((String, String?) -> Void)?
+  @ObservationIgnored var presentCapture: ((CaptureSeed?) -> Void)?
   @ObservationIgnored var importProjects: (([URL]) -> Void)?
   @ObservationIgnored var presentSettings: (() -> Void)?
   @ObservationIgnored private var preferencesClient: RuntimeAPIClient?

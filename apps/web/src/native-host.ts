@@ -8,6 +8,12 @@ export const nativeSelectionEvent = 'craft-hub:native-selection'
 /** Selection only: the existing workbench still owns trust, review and execution. */
 export interface NativeSelection { projectId: string, capabilityId?: string }
 
+/** Prefill payload for opening Quick Capture from a document checklist or selection. */
+export interface CaptureSeed {
+  title: string
+  notes?: string
+}
+
 /** Let native chrome follow the shared page classification after integration declarations finish loading. */
 export function reportNativeRoute(path: string, section?: WorkbenchSection, target: Window = window): void {
   const host = target as NativeHostWindow
@@ -16,12 +22,21 @@ export function reportNativeRoute(path: string, section?: WorkbenchSection, targ
 }
 
 /** Ask the macOS host for an independent panel; ordinary browsers keep their web dialogs. */
-export function requestNativePanel(type: 'palette' | 'capture' | 'settings', mode?: string, target: Window = window): boolean {
+export function requestNativePanel(type: 'palette' | 'capture' | 'settings', mode?: string, seed?: CaptureSeed, target: Window = window): boolean {
   const host = target as NativeHostWindow
   const handler = host.webkit?.messageHandlers?.craftHubNative
   if (host.__craftHubNativeHost !== 'macos' || !handler)
     return false
-  handler.postMessage({ type, ...(mode ? { mode } : {}) })
+  const title = seed?.title.trim().slice(0, 500)
+  const notes = seed?.notes?.trim().slice(0, 2000)
+  const normalizedSeed = type === 'capture' && title
+    ? { title, ...(notes ? { notes } : {}) }
+    : undefined
+  handler.postMessage({
+    type,
+    ...(mode ? { mode } : {}),
+    ...(normalizedSeed ? { seed: normalizedSeed } : {}),
+  })
   return true
 }
 

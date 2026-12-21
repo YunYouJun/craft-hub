@@ -29,10 +29,10 @@ const DesktopNavigationDialog = lazyComponent(() => import('./DesktopNavigationD
 <script setup lang="ts">
 import type { WorkbenchDiagnosticTarget } from 'craft-hub'
 import type { WorkbenchNavigationGroup } from './workbench-navigation'
-import type { NativeCommand } from './native-host'
+import type { CaptureSeed, NativeCommand } from './native-host'
 import type { DesktopMenuAction } from './shortcuts'
 import { TransitionPresets, useLocalStorage, useMediaQuery, useTransition } from '@vueuse/core'
-import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, SplitterPanel } from 'reka-ui'
 import { useRoute, useRouter } from 'vue-router'
 import { subscribeToProjectChanges } from './api'
@@ -60,8 +60,11 @@ import WorkspaceProjectList from './WorkspaceProjectList.vue'
 import { useWorkbenchStore } from './store'
 import { prefetchLazyComponents, useOpenedOnce } from './lazy-components'
 import { isNativeHost, nativeCommandEvent, nativePrimaryPaths, nativeSelectionEvent, nativeWorkbenchReady, reportNativeRoute, requestNativePanel } from './native-host'
+import { quickCaptureBridgeKey } from './quick-capture'
 
 const quickCaptureOpen = ref(false)
+let nextCaptureSeedId = 0
+const quickCaptureSeed = ref<{ id: number, title: string, notes?: string }>()
 let stopQuickCapture: (() => void) | undefined
 const store = useWorkbenchStore()
 const { t, locale } = useI18n()
@@ -145,8 +148,25 @@ function showPalette(mode: 'all' | 'projects' | 'commands'): void {
   paletteMode.value = mode
   paletteOpen.value = true
 }
-function showQuickCapture(): void {
-  if (!requestNativePanel('capture')) quickCaptureOpen.value = true
+function showQuickCapture(seed?: CaptureSeed): void {
+  const title = seed?.title.trim()
+  const normalizedSeed = title
+    ? { title: title.slice(0, 500), ...(seed?.notes?.trim() ? { notes: seed.notes.trim().slice(0, 2000) } : {}) }
+    : undefined
+  if (requestNativePanel('capture', undefined, normalizedSeed))
+    return
+  if (normalizedSeed)
+    quickCaptureSeed.value = { id: ++nextCaptureSeedId, ...normalizedSeed }
+  quickCaptureOpen.value = true
+}
+provide(quickCaptureBridgeKey, showQuickCapture)
+
+async function handleQuickCaptureSaved(): Promise<void> {
+  if (spacesOpen.value) {
+    navigationRevision.value++
+    return
+  }
+  await refreshCurrentView()
 }
 async function selectFromNative(event: Event): Promise<void> {
   const { projectId, capabilityId } = (event as CustomEvent<import('./native-host').NativeSelection>).detail
@@ -787,7 +807,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <QuickCaptureDialog v-if="quickCaptureMounted" v-model:open="quickCaptureOpen" @saved="refreshCurrentView" @connect="openTodoConnection" />
+  <QuickCaptureDialog v-if="quickCaptureMounted" v-model:open="quickCaptureOpen" :seed="quickCaptureSeed" @saved="handleQuickCaptureSaved" @connect="openTodoConnection" />
   <div class="app-shell" :style="{ '--workbench-activity-width': `${activityRailWidth}px` }" :class="{ 'desktop-sidebar-hidden': desktopSidebarHidden, 'mobile-navigation-open': mobileNavigationOpen, 'has-app-notices': toolbarRefreshError || store.runtimeSchemaMismatch || (store.projectsLoadState === 'error' && store.projects.length) }">
     <WorkbenchToolbar
       :title="toolbarTitle"
