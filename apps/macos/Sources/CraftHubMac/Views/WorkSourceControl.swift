@@ -68,7 +68,7 @@ struct WorkSourceControl: NSViewRepresentable {
     setAccessibilityRole(.group)
     strip.onSelection = { [weak self] key in self?.choose(key) }
     addSubview(strip)
-    strip.setBadgeContainer(self)
+    strip.setContentContainer(self)
   }
 
   required init?(coder: NSCoder) { nil }

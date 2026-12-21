@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import Testing
 
 @testable import CraftHubMac
@@ -58,6 +59,49 @@ import Testing
       view.strip.keyDown(with: event)
       #expect(view.strip.selectedKey == "fourth")
       #expect(selected == ["third"])
+    }
+  }
+
+  @Test func selectionLeavesForegroundAndBadgesUnchanged() throws {
+    guard #available(macOS 26.0, *) else { return }
+    try withControl { view, _, items in
+      let labels = view.subviews.compactMap { $0 as? SourceSegmentContent }
+      #expect(labels.count == items.count)
+      let images = labels.map(\.icon.image)
+      let frames = labels.flatMap { [$0.frame, $0.icon.frame, $0.title.frame, $0.count.frame] }
+      for index in [1, 3, 0] {
+        view.strip.activateSegment(at: index)
+        view.layoutSubtreeIfNeeded()
+        #expect(labels.flatMap { [$0.frame, $0.icon.frame, $0.title.frame, $0.count.frame] } == frames)
+        for (label, image) in zip(labels, images) {
+          #expect(label.icon.image === image)
+          #expect(label.title.font == NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .regular))
+          #expect(label.layer?.animationKeys()?.isEmpty != false)
+        }
+      }
+    }
+  }
+
+  @Test func glassSelectionFollowsUnequalSegmentsAndHidesInCompactMode() throws {
+    guard #available(macOS 26.0, *) else { return }
+    try withControl { view, window, _ in
+      let glass = try #require(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSGlassEffectView }.first)
+      let capsule = try #require(glass.superview)
+      let initial = capsule.frame
+      #expect(initial.width > 0)
+      #expect(!capsule.isHidden)
+      view.strip.activateSegment(at: 2)
+      #expect(capsule.frame.minX > initial.maxX)
+      #expect(capsule.frame.width != initial.width)
+      #expect(glass.cornerRadius == capsule.frame.height / 2)
+      if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let morph = try #require(capsule.layer?.animation(forKey: "morph") as? CAKeyframeAnimation)
+        #expect(morph.values?.count == 4)
+      }
+      view.strip.activateSegment(at: 0)
+      #expect(capsule.frame == initial)
+      resize(window, view: view, width: view.strip.intrinsicContentSize.width / 2)
+      #expect(capsule.isHidden)
     }
   }
 

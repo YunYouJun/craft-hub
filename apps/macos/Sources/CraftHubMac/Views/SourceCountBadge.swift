@@ -1,51 +1,70 @@
 import AppKit
 
-/// Single and double digits form a circle; longer counts grow into a capsule.
-@MainActor enum SourceCountBadge {
-  private static let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
-  private static let selectedLightBackground = NSColor(srgbRed: 0.84, green: 0.84, blue: 0.87, alpha: 1)
-  private static let selectedLightForeground = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.14, alpha: 1)
-  private static let selectedDarkBackground = NSColor(srgbRed: 0.36, green: 0.36, blue: 0.39, alpha: 1)
-  private static let selectedDarkForeground = NSColor(srgbRed: 0.96, green: 0.96, blue: 0.98, alpha: 1)
-  private static let warningLightBackground = NSColor(srgbRed: 0.98, green: 0.90, blue: 0.78, alpha: 1)
-  private static let warningLightForeground = NSColor(srgbRed: 0.56, green: 0.27, blue: 0.0, alpha: 1)
-  private static let warningDarkBackground = NSColor(srgbRed: 0.42, green: 0.27, blue: 0.10, alpha: 1)
-  private static let warningDarkForeground = NSColor(srgbRed: 1.0, green: 0.86, blue: 0.64, alpha: 1)
+/// The segment cell owns interaction and accessibility. The foreground never moves with the glass.
+@MainActor final class SourceSegmentContent: NSView {
+  let icon = NSImageView()
+  let title = NSTextField(labelWithString: "")
+  let count = NSTextField(labelWithString: "")
+  let warning = NSImageView()
+  private let spacing: CGFloat = 7
+  private let inset: CGFloat = 13
 
-  static func size(count: Int, disconnected: Bool = false) -> NSSize {
-    let label = disconnected && count == 0 ? "!" : String(count)
-    let text = label as NSString
-    return NSSize(width: max(17, ceil(text.size(withAttributes: [.font: font]).width) + 4), height: 17)
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    setAccessibilityElement(false)
+    setAccessibilityHidden(true)
+    title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    count.textColor = NSColor.labelColor.withAlphaComponent(0.78)
+    warning.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+    warning.contentTintColor = .systemOrange
+    for view in [icon, title, count, warning] { addSubview(view) }
   }
 
-  static func image(count: Int, selected: Bool, disconnected: Bool = false) -> NSImage {
-    let isDark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let showWarning = disconnected && count == 0
-    let background: NSColor
-    let foreground: NSColor
-    if showWarning {
-      background = isDark ? warningDarkBackground : warningLightBackground
-      foreground = isDark ? warningDarkForeground : warningLightForeground
-    } else if selected {
-      // Opaque neutral pill guarantees >= 4.5:1 contrast over gray, white, dark, and blue bezels.
-      background = isDark ? selectedDarkBackground : selectedLightBackground
-      foreground = isDark ? selectedDarkForeground : selectedLightForeground
+  required init?(coder: NSCoder) { nil }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func update(_ item: WorkSourceControl.Item) {
+    title.stringValue = item.title
+    icon.image = item.image
+    count.stringValue = String(item.count)
+    warning.isHidden = !item.disconnected || item.count > 0
+    count.isHidden = !warning.isHidden
+    if #available(macOS 26.0, *) {
+      icon.isHidden = item.image == nil
     } else {
-      background = NSColor.labelColor.withAlphaComponent(0.08)
-      foreground = .secondaryLabelColor
+      // Earlier systems use the native segment bezel, label and image.
+      icon.isHidden = true
+      title.isHidden = true
+      count.textColor = .labelColor
+      count.drawsBackground = true
+      count.backgroundColor = .controlBackgroundColor
     }
-    let label = showWarning ? "!" : String(count)
-    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
-    let text = label as NSString
-    let textSize = text.size(withAttributes: attributes)
-    let size = size(count: count, disconnected: disconnected)
-    return NSImage(size: size, flipped: false) { rect in
-      background.setFill()
-      NSBezierPath(roundedRect: rect, xRadius: size.height / 2, yRadius: size.height / 2).fill()
-      text.draw(
-        at: NSPoint(x: (rect.width - textSize.width) / 2, y: (rect.height - textSize.height) / 2),
-        withAttributes: attributes)
-      return true
+    needsLayout = true
+  }
+
+  var badgeWidth: CGFloat { warning.isHidden ? ceil(count.intrinsicContentSize.width) : 14 }
+
+  var preferredWidth: CGFloat {
+    2 * inset + (icon.isHidden ? 0 : 16 + spacing) + ceil(title.intrinsicContentSize.width) + spacing + badgeWidth
+  }
+
+  override func layout() {
+    super.layout()
+    let rtl = userInterfaceLayoutDirection == .rightToLeft
+    func place(_ view: NSView, at x: CGFloat, width: CGFloat, height: CGFloat) {
+      // NSTextField's intrinsic size excludes the cell's horizontal drawing insets.
+      let alignment = NSRect(
+        x: rtl ? bounds.width - x - width : x, y: bounds.midY - height / 2,
+        width: width, height: height)
+      view.frame = view.frame(forAlignmentRect: alignment)
     }
+    place(icon, at: inset, width: 16, height: 16)
+    let start = inset + (icon.isHidden ? 0 : 16 + spacing)
+    let end = bounds.width - inset - badgeWidth
+    place(title, at: start, width: max(0, end - start - spacing), height: ceil(title.intrinsicContentSize.height))
+    place(warning, at: end, width: 14, height: 14)
+    place(count, at: end, width: badgeWidth, height: ceil(count.intrinsicContentSize.height))
   }
 }

@@ -72,21 +72,25 @@ import Testing
       try await Task.sleep(for: .milliseconds(40))
       let bitmap = try #require(container.bitmapImageRepForCachingDisplay(in: container.bounds))
       container.cacheDisplay(in: container.bounds, to: bitmap)
-      let badges = selector.subviews.compactMap { $0 as? NSImageView }.filter {
-        $0.identifier?.rawValue.hasPrefix("source-count-") == true
-      }
+      let badges = selector.subviews.compactMap { $0 as? SourceSegmentContent }
       #expect(badges.count == view.segmentCount)
       let segments = try #require(view.cell?.accessibilityChildren() as? [NSAccessibilityProtocol])
       for (index, item) in view.items.enumerated() {
-        let badge = try #require(badges.first { $0.identifier?.rawValue == "source-count-" + item.key })
+        let badge = badges[index]
         let segmentFrame = view.convert(window.convertFromScreen(segments[index].accessibilityFrame()), from: nil)
-        let badgeFrame = view.convert(badge.frame, from: selector)
+        let badgeFrame = view.convert(badge.count.frame, from: badge)
         #expect(view.bounds.contains(badgeFrame))
         #expect(abs(badgeFrame.midY - view.bounds.midY) < 0.25)
         #expect(segmentFrame.contains(badgeFrame))
         #expect(badge.hitTest(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY)) == nil)
         #expect(badge.isAccessibilityElement() == false)
-        #expect(badge.image?.isValid == true)
+        #expect(badge.count.stringValue == String(item.count))
+        #expect(badge.icon.image === image)
+        #expect(badge.title.frame.maxX <= badge.count.frame.minX)
+        for field in [badge.title, badge.count] where !field.isHidden {
+          let cell = try #require(field.cell)
+          #expect(field.frame.width >= cell.cellSize.width)
+        }
       }
       if let directory = ProcessInfo.processInfo.environment["CRAFT_HUB_SOURCE_PICKER_RENDER_DIR"] {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
@@ -146,9 +150,13 @@ import Testing
     #expect(children.map { ($0.accessibilityValue() as? NSNumber)?.boolValue } == [false, true, false])
   }
 
-  @Test func badgeShapesKeepSingleAndDoubleDigitsCircular() {
-    #expect(SourceCountBadge.size(count: 0) == NSSize(width: 17, height: 17))
-    #expect(SourceCountBadge.size(count: 26) == NSSize(width: 17, height: 17))
-    #expect(SourceCountBadge.size(count: 320).width > 17)
+  @Test func unavailableSourcesUseASymbolOnlyWhenThereAreNoTasks() {
+    let content = SourceSegmentContent()
+    content.update(.init(key: "a", title: "Source", count: 0, image: nil, disconnected: true))
+    #expect(!content.warning.isHidden && content.count.isHidden)
+    #expect(content.warning.image?.isValid == true)
+    content.update(.init(key: "a", title: "Source", count: 32, image: nil, disconnected: true))
+    #expect(content.warning.isHidden && !content.count.isHidden)
+    #expect(content.count.stringValue == "32")
   }
 }

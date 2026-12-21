@@ -22,7 +22,7 @@ import Testing
       blue: f.blueComponent * a + b.blueComponent * (1 - a), alpha: 1)
   }
 
-  @Test func selectedBadgeRemainsReadableOverActiveBlueAndInactiveBezels() throws {
+  @Test func countRemainsReadableOnNeutralAndTintedSurfaces() throws {
     for name in [NSAppearance.Name.aqua, .darkAqua] {
       let appearance = try #require(NSAppearance(named: name))
       var result: Result<Void, Error>?
@@ -33,33 +33,13 @@ import Testing
           selector.update(
             items: [.init(key: "first", title: "Personal Tasks", count: 320, image: nil)],
             selection: "first", title: "Work Source", segmented: true)
-          let badge = try #require(
-            selector.subviews.compactMap { $0 as? NSImageView }.first {
-              $0.identifier?.rawValue == "source-count-first"
-            })
-          let bitmap = try #require(badge.image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-          let fill = try #require(bitmap.colorAt(x: 2, y: bitmap.pixelsHigh / 2))
-          let fillLum = try luminance(fill)
-          var ink: NSColor?
-          var maxDistance: CGFloat = -1
-          for y in 0..<bitmap.pixelsHigh {
-            for x in 0..<bitmap.pixelsWide {
-              if let pixel = bitmap.colorAt(x: x, y: y), pixel.alphaComponent >= 0.99 {
-                let distance = abs(try luminance(pixel) - fillLum)
-                if distance > maxDistance {
-                  maxDistance = distance
-                  ink = pixel
-                }
-              }
-            }
-          }
-          let text = try #require(ink)
-          for bezel in [
-            NSColor(deviceRed: 0, green: 0.478, blue: 1, alpha: 1),
-            NSColor(white: 0.8, alpha: 1), NSColor(white: 0.25, alpha: 1), NSColor.white,
-          ] {
-            let foreground = try luminance(composite(text, over: bezel))
-            let background = try luminance(composite(fill, over: bezel))
+          let content = try #require(selector.subviews.compactMap { $0 as? SourceSegmentContent }.first)
+          let text = try #require(content.count.textColor)
+          let neutral = try composite(.quaternaryLabelColor, over: .windowBackgroundColor)
+          for surface in [neutral, try composite(NSColor.controlAccentColor.withAlphaComponent(0.12), over: neutral)] {
+            let fill = content.count.drawsBackground ? try #require(content.count.backgroundColor) : surface
+            let foreground = try luminance(composite(text, over: fill))
+            let background = try luminance(fill)
             let contrast = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
             #expect(contrast >= 4.5, "Selected badge contrast in \(name.rawValue): \(contrast)")
           }
