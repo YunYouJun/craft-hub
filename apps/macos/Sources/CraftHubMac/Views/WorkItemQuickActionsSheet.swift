@@ -28,12 +28,12 @@ struct WorkItemQuickActionsSheet: View {
               "This is a cached snapshot. Refresh the source to load details and change status.")
           )
           .font(.callout).foregroundStyle(.secondary)
-        } else if model.stale && !model.uncertain {
+        } else if model.stale && !model.loading && !model.uncertain {
           Text(text.copy("请重新读取后再操作。", "Reload before making changes.")).foregroundStyle(.secondary)
         }
         ScrollView {
           if model.mode == .detail, let item = model.item {
-            WorkItemDetailView(item: item).frame(maxWidth: .infinity, alignment: .leading)
+            WorkItemDetailView(item: item, loading: model.loading).frame(maxWidth: .infinity, alignment: .leading)
           } else {
             WorkItemStatusView(model: model).frame(maxWidth: .infinity, alignment: .leading)
           }
