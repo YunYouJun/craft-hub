@@ -10,6 +10,8 @@ struct TodayFocusView: View {
   let workItemActions: WorkItemQuickActionsModel
   @State private var expanded = false
   @State private var showsFocus = true
+  // Authentication clears the snapshot while reloading. Keep the selected source mounted here.
+  @State private var selectedSourcesByDomain: [String: String] = [:]
   @State private var domainView = "all"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var text: L10n { .text }
@@ -74,7 +76,8 @@ struct TodayFocusView: View {
             WorkItemsOverviewView(
               snapshot: snapshot, loading: today.loading, navigate: navigate,
               refresh: { Task { await today.refreshWorkItems() } }, showWorkbench: showWorkbench,
-              workItemActions: workItemActions, domainView: domainView)
+              workItemActions: workItemActions, selectedSourcesByDomain: $selectedSourcesByDomain,
+              domainView: domainView)
           }
         }
       } else {

@@ -1,15 +1,19 @@
 import CraftHubMacCore
 import SwiftUI
+import YunleAccountHost
 
 struct WorkItemsOverviewView: View {
+  @Environment(YunleAccountPlugin.self) private var account: YunleAccountPlugin?
   let snapshot: TodayFocusSnapshot
   let loading: Bool
   let navigate: (String) -> Void
   let refresh: () -> Void
   let showWorkbench: () -> Void
   let workItemActions: WorkItemQuickActionsModel
-  var domainView = "all"
-  @State private var selectedSourcesByDomain: [String: String] = [:]
+  let domainView: String
+  private let displayTitles: [String: String]
+  private let browserIdentities: Set<WorkSourceBrowserIdentity>
+  @Binding private var selectedSourcesByDomain: [String: String]
   private var text: L10n { .text }
   private var source: TodayFocusSnapshot.Source? {
     WorkSourcePresentation.preferredSource(in: snapshot.sources, selectedKey: selectedSourcesByDomain[domainView])
@@ -19,15 +23,35 @@ struct WorkItemsOverviewView: View {
       get: { source?.key ?? "" },
       set: { selectedSourcesByDomain[domainView] = $0 })
   }
-  private var displayTitles: [String: String] {
-    WorkSourcePresentation.resolveDisplayTitles(snapshot.sources)
+  // Resolve snapshot metadata when Home supplies new inputs, outside the selection update.
+  init(
+    snapshot: TodayFocusSnapshot, loading: Bool, navigate: @escaping (String) -> Void,
+    refresh: @escaping () -> Void, showWorkbench: @escaping () -> Void,
+    workItemActions: WorkItemQuickActionsModel, selectedSourcesByDomain: Binding<[String: String]>,
+    domainView: String = "all"
+  ) {
+    self.snapshot = snapshot
+    self.loading = loading
+    self.navigate = navigate
+    self.refresh = refresh
+    self.showWorkbench = showWorkbench
+    self.workItemActions = workItemActions
+    self._selectedSourcesByDomain = selectedSourcesByDomain
+    self.domainView = domainView
+    displayTitles = WorkSourcePresentation.resolveDisplayTitles(snapshot.sources)
+    browserIdentities = Set(
+      snapshot.sources.compactMap { source in
+        source.browser.map { WorkSourceBrowserIdentity(source: source.key, account: $0.accountKey) }
+      })
   }
 
   var body: some View {
+    let source = self.source
     VStack(alignment: .leading, spacing: 0) {
       if !snapshot.sources.isEmpty {
         HStack(spacing: 12) {
-          sourcePicker
+          WorkSourcePicker(sources: snapshot.sources, displayTitles: displayTitles, selection: sourceSelection)
+            .padding(.horizontal, 4)
           Spacer(minLength: 0)
           Button(action: refresh) { Image(systemName: "arrow.clockwise") }
             .buttonStyle(.borderless).help(text.copy("刷新待办来源", "Refresh Work Sources")).disabled(loading)
@@ -35,18 +59,23 @@ struct WorkItemsOverviewView: View {
       }
       if let source {
         HStack(spacing: 8) {
-          if source.state != "loaded" {
-            Label(text.copy("需要检查连接", "Check Connection"), systemImage: "exclamationmark.triangle")
-              .foregroundStyle(.orange)
-          }
-          if let account = source.accountLabel {
-            Text(account).foregroundStyle(.secondary).lineLimit(1)
-          }
-          if source.cached {
-            Label(text.copy("缓存快照", "Cached"), systemImage: "clock")
-              .foregroundStyle(.secondary)
-          }
-          Spacer(minLength: 8)
+          // Only the trailing button sets the row height. Status changes must not resize cached pages.
+          Color.clear.frame(height: 18)
+            .overlay(alignment: .leading) {
+              HStack(spacing: 8) {
+                if source.state != "loaded" {
+                  Label(text.copy("需要检查连接", "Check Connection"), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                }
+                if let account = source.accountLabel {
+                  Text(account).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if source.cached {
+                  Label(text.copy("缓存快照", "Cached"), systemImage: "clock")
+                    .foregroundStyle(.secondary)
+                }
+              }.lineLimit(1)
+            }
           Button {
             navigate(source.path)
           } label: {
@@ -62,12 +91,12 @@ struct WorkItemsOverviewView: View {
           browser: source.browser, sourceIcon: source.icon, workItemActions: workItemActions,
           openSource: { navigate(source.path) }
         )
-        .allowsHitTesting(source.browser != nil)
-        .accessibilityHidden(source.browser == nil)
         // Empty-state text must not determine the size of the retained browser or the Home stack.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
+          // Keep the table mounted, but only build and observe login controls while needed.
           if source.browser == nil {
+            let login = account?.offersLogin(integrationID: source.integrationId, state: source.state) == true
             let alternative = WorkSourcePresentation.bestAvailableSource(in: snapshot.sources, excluding: source.key)
             VStack(alignment: .leading, spacing: 12) {
               HStack(alignment: .top, spacing: 12) {
@@ -80,19 +109,34 @@ struct WorkItemsOverviewView: View {
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                   Text(
-                    source.state == "disconnected"
-                      ? text.copy("此来源尚未连接", "Source Not Connected")
-                      : text.copy("待办暂不可用", "Tasks Unavailable")
+                    login
+                      ? text.copy("登录云乐坊账号", "Sign In with YunLeFun")
+                      : source.state == "disconnected"
+                        ? text.copy("此来源尚未连接", "Source Not Connected")
+                        : text.copy("待办暂不可用", "Tasks Unavailable")
                   )
                   .font(.headline)
-                  Text(text.copy("打开来源检查连接，然后重新读取。", "Open the source to check its connection, then reload."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                  Text(
+                    login
+                      ? text.copy(
+                        "可使用系统浏览器中已登录的云乐坊账号，授权后自动刷新待办。",
+                        "Continue with YunLeFun in your system browser. Tasks refresh after approval.")
+                      : text.copy("打开来源检查连接，然后重新读取。", "Open the source to check its connection, then reload.")
+                  )
+                  .font(.callout)
+                  .foregroundStyle(.secondary)
                 }
               }
+              if login, let error = account?.errorMessage {
+                NativeErrorView(message: error)
+              }
               HStack(spacing: 10) {
-                Button(text.copy("打开来源", "Open Source")) { navigate(source.path) }
-                  .buttonStyle(.bordered)
+                if login, let account {
+                  YunleLoginButtons(account: account)
+                } else {
+                  Button(text.copy("打开来源", "Open Source")) { navigate(source.path) }
+                    .buttonStyle(.bordered)
+                }
                 if let alternative {
                   let altTitle = displayTitles[alternative.key] ?? alternative.title
                   Button(
@@ -115,16 +159,20 @@ struct WorkItemsOverviewView: View {
       }
       Divider()
       HStack(spacing: 8) {
-        if let source, source.state == "loaded" {
-          Text(text.copy("已载入 \(source.count) 条", "\(source.count) loaded"))
-          Text("·")
-          Text(
-            source.complete
-              ? text.copy("已完整载入", "Fully Loaded")
-              : text.copy("部分内容，查看全部以继续", "Partial Results — View All for More"))
-          if source.cached { Label(text.copy("缓存快照", "Cached Snapshot"), systemImage: "clock") }
-        }
-        Spacer()
+        Color.clear.frame(height: 18)
+          .overlay(alignment: .leading) {
+            if let source, source.state == "loaded" {
+              HStack(spacing: 8) {
+                Text(text.copy("已载入 \(source.count) 条", "\(source.count) loaded"))
+                Text("·")
+                Text(
+                  source.complete
+                    ? text.copy("已完整载入", "Fully Loaded")
+                    : text.copy("部分内容，查看全部以继续", "Partial Results — View All for More"))
+                if source.cached { Label(text.copy("缓存快照", "Cached Snapshot"), systemImage: "clock") }
+              }.lineLimit(1)
+            }
+          }
         Text(
           text.copy(
             "\(snapshot.loadedSourceCount)/\(snapshot.sourceCount) 个来源 · \(snapshot.total) 项待办",
@@ -134,21 +182,4 @@ struct WorkItemsOverviewView: View {
         .vertical, 8)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
-
-  @ViewBuilder private var sourcePicker: some View {
-    let picker = WorkSourcePicker(sources: snapshot.sources, selection: sourceSelection)
-    if #available(macOS 26.0, *) {
-      picker.padding(4).glassEffect(.regular, in: .rect(cornerRadius: 10))
-    } else {
-      picker
-    }
-  }
-
-  private var browserIdentities: Set<WorkSourceBrowserIdentity> {
-    Set(
-      snapshot.sources.compactMap { source in
-        source.browser.map { WorkSourceBrowserIdentity(source: source.key, account: $0.accountKey) }
-      })
-  }
-
 }

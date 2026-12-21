@@ -204,6 +204,29 @@ private func cachedBrowser(_ identity: WorkSourceBrowserIdentity, titles: [Strin
     }
   }
 
+  @Test func returningFromRecoveryReusesTheTableAtTheCurrentWindowSizeWithoutFading() async throws {
+    try await withBrowserCache { container, actions in
+      try await showCachedPage(first, in: container, valid: [first], actions: actions)
+      let host = try #require(container.activeHostingView)
+      let table = try cachedResults(container)
+      let window = try #require(container.window)
+      container.update(
+        identity: nil, validIdentities: [first], revision: "disconnected", browser: nil,
+        sourceIcon: nil, workItemActions: actions, openSource: {}, capacity: 2)
+      #expect(table.isHiddenOrHasHiddenAncestor)
+      #expect(host.isAccessibilityHidden())
+      window.setContentSize(NSSize(width: 900, height: 500))
+      try await settleCachedPage(container)
+      try updateCachedPage(first, in: container, valid: [first], actions: actions)
+      #expect(container.activeHostingView === host)
+      #expect(host.frame == container.bounds)
+      #expect(!host.isAccessibilityHidden())
+      #expect(!table.isHiddenOrHasHiddenAncestor)
+      #expect(host.layer?.animation(forKey: "source-switch-fade") == nil)
+      #expect(try cachedResults(container) === table)
+    }
+  }
+
   @Test func browserCacheEvictsTheLeastRecentlyUsedHostAndRestoresItsSearch() async throws {
     try await withBrowserCache { container, actions in
       let valid: Set = [first, second, third]

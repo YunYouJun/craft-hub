@@ -5,6 +5,7 @@ import SwiftUI
 /// Source artwork is shared by the segmented picker and its compact menu presentation.
 struct WorkSourcePicker: View {
   let sources: [TodayFocusSnapshot.Source]
+  let displayTitles: [String: String]
   @Binding var selection: String
   let segmented: Bool?
   @State private var images: [String: NSImage] = [:]
@@ -16,15 +17,18 @@ struct WorkSourcePicker: View {
   private static let fallbackImage = sizedImage(NSImage(systemSymbolName: "checklist", accessibilityDescription: nil))
   private var title: String { L10n.text.copy("工作来源", "Work Source") }
 
-  init(sources: [TodayFocusSnapshot.Source], selection: Binding<String>, segmented: Bool? = nil) {
+  init(
+    sources: [TodayFocusSnapshot.Source], displayTitles: [String: String], selection: Binding<String>,
+    segmented: Bool? = nil
+  ) {
     self.sources = sources
+    self.displayTitles = displayTitles
     _selection = selection
     self.segmented = segmented
   }
 
   private var bodyContent: some View {
-    let displayTitles = WorkSourcePresentation.resolveDisplayTitles(sources)
-    return WorkSourceControl(
+    WorkSourceControl(
       items: sources.map {
         .init(
           key: $0.key, title: displayTitles[$0.key] ?? $0.title, count: $0.count, image: image($0),

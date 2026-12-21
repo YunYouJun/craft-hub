@@ -47,7 +47,7 @@ private func overviewSnapshot() throws -> TodayFocusSnapshot {
   let hosting = NSHostingView(
     rootView: WorkItemsOverviewView(
       snapshot: try overviewSnapshot(), loading: false, navigate: { _ in }, refresh: {}, showWorkbench: {},
-      workItemActions: WorkItemQuickActionsModel()))
+      workItemActions: WorkItemQuickActionsModel(), selectedSourcesByDomain: .constant([:])))
   window.contentView = hosting
   hosting.layoutSubtreeIfNeeded()
   try await Task.sleep(for: .milliseconds(100))

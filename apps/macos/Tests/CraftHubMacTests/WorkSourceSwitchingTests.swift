@@ -56,11 +56,12 @@ private func switchingSnapshot(
 
 @MainActor private struct SourceSwitchingHost: View {
   let fixture: SourceSwitchingFixture
+  @State private var selection: [String: String] = [:]
 
   var body: some View {
     WorkItemsOverviewView(
       snapshot: fixture.snapshot, loading: false, navigate: { _ in }, refresh: {}, showWorkbench: {},
-      workItemActions: fixture.actions)
+      workItemActions: fixture.actions, selectedSourcesByDomain: $selection)
   }
 }
 

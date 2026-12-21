@@ -116,6 +116,7 @@ private struct WorkSourceBrowserPageView: View {
 
   private var pages: [WorkSourceBrowserIdentity: Page] = [:]
   private var states: [WorkSourceBrowserIdentity: WorkSourceBrowserSelectionState] = [:]
+  private var knownIdentities: Set<WorkSourceBrowserIdentity> = []
   private var useCount: UInt64 = 0
   private(set) var selectedIdentity: WorkSourceBrowserIdentity?
   var cachedIdentities: Set<WorkSourceBrowserIdentity> { Set(pages.keys) }
@@ -132,8 +133,13 @@ private struct WorkSourceBrowserPageView: View {
     browser: TodayWorkBrowser?, sourceIcon: String?, workItemActions: WorkItemQuickActionsModel,
     openSource: @escaping () -> Void, capacity: Int, reduceMotion: Bool = false
   ) {
-    for removed in Set(pages.keys).subtracting(validIdentities) { removePage(removed) }
-    states = states.filter { validIdentities.contains($0.key) }
+    if knownIdentities != validIdentities {
+      for removed in knownIdentities.subtracting(validIdentities) {
+        removePage(removed)
+        states.removeValue(forKey: removed)
+      }
+      knownIdentities = validIdentities
+    }
     guard let identity, let browser, validIdentities.contains(identity) else {
       hideActivePage()
       selectedIdentity = nil
@@ -171,8 +177,10 @@ private struct WorkSourceBrowserPageView: View {
     }
     if let host = pages[identity]?.host {
       if bounds.width > 0 && bounds.height > 0 && host.frame != bounds { host.frame = bounds }
-      host.isHidden = false
-      host.setAccessibilityHidden(false)
+      if host.isHidden {
+        host.isHidden = false
+        host.setAccessibilityHidden(false)
+      }
       if reduceMotion {
         host.layer?.removeAnimation(forKey: Self.transitionKey)
       } else if switchingSource {
@@ -203,6 +211,7 @@ private struct WorkSourceBrowserPageView: View {
     hideActivePage()
     for identity in Array(pages.keys) { removePage(identity) }
     states = [:]
+    knownIdentities = []
     selectedIdentity = nil
   }
 
