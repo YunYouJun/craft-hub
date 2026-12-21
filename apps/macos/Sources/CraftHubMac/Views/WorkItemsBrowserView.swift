@@ -283,7 +283,7 @@ struct WorkItemRowView: View {
 
   private var row: some View {
     HStack(alignment: WorkItemRowLayout.titleAlignment, spacing: 8) {
-      if let target = item.actionTarget, target.isCloudTodo {
+      if let target = item.actionTarget, target.showsCompletion {
         WorkItemCompletionButton(target: target, actions: workItemActions)
       } else {
         PluginIconView(icon: sourceIcon, fallbackSymbol: "checklist", size: 18).accessibilityHidden(true)

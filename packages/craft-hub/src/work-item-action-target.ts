@@ -30,7 +30,7 @@ export function workItemActionTarget(item: IntegrationEntity, page: IntegrationE
       active: isActiveWorkItem(item),
       personal: isPersonalWorkItem(item, page.currentUser),
       ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
-      ...(item.metadata ? { metadata: Object.fromEntries(Object.entries(item.metadata).filter(([name]) => ['workspaceId', 'containerId', 'projectId', 'listId', 'type'].includes(name))) } : {}),
+      ...(item.metadata ? { metadata: Object.fromEntries(Object.entries(item.metadata).filter(([name]) => ['workspaceId', 'containerId', 'projectId', 'listId', 'type', 'personalCompletion', 'sourceAppBundleId'].includes(name))) } : {}),
       ...(item.status !== undefined ? { status: item.status } : {}),
       ...(item.statusLabel !== undefined ? { statusLabel: item.statusLabel } : {}),
       ...(item.statusCategory !== undefined ? { statusCategory: item.statusCategory } : {}),

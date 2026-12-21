@@ -462,6 +462,20 @@ describe('integration workbench', () => {
     const todo = (title: string, extra: Partial<IntegrationEntity> = {}): IntegrationEntity => ({ ...task(title, title), sourceRef: { providerId: 'tasks', instanceId: 'tasks', accountId: 'me', containerId: 'list-1', kind: 'task', itemId: title }, id: title, status: 'inProgress', statusLabel: 'In progress', statusCategory: 'active', statusUpdateAvailable: true, ...extra })
     const titles = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('[role="listitem"] strong').map(row => row.text())
 
+    it('sends personal completion with its current status and hides unsupported undo', async () => {
+      completionSource()
+      const item = todo('Review', { metadata: { personalCompletion: true }, status: 'proceed' })
+      const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_id, action) =>
+        action === 'list' ? { currentUser: { id: 'me' }, items: [item] } : { ...item, status: 'finished', statusCategory: 'done' })
+      const wrapper = mount(IntegrationWorkbench, { props: { integrationId: 'tasks', viewId: 'work' }, global: { plugins: [pinia] } })
+      await flushPromises()
+      await wrapper.get('[role="checkbox"]').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('tasks', 'status', expect.objectContaining({ currentStatus: 'proceed', statusCategory: 'done' }), undefined, true, { broadcast: false })
+      expect(wrapper.get('.integration-completion').text()).not.toContain('Undo')
+      wrapper.unmount()
+    })
+
     it('completes a task in place without reloading, leaves the active filter and undoes with its native status', async () => {
       completionSource()
       let settle!: () => void

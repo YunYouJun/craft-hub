@@ -15,7 +15,7 @@ it('retains native routing and status without forwarding descriptions or arbitra
       statusUpdateAvailable: true,
       assignees: [{ id: 'account' }],
       description: '<p>Full detail</p>',
-      metadata: { workspaceId: 'space', type: 'story', token: 'not-for-overview', arbitrary: 'private' },
+      metadata: { workspaceId: 'space', type: 'story', personalCompletion: true, sourceAppBundleId: 'org.example.Tasks', token: 'not-for-overview', arbitrary: 'private' },
     }],
   }
   const target = workItemActionTarget(page.items[0]!, page, { integrationId: 'work', connectionCacheKey: 'session' })
@@ -27,7 +27,7 @@ it('retains native routing and status without forwarding descriptions or arbitra
     active: true,
     personal: true,
     statusUpdateAvailable: true,
-    metadata: { workspaceId: 'space', type: 'story' },
+    metadata: { workspaceId: 'space', type: 'story', personalCompletion: true, sourceAppBundleId: 'org.example.Tasks' },
   } })
   expect(target.accountKey).toBe(createHash('sha256').update('account').digest('hex'))
   expect(JSON.stringify(target)).not.toMatch(/Full detail|not-for-overview|private|description/)

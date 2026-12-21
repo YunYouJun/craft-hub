@@ -5,8 +5,12 @@ import Observation
 
 extension WorkItemActionTarget {
   var isCloudTodo: Bool { item.sourceRef?.providerId == "yunlefun-todo" }
+  var personalCompletion: Bool {
+    item.sourceRef?.kind == "todo" && item.metadata?["personalCompletion"] == .bool(true)
+  }
+  var showsCompletion: Bool { isCloudTodo || (personalCompletion && item.active) }
   var canCompleteInline: Bool {
-    isCloudTodo && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
+    showsCompletion && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
       && !(item.status ?? "").isEmpty
   }
   func replacingItem(_ item: IntegrationPresentation.Entity) -> Self {
@@ -65,12 +69,12 @@ extension WorkItemActionTarget {
   }
 
   func undo() async {
-    guard let notice else { return }
+    guard let notice, notice.target.isCloudTodo else { return }
     await update(notice.target.replacingItem(notice.receipt), undoing: true)
   }
 
   private func update(_ target: WorkItemActionTarget, undoing: Bool) async {
-    guard let client, !pending, canStart(), !target.readOnly, target.isCloudTodo,
+    guard let client, !pending, canStart(), !target.readOnly, target.showsCompletion,
       let ref = target.item.sourceRef, let previousStatus = target.item.status,
       !previousStatus.isEmpty, !undoing || notice != nil
     else { return }
@@ -124,7 +128,9 @@ extension WorkItemActionTarget {
       guard result.kind == "entity", let receipt = result.entity, receipt.sourceRef == ref,
         target.item.refersToSameWorkItem(as: receipt),
         undoing
-          ? receipt.status == original.item.status && receipt.active : receipt.status == "completed" && !receipt.active
+          ? receipt.status == original.item.status && receipt.active
+          : !receipt.active
+            && (target.personalCompletion ? receipt.statusCategory == "done" : receipt.status == "completed")
       else { throw RuntimeAPIError.invalidResponse }
       let updated = target.item.merging(receipt)
       notice = undoing ? nil : Notice(target: original, receipt: updated)
@@ -142,8 +148,8 @@ extension WorkItemActionTarget {
       if uncertain {
         notice = nil
         self.error = L10n.text.copy(
-          "结果暂无法确认，请刷新云乐坊待办并核对状态。",
-          "The result is uncertain. Refresh YunLeFun To-Do and check the task status.")
+          "结果暂无法确认，请刷新来源并核对待办状态。",
+          "The result is uncertain. Refresh the source and check the task status.")
       } else {
         self.error = (error as? CompletionFailure)?.message ?? error.localizedDescription
       }

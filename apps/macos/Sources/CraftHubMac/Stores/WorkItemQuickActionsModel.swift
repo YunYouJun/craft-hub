@@ -142,7 +142,11 @@ import Observation
       let catalog = try await client.nativeIntegrations()
       try check(token, epoch)
       let resolved = try resolve(catalog, target)
-      let identity = try await readConnection(client, target, resolved)
+      // Scoped personal reads verify both source and account in readItem. Writes still recheck the connection.
+      let scopedRead =
+        target.personalCompletion && target.accountKey != nil && target.connectionCacheKey == nil
+        && resolved.get != nil && resolved.transitions == nil
+      let identity = scopedRead ? nil : try await readConnection(client, target, resolved)
       try check(token, epoch)
       if let expected = target.connectionCacheKey, identity != expected { throw Failure.accountChanged }
       var detail = target.item
@@ -324,7 +328,9 @@ import Observation
       return [
         .init(
           id: done ? "reopen" : "complete",
-          title: done ? L10n.text.copy("重新打开", "Reopen") : L10n.text.copy("标记完成", "Mark Complete"),
+          title: target.personalCompletion
+            ? L10n.text.copy("只完成我的部分", "Complete My Part Only")
+            : done ? L10n.text.copy("重新打开", "Reopen") : L10n.text.copy("标记完成", "Mark Complete"),
           fromStatus: item.status ?? "", toStatus: done ? "open" : "done")
       ]
     }

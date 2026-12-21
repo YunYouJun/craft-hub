@@ -266,7 +266,7 @@ function coverageLabel(source: HomeWorkSource): string {
             </div>
             <div v-if="completion?.sourceKey === source.key" class="home-source-notice home-completion" role="status">
               <span><Icon name="check" />{{ copy(`已完成「${completion.previous.title}」`, `Completed “${completion.previous.title}”`) }}</span>
-              <UiButton variant="ghost" size="compact" class="home-text-button" :disabled="completion.undoing" @click="undoCompletion">{{ completion.undoing ? copy('正在撤销…', 'Undoing…') : copy('撤销', 'Undo') }}</UiButton>
+              <UiButton v-if="completion.previous.metadata?.personalCompletion !== true" variant="ghost" size="compact" class="home-text-button" :disabled="completion.undoing" @click="undoCompletion">{{ completion.undoing ? copy('正在撤销…', 'Undoing…') : copy('撤销', 'Undo') }}</UiButton>
             </div>
             <p v-if="completionError?.sourceKey === source.key" class="home-source-notice home-error" role="alert">{{ completionError.message }}</p>
             <template v-if="states[source.key]?.page">

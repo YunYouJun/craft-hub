@@ -294,6 +294,7 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
       const result = await api.invokeIntegrationAction<IntegrationEntity>(integrationId, actionId, {
         ...workItemActionInput(item),
         title: item.title,
+        ...(item.metadata?.personalCompletion === true ? { currentStatus: item.status } : {}),
         statusCategory: done ? 'done' : 'open',
         ...(!done && item.status ? { status: item.status } : {}),
       }, projectId, true, { broadcast: false })

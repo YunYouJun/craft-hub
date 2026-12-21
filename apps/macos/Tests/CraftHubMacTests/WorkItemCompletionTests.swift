@@ -6,6 +6,8 @@ import Testing
 @testable import CraftHubMac
 
 actor CompletionFixture {
+  var personal = false
+  func usePersonalProvider() { personal = true }
   var requests: [URLRequest] = []
   var account = "session"
   var workflow = false
@@ -48,6 +50,12 @@ actor CompletionFixture {
           "effectiveConfirmation": writable ? "always" : "never",
         ],
       ]
+      if personal {
+        actions.append([
+          "id": "get", "title": "Read", "operation": "work-items.get", "effect": "remote-read",
+          "effectiveConfirmation": "never",
+        ])
+      }
       if workflow {
         actions.append([
           "id": "transitions", "title": "Workflow", "operation": "work-items.transitions", "effect": "remote-read",
@@ -58,6 +66,8 @@ actor CompletionFixture {
       json = ["integrations": [["id": "todos", "actions": actions, "views": []]], "diagnostics": []]
     } else if action == "connection" {
       json = ["version": 1, "kind": "connection", "connection": ["connected": true, "session": ["cacheKey": account]]]
+    } else if action == "get" {
+      json = ["version": 1, "kind": "entity", "entity": completionEntity(personal: true)]
     } else if action == "open" {
       json = ["destination": "application"]
     } else {
@@ -72,7 +82,8 @@ actor CompletionFixture {
         status = input["statusCategory"] as? String == "done" ? "completed" : input["status"] as! String
         json = [
           "version": 1, "kind": "entity",
-          "entity": completionEntity(status: status, container: wrongReceipt ? "other-list" : "inbox"),
+          "entity": completionEntity(
+            status: status, container: wrongReceipt ? "other-list" : "inbox", personal: personal),
         ]
       }
     }
@@ -84,13 +95,18 @@ actor CompletionFixture {
   var writes: [URLRequest] { requests.filter { $0.url!.lastPathComponent == "status" } }
 }
 
-func completionEntity(status: String = "inProgress", container: String = "inbox") -> [String: Any] {
+func completionEntity(status: String = "inProgress", container: String = "inbox", personal: Bool = false) -> [String:
+  Any]
+{
   [
     "key": "opaque", "id": "task", "title": "Review release", "active": status != "completed", "personal": true,
-    "status": status, "statusCategory": status == "completed" ? "done" : "active", "statusUpdateAvailable": true,
+    "metadata": ["personalCompletion": personal],
+    "status": personal && status == "completed" ? "finished" : status,
+    "statusCategory": status == "completed" ? "done" : "active", "statusUpdateAvailable": true,
     "sourceRef": [
-      "providerId": "yunlefun-todo", "instanceId": "todos", "accountId": "owner", "containerId": container,
-      "kind": "task", "itemId": "task",
+      "providerId": personal ? "example-task" : "yunlefun-todo", "instanceId": "todos", "accountId": "owner",
+      "containerId": container,
+      "kind": personal ? "todo" : "task", "itemId": "task",
     ],
   ]
 }
@@ -241,4 +257,25 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true) throws -> W
   await actions.open(try completionTarget(readOnly: true))
   await model.complete(target)
   #expect(await fixture.writes.count == 1)
+}
+
+@MainActor @Test func personalCompletionReadsScopedDetailOnceAndNeverReopens() async throws {
+  let fixture = CompletionFixture()
+  await fixture.usePersonalProvider()
+  let actions = try completionModel(fixture)
+  let target = WorkItemActionTarget(
+    integrationId: "todos",
+    item: try JSONDecoder().decode(
+      IntegrationPresentation.Entity.self,
+      from: JSONSerialization.data(withJSONObject: completionEntity(personal: true))),
+    accountKey: try completionTarget().accountKey)
+  await actions.open(target)
+  #expect(!actions.stale && actions.canReview)
+  #expect(await fixture.requests.map { $0.url!.lastPathComponent } == ["integrations", "get"])
+  actions.close()
+  await actions.completion.complete(target)
+  #expect(actions.completion.notice?.receipt.status == "finished")
+  await actions.completion.undo()
+  #expect(await fixture.writes.count == 1)
+  #expect(await fixture.requests.filter { $0.url!.lastPathComponent == "connection" }.count == 1)
 }

@@ -13,8 +13,10 @@ struct WorkItemCompletionButton: View {
       Task { await actions.completion.complete(target) }
     } label: {
       ZStack {
-        Image(systemName: "circle").font(.system(size: 18)).opacity(processing ? 0 : 1)
-        if processing { ProgressView().controlSize(.small).scaleEffect(0.7) }
+        Image(systemName: processing && target.personalCompletion ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 18)).opacity(processing && !target.personalCompletion ? 0 : 1)
+          .foregroundStyle(processing ? Color.accentColor : Color.secondary)
+        if processing && !target.personalCompletion { ProgressView().controlSize(.small).scaleEffect(0.7) }
       }.frame(width: 24, height: 24).contentShape(Rectangle())
     }
     .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -22,7 +24,8 @@ struct WorkItemCompletionButton: View {
     .accessibilityLabel(text.copy("完成：", "Complete: ") + target.item.title)
     .help(
       target.canCompleteInline
-        ? text.copy("标记为已完成", "Mark as Completed")
+        ? (target.personalCompletion
+          ? text.copy("只完成我的部分", "Complete My Part Only") : text.copy("标记为已完成", "Mark as Completed"))
         : target.readOnly
           ? text.copy("这是缓存快照，刷新来源后可完成待办。", "Refresh this cached snapshot to complete tasks.")
           : text.copy("完成待办需要写入权限。", "Completion requires write access."))
@@ -39,8 +42,10 @@ struct WorkItemCompletionBanner: View {
           Label(text.copy("已完成：", "Completed: ") + notice.target.item.title, systemImage: "checkmark.circle")
             .lineLimit(2).textSelection(.enabled)
           Spacer(minLength: 8)
-          Button(text.copy("撤销", "Undo")) { Task { await model.undo() } }
-            .buttonStyle(.borderless).disabled(model.pending)
+          if notice.target.isCloudTodo {
+            Button(text.copy("撤销", "Undo")) { Task { await model.undo() } }
+              .buttonStyle(.borderless).disabled(model.pending)
+          }
         }
       }
       if let error = model.error {

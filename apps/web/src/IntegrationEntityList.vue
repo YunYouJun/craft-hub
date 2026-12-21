@@ -574,7 +574,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
     </p>
     <div v-if="completion" class="integration-completion" role="status">
       <span><Icon name="check" />{{ copy(`已完成「${completion.previous.title}」`, `Completed “${completion.previous.title}”`) }}</span>
-      <UiButton variant="ghost" size="compact" :disabled="completion.undoing" @click="undoCompletion">
+      <UiButton v-if="completion.previous.metadata?.personalCompletion !== true" variant="ghost" size="compact" :disabled="completion.undoing" @click="undoCompletion">
         {{ completion.undoing ? copy('正在撤销…', 'Undoing…') : copy('撤销', 'Undo') }}
       </UiButton>
     </div>

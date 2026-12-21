@@ -266,7 +266,7 @@ struct TodayFocusView: View {
     let hasDistinctItemURL = itemURL != nil && titleInfo.embeddedURL != nil && itemURL != titleInfo.embeddedURL
 
     return HStack(alignment: WorkItemRowLayout.titleAlignment, spacing: 10) {
-      if let target = item.actionTarget, target.isCloudTodo {
+      if let target = item.actionTarget, target.showsCompletion {
         WorkItemCompletionButton(target: target, actions: workItemActions)
       } else {
         Text(index + 1, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
