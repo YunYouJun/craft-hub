@@ -166,6 +166,7 @@ struct NativeSettingsView: View {
     }
     if let error = settings.error { NativeErrorView(message: error) }
     Section {
+      HealthMonitorToggle(monitor: delegate.model.diagnostics.monitor)
       Toggle(
         isOn: Binding(
           get: { delegate.notifications.enabled },

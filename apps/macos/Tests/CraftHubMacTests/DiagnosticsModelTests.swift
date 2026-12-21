@@ -167,3 +167,22 @@ func incompleteDiagnosticsNeverShowAnAllClear(state: String) throws {
   model.connect(nil)
   #expect(model.selectedID == nil && model.detailID == nil)
 }
+
+@MainActor
+@Test func diagnosticRuntimeIconAndStatusColors() throws {
+  let icon = try #require(DiagnosticsView.nodeIcon)
+  #expect(icon.isValid)
+  #expect(DiagnosticStatus(severity: "error").color() == .red)
+  #expect(DiagnosticStatus(severity: "warning").color() == .orange)
+  #expect(DiagnosticStatus.passed.color() == .green)
+  #expect(DiagnosticStatus.error.color(count: 0) == .secondary)
+  #expect(DiagnosticStatus.warning.color(count: 0) == .secondary)
+}
+
+@Test func diagnosticTimeUsesLocalSettings() {
+  let expected = Date(timeIntervalSince1970: 0).formatted(date: .numeric, time: .standard)
+  for raw in ["1970-01-01T00:00:00.000Z", "1970-01-01T08:00:00+08:00"] {
+    #expect(DiagnosticPresentation.localTime(raw) == expected)
+  }
+  #expect(DiagnosticPresentation.localTime("unknown") == "unknown")
+}

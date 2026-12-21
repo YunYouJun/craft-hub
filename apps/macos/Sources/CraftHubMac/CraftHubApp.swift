@@ -202,7 +202,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.selectProject(project, capability: capability)
     }
     WorkbenchShortcuts.updateAppShortcutParameters()
-    notifications.start()
+    notifications.openHealth = { [weak self] alert in
+      guard let self else { return }
+      self.showMainWindow()
+      self.model.diagnostics.detailID = nil
+      self.model.diagnostics.monitor.open(alert)
+      self.model.select(.diagnostics)
+    }
+    notifications.start(monitor: model.diagnostics.monitor)
     notifications.openProject = { [weak self] project in
       guard let self else { return }
       showMainWindow()
@@ -625,6 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     guard isPrimary else { return }
     stopResidency()
+    model.diagnostics.monitor.stop()
     yunleAuth.stop()
     snapshotRefresh?.cancel()
     projectImportTask?.cancel()

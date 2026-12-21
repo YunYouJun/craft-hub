@@ -186,7 +186,8 @@ struct ContentView: View {
               ).onAppear { PerformanceTrace.mark(.nativePageAppeared) }
             } else if model.selection == .diagnostics {
               DiagnosticsView(
-                model: model.diagnostics, findRequest: model.findRequest, node: node, openTarget: model.openDiagnostic
+                model: model.diagnostics, projects: model.projects, findRequest: model.findRequest, node: node,
+                openTarget: model.openDiagnostic
               )
               .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
             } else if model.selection == .tools, let machine = model.machine {

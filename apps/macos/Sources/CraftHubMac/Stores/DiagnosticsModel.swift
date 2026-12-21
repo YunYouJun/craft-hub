@@ -3,6 +3,7 @@ import Foundation
 import Observation
 
 @MainActor @Observable final class DiagnosticsModel {
+  let monitor = HealthMonitor()
   private(set) var snapshot: DiagnosticSnapshot?
   private(set) var loading = false
   private(set) var error: String?

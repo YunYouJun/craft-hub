@@ -32,6 +32,7 @@ let package = Package(
         .product(name: "YunleAccountUI", package: "ylf"),
       ],
       resources: [
+        .copy("Resources/jsIconGreen.svg"),
         .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"), .copy("Resources/RepositoryIcons"),
       ],
       swiftSettings: [.swiftLanguageMode(.v5)],

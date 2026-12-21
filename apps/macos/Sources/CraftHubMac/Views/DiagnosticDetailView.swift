@@ -28,12 +28,9 @@ struct DiagnosticDetailView: View {
                 "这是上次检查结果，请重新检查以确认当前状态。", "These are previous results. Check again to confirm the current state."),
               systemImage: "clock.arrow.circlepath"
             )
-            .foregroundStyle(.secondary)
+            .tint(.orange)
           }
-          Label(
-            item.severity == "error" ? text.copy("错误", "Error") : text.copy("警告", "Warning"),
-            systemImage: item.severity == "error" ? "xmark.circle" : "exclamationmark.triangle"
-          ).foregroundStyle(item.severity == "error" ? Color.red : Color.orange)
+          DiagnosticStatus(severity: item.severity).label()
           if let subject = item.subject { Text(subject).font(.headline) }
           Text(item.message).frame(maxWidth: .infinity, alignment: .leading)
           if let location = DiagnosticPresentation.location(item) {
@@ -53,7 +50,7 @@ struct DiagnosticDetailView: View {
           } else if let providerID = item.providerId {
             LabeledContent(text.copy("诊断来源", "Diagnostic Provider"), value: providerID)
           }
-          LabeledContent(text.copy("检查时间", "Checked At"), value: checkedAt)
+          LabeledContent(text.copy("检查时间", "Checked At"), value: DiagnosticPresentation.localTime(checkedAt))
         }.textSelection(.enabled)
       }
       HStack {
@@ -79,6 +76,14 @@ struct DiagnosticDetailView: View {
 }
 
 enum DiagnosticPresentation {
+  static func localTime(_ raw: String) -> String {
+    guard
+      let date = (try? Date(raw, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        ?? (try? Date(raw, strategy: .iso8601))
+    else { return raw }
+    return date.formatted(date: .numeric, time: .standard)
+  }
+
   static func location(_ item: DiagnosticSnapshot.Item) -> String? {
     item.path.map { $0 + (item.line.map { ":\($0)" } ?? "") + (item.column.map { ":\($0)" } ?? "") }
   }

@@ -10,18 +10,26 @@ protocol NativeNotificationCenter: AnyObject {
   func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
   func add(_ request: UNNotificationRequest) async throws
-  func removeAllDeliveredNotifications()
+  func clearNotifications(prefix: String)
   func removeDeliveredNotifications(withIdentifiers identifiers: [String])
   func removePendingNotificationRequests(withIdentifiers identifiers: [String])
 }
 
-extension UNUserNotificationCenter: NativeNotificationCenter {}
+extension UNUserNotificationCenter: NativeNotificationCenter {
+  func clearNotifications(prefix: String) {
+    getDeliveredNotifications { [weak self] delivered in
+      let ids = delivered.map { $0.request.identifier }.filter { $0.hasPrefix(prefix) }
+      self?.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+  }
+}
 
-/// Optional completion alerts. The only response action opens a project review page.
+/// Shared system delegate for independent task and process alerts.
 @MainActor @Observable final class NativeNotifications: NSObject, UNUserNotificationCenterDelegate {
   private(set) var enabled: Bool
   private(set) var requesting = false
   private(set) var statusMessage: String?
+  @ObservationIgnored var openHealth: ((HealthAlert) -> Void)?
   @ObservationIgnored var openProject: ((String) -> Void)?
   @ObservationIgnored private var client: RuntimeAPIClient?
   @ObservationIgnored private var request: Task<Void, Never>?
@@ -45,7 +53,8 @@ extension UNUserNotificationCenter: NativeNotificationCenter {}
     super.init()
   }
 
-  func start() {
+  func start(monitor: HealthMonitor? = nil) {
+    monitor?.start(center: center)
     center.delegate = self
     center.setNotificationCategories([
       UNNotificationCategory(
@@ -74,7 +83,7 @@ extension UNUserNotificationCenter: NativeNotificationCenter {}
       if value && !enabled {
         statusMessage = permissionMessage
       }
-      if enabled { refresh() } else { center.removeAllDeliveredNotifications() }
+      if enabled { refresh() } else { center.clearNotifications(prefix: "project-") }
     } catch {
       let failure = error as NSError
       Self.logger.error("Notification authorization failed: \(failure.domain, privacy: .public) (\(failure.code))")
@@ -142,9 +151,21 @@ extension UNUserNotificationCenter: NativeNotificationCenter {}
     } catch { statusMessage = L10n.text.copy("系统通知暂时不可用。", "System notifications are unavailable.") }
   }
 
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+    async -> UNNotificationPresentationOptions
+  {
+    HealthAlert.parse(notification.request.identifier) == nil ? [] : [.banner, .list]
+  }
+
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
   ) async {
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let alert = HealthAlert.parse(response.notification.request.identifier)
+    {
+      await MainActor.run { self.openHealth?(alert) }
+      return
+    }
     guard [UNNotificationDefaultActionIdentifier, "craft-hub-open-project"].contains(response.actionIdentifier),
       response.notification.request.content.categoryIdentifier == "craft-hub-project-completed",
       let project = response.notification.request.content.userInfo["projectId"] as? String,

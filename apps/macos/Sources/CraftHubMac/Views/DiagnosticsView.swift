@@ -2,7 +2,13 @@ import CraftHubMacCore
 import SwiftUI
 
 struct DiagnosticsView: View {
+  // https://nodejs.org/static/logos/jsIconGreen.svg
+  static let nodeIcon = Bundle.module.url(forResource: "jsIconGreen", withExtension: "svg")
+    .flatMap { NSImage(contentsOf: $0) }
+
   @Bindable var model: DiagnosticsModel
+  let projects: ProjectsModel
+  @State private var refresh = 0
   let findRequest: Int
   let node: ResolvedNode
   let openTarget: (DiagnosticSnapshot.Target) -> Void
@@ -20,6 +26,7 @@ struct DiagnosticsView: View {
         Spacer()
         if model.loading { ProgressView().controlSize(.small) }
         Button(text.copy("重新检查", "Check Again"), systemImage: "arrow.clockwise") {
+          refresh += 1
           Task { await model.load(force: true) }
         }
         .disabled(model.loading)
@@ -47,32 +54,47 @@ struct DiagnosticsView: View {
         NativeLoadingView(title: text.copy("正在检查插件、来源和配置…", "Checking plugins, sources and configuration…"))
       } else {
         List(selection: $model.selectedID) {
+          SystemHealthSection(projects: projects, refresh: refresh, monitor: model.monitor)
           Section(text.copy("本机运行时", "Local Runtime")) {
-            LabeledContent("Node", value: node.version.description)
-            LabeledContent(text.copy("可执行文件", "Executable")) {
+            LabeledContent {
+              Text(node.version.description)
+            } label: {
+              Label {
+                Text("Node.js")
+              } icon: {
+                if let icon = Self.nodeIcon {
+                  Image(nsImage: icon).renderingMode(.original).resizable().scaledToFit().frame(width: 16, height: 16)
+                } else {
+                  Image(systemName: "hexagon")
+                }
+              }
+            }
+            LabeledContent {
               Text(node.path).font(.caption.monospaced()).textSelection(.enabled)
+            } label: {
+              Label(text.copy("可执行文件", "Executable"), systemImage: "terminal").foregroundStyle(.primary)
             }
           }
           if let snapshot = model.snapshot {
             Section {
               HStack {
-                Label("\(snapshot.summary.errors) " + text.copy("错误", "errors"), systemImage: "xmark.circle")
-                Label(
-                  "\(snapshot.summary.warnings) " + text.copy("警告", "warnings"), systemImage: "exclamationmark.triangle"
-                )
+                DiagnosticStatus.error.countLabel(snapshot.summary.errors)
+                DiagnosticStatus.warning.countLabel(snapshot.summary.warnings)
                 Spacer()
-                Text(snapshot.checkedAt).font(.caption).foregroundStyle(.secondary)
+                Text(DiagnosticPresentation.localTime(snapshot.checkedAt)).font(.caption).foregroundStyle(.secondary)
               }
               if model.stale {
                 Label(
                   text.copy("显示上次检查结果，请重新检查。", "Showing previous results. Check again to refresh."),
-                  systemImage: "clock.arrow.circlepath")
+                  systemImage: "clock.arrow.circlepath"
+                ).tint(.orange)
               } else if model.allClear {
-                Label(text.copy("已完成的检查未发现问题", "Completed checks found no issues"), systemImage: "checkmark.circle")
+                DiagnosticStatus.passed.label(text.copy("已完成的检查未发现问题", "Completed checks found no issues"))
               } else if !snapshot.reportsComplete {
                 Label(
                   text.copy("部分诊断尚未完成，请查看下方来源状态。", "Some reports are incomplete. Review provider status below."),
-                  systemImage: "exclamationmark.circle")
+                  systemImage: "exclamationmark.circle"
+                ).tint(.orange)
               }
             }
             if let providers = snapshot.providers, !providers.isEmpty {
@@ -87,12 +109,15 @@ struct DiagnosticsView: View {
                       }
                     }
                     if let counts = provider.summary {
-                      Text(
-                        text.copy(
-                          "通过 \(counts.passed)，警告 \(counts.warnings)，错误 \(counts.errors)",
-                          "\(counts.passed) passed, \(counts.warnings) warnings, \(counts.errors) errors"))
+                      HStack {
+                        DiagnosticStatus.passed.countLabel(counts.passed)
+                        DiagnosticStatus.warning.countLabel(counts.warnings)
+                        DiagnosticStatus.error.countLabel(counts.errors)
+                      }
                     }
-                    if let date = provider.checkedAt { Text(date).font(.caption).foregroundStyle(.secondary) }
+                    if let date = provider.checkedAt {
+                      Text(DiagnosticPresentation.localTime(date)).font(.caption).foregroundStyle(.secondary)
+                    }
                     if let message = provider.message { Text(message).textSelection(.enabled) }
                     if provider.state == "error" {
                       Text(text.copy("来源检查未能完成，请重新检查。", "The provider could not complete. Check again to retry."))
@@ -105,7 +130,11 @@ struct DiagnosticsView: View {
                     HStack {
                       Text(provider.title)
                       Spacer()
-                      Text(providerState(provider.state)).foregroundStyle(.secondary)
+                      if provider.state == "error" {
+                        DiagnosticStatus.error.label(providerState(provider.state))
+                      } else {
+                        Text(providerState(provider.state)).foregroundStyle(.secondary)
+                      }
                     }
                   }
                 }
@@ -115,10 +144,7 @@ struct DiagnosticsView: View {
               Section("\(kindTitle(kind)) (\(model.filtered.filter { $0.kind == kind }.count))") {
                 ForEach(model.filtered.filter { $0.kind == kind }) { item in
                   HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: item.severity == "error" ? "xmark.circle" : "exclamationmark.triangle")
-                      .foregroundStyle(item.severity == "error" ? Color.red : Color.orange)
-                      .accessibilityLabel(
-                        item.severity == "error" ? text.copy("错误", "Error") : text.copy("警告", "Warning"))
+                    DiagnosticStatus(severity: item.severity).icon()
                     VStack(alignment: .leading, spacing: 5) {
                       if let subject = item.subject { Text(subject).fontWeight(.semibold) }
                       Text(item.message).textSelection(.enabled)
@@ -145,7 +171,7 @@ struct DiagnosticsView: View {
                 description: Text(text.copy("调整搜索、级别或来源筛选。", "Adjust the search, severity or provider filter.")))
             }
           }
-        }.listStyle(.inset)
+        }.id(model.monitor.focusRevision).listStyle(.inset)
           .nativePageListContent()
           .contextMenu(forSelectionType: String.self) { selection in
             if let item = model.filtered.first(where: { selection.contains($0.id) }) {
@@ -157,14 +183,14 @@ struct DiagnosticsView: View {
           } primaryAction: { selection in
             if let id = selection.first { model.detailID = id }
           }
-        HStack {
-          Text(text.copy("\(model.filtered.count) 条诊断", "\(model.filtered.count) diagnostics"))
-            .font(.caption).foregroundStyle(.secondary)
-          Spacer()
-          Button(text.copy("查看详情…", "Show Details…")) { model.detailID = model.selectedID }
-            .disabled(model.selected == nil)
-        }.padding(.vertical, 12).nativePageContent()
       }
+      HStack {
+        Text(text.copy("\(model.filtered.count) 条诊断", "\(model.filtered.count) diagnostics"))
+          .font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Button(text.copy("查看详情…", "Show Details…")) { model.detailID = model.selectedID }
+          .disabled(model.selected == nil)
+      }.padding(.vertical, 12).nativePageContent()
     }.task { await model.load() }.onChange(of: findRequest) { searchFocused = true }
       .sheet(isPresented: Binding(get: { model.detail != nil }, set: { if !$0 { model.detailID = nil } })) {
         if let item = model.detail, let snapshot = model.snapshot {
