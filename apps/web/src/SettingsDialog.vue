@@ -660,7 +660,7 @@ async function cleanupRuns(includeAllUnpinned: boolean): Promise<void> {
         <div class="settings-tab-panels">
           <TabsContent value="agents" class="settings-tab-content"><AgentConnectionSettings /></TabsContent>
           <TabsContent value="general" class="settings-tab-content">
-            <SettingsSection :title="t('displayLanguage')" :description="t('displayLanguageDescription')">
+            <SettingsSection :title="t('settingsAppearance')">
               <SettingsRow :label="t('displayLanguage')">
                 <template #control>
                   <NavigationList class="settings-choice-options language-options" :aria-label="t('displayLanguage')" role="group">
@@ -669,8 +669,6 @@ async function cleanupRuns(includeAllUnpinned: boolean): Promise<void> {
                   </NavigationList>
                 </template>
               </SettingsRow>
-            </SettingsSection>
-            <SettingsSection :title="t('colorTheme')" :description="t('colorThemeDescription')">
               <SettingsRow :label="t('colorTheme')">
                 <template #control>
                   <NavigationList class="settings-choice-options theme-options" :aria-label="t('colorTheme')" role="group">

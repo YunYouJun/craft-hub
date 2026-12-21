@@ -388,6 +388,11 @@
 :root[data-native-host='macos'][data-native-window-material] {
   --workbench-canvas: transparent;
   --workbench-sidebar-background: transparent;
+
+  /* The settings portal sits above page content, outside the window material. */
+  --settings-window-background: var(--surface-muted);
+  --settings-header-background: var(--settings-window-background);
+  --settings-sidebar-background: color-mix(in srgb, var(--text) 3%, var(--settings-window-background));
 }
 
 @media (prefers-reduced-motion: reduce) {
