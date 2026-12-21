@@ -98,6 +98,13 @@ final class WorkbenchModel {
     Array(recentProjectIDs.compactMap { id in projects.projects.first { $0.id == id } }.prefix(8))
   }
 
+  var spaceProjectID: String?
+
+  func showProjectSpaces(_ id: String) {
+    select(.spaces)
+    if selection == .spaces { spaceProjectID = id }
+  }
+
   func select(_ destination: Destination?, path: String? = nil) {
     guard canLeaveWebOperation() else {
       selection = routeDestination
@@ -112,6 +119,7 @@ final class WorkbenchModel {
     configurationNavigation = UUID()
     if destination != .marketplace { plugins.cancelNavigation() }
     guard let destination else { return }
+    spaceProjectID = nil
     selection = destination
     resourceBridge.invalidate()
     connectionBrowser.invalidate()

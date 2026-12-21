@@ -313,11 +313,13 @@ async function selectSpace(spaceId: string, initialDoc?: string): Promise<void> 
   }
 }
 
-async function loadSpaces(): Promise<void> {
+async function loadSpaces(requestedId?: string): Promise<void> {
   spacesLoading.value = true
   spacesError.value = ''
   try {
     const list = await api.documentSpaces()
+    if (requestedId && (props.initialSpaceId !== requestedId || !list.some(space => space.id === requestedId)))
+      return
     spaces.value = list
     const targetSpace = (props.initialSpaceId && list.some(space => space.id === props.initialSpaceId))
       ? props.initialSpaceId
@@ -675,7 +677,13 @@ async function refresh(): Promise<void> {
 defineExpose({ refresh })
 
 watch(() => [props.initialSpaceId, props.initialDocPath] as const, ([spaceId, docPath], [prevSpaceId, prevDocPath]) => {
-  if (spaceId && spaceId !== activeSpaceId.value && spaces.value.some(space => space.id === spaceId)) {
+  // The native space picker can register a directory while this editor stays mounted.
+  if (spaceId && spaceId !== activeSpaceId.value) {
+    if (!spaces.value.some(space => space.id === spaceId)) {
+      if (!spacesLoading.value)
+        void loadSpaces(spaceId)
+      return
+    }
     void selectSpace(spaceId, docPath)
     return
   }

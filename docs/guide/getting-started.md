@@ -16,3 +16,13 @@ The bundled MCP adapter also supports `add_project`, `list_workspaces`, `create_
 Project registration is machine-local. Workspace manifests are portable JSONC files under `~/.craft-hub/workspaces/`, while absolute paths and local bindings remain in the operating-system Craft Hub data directory.
 
 For browser-only development, run `pnpm dev:web`.
+
+## Link a document space on macOS
+
+Open a project and choose **Document Spaces → Add Folder** to register a Markdown directory under that project. To link an existing space, choose **All Projects**, then **… → Space Settings** on its row. Select a project and a default editor, then save. The row button uses your default. The same menu lets you open the space once in another editor.
+
+- **Built-in Editor** opens the shared Markdown workbench. This is the initial default.
+- **Obsidian** opens the space by absolute path. Register the vault with Obsidian first.
+- **Yunle CMS** opens the linked project directory. For a space like `pages/posts`, link the site root. With no project selected, CMS receives the space folder.
+
+Install the external desktop apps separately. These settings stay on this Mac. Linking a folder leaves project trust unchanged and does not start a preview.

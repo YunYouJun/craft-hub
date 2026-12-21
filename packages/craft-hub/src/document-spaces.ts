@@ -29,8 +29,15 @@ export interface DocumentSpaceCapabilities {
   resolveAsset: boolean
 }
 
+/** Machine-local handoff preferences. Only the host interprets editor IDs. */
+export interface DocumentSpacePreferences {
+  projectId?: string
+  editor: string
+}
+
 /** A navigable document workspace exposed in Craft Hub. */
 export interface DocumentSpace {
+  preferences?: DocumentSpacePreferences
   id: string
   title: string
   description?: string
@@ -159,6 +166,7 @@ export interface DocumentChecklistsResult {
 
 /** Request to register a machine-local directory as a Document Space. */
 export interface LocalDocumentSpaceInput {
+  preferences?: DocumentSpacePreferences
   path: string
   title?: string
   icon?: string
@@ -203,7 +211,13 @@ const assetMimeTypes: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
+const preferencesSchema = z.strictObject({
+  projectId: z.string().trim().min(1).max(512).optional(),
+  editor: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/),
+})
+
 export const localDocumentSpaceInputSchema = z.strictObject({
+  preferences: preferencesSchema.optional(),
   path: z.string().trim().min(1).max(2048),
   title: z.string().trim().min(1).max(200).optional(),
   icon: z.string().trim().min(1).max(128).optional(),
@@ -334,6 +348,7 @@ const storedSpacesSchema = z.object({
   schemaVersion: z.literal(1),
   spaces: z.array(z.object({
     id: spaceIdSchema,
+    preferences: preferencesSchema.optional(),
     title: z.string().min(1),
     icon: z.string().min(1).optional(),
     rootPath: z.string().min(1),
@@ -341,6 +356,7 @@ const storedSpacesSchema = z.object({
 })
 
 interface StoredLocalSpace {
+  preferences?: DocumentSpacePreferences
   id: string
   title: string
   icon?: string
@@ -651,6 +667,7 @@ export class LocalDocumentSpaceStore {
       if (existing) {
         const updated: StoredLocalSpace = {
           ...existing,
+          ...(parsedInput.preferences && { preferences: parsedInput.preferences }),
           title: parsedInput.title ?? existing.title,
           ...(parsedInput.icon !== undefined ? { icon: parsedInput.icon } : existing.icon ? { icon: existing.icon } : {}),
         }
@@ -672,6 +689,7 @@ export class LocalDocumentSpaceStore {
         title,
         ...(parsedInput.icon ? { icon: parsedInput.icon } : {}),
         rootPath: directoryReal,
+        ...(parsedInput.preferences && { preferences: parsedInput.preferences }),
       }
       await writeFileAtomic(this.path, JSON.stringify({
         schemaVersion: 1,
@@ -1117,6 +1135,7 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
       title: stored.title,
       ...(stored.icon ? { icon: stored.icon } : {}),
       rootPath: stored.rootPath,
+      ...(stored.preferences && { preferences: stored.preferences }),
       providerId: this.id,
       kind: 'local',
       capabilities: {

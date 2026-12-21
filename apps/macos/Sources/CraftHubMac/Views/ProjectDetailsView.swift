@@ -5,6 +5,7 @@ import SwiftUI
 struct ProjectDetailsView: View {
   @Bindable var model: ProjectDetailsModel
   var externalTerminal: ProjectTerminalModel?
+  let openSpaces: (String) -> Void
   let findRequest: Int
   let back: () -> Void
   let openWeb: (String, String?) -> Void
@@ -24,6 +25,9 @@ struct ProjectDetailsView: View {
           ) {
             ProgressView().controlSize(.small)
           }.frame(width: 16, height: 16)
+          if let id = model.projectID {
+            Button(text.copy("文档空间", "Document Spaces"), systemImage: "doc.text") { openSpaces(id) }
+          }
           Button(text.copy("完整项目…", "Full Project…")) {
             if let id = model.projectID { openWeb(id, nil) }
           }.disabled(model.projectID == nil)

@@ -93,6 +93,17 @@ describe('documentSpacesWorkbench', () => {
     vi.useRealTimers()
   })
 
+  it('finds a space registered by the native picker after mount', async () => {
+    vi.spyOn(api, 'documentSpaces').mockResolvedValueOnce([]).mockResolvedValue([sampleSpace])
+    const nodes = vi.spyOn(api, 'documentSpaceNodes').mockResolvedValue(sampleNodes)
+    const wrapper = mount(DocumentSpacesWorkbench, { global: { plugins: [pinia] } })
+    await flushPromises()
+    await wrapper.setProps({ initialSpaceId: sampleSpace.id })
+    await flushPromises()
+    expect(nodes.mock.calls[0]?.[0]).toBe(sampleSpace.id)
+    wrapper.unmount()
+  })
+
   it('shows empty onboarding and registers a local folder', async () => {
     const spacesMock = vi.spyOn(api, 'documentSpaces')
       .mockResolvedValueOnce([])
