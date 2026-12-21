@@ -326,6 +326,59 @@ describe('app startup', () => {
     wrapper.unmount()
   })
 
+  it('deduplicates secondary navigation and breadcrumbs for native direct routes', async () => {
+    stubStartupData()
+    const postMessage = vi.fn()
+    vi.stubGlobal('__craftHubNativeHost', 'macos')
+    vi.stubGlobal('__craftHubNativePrimaryPaths', ['/integrations/board-provider/board', '/activity'])
+    vi.stubGlobal('webkit', { messageHandlers: { craftHubNative: { postMessage } } })
+    vi.spyOn(api, 'integrations').mockResolvedValue({ integrations: [{
+      id: 'board-provider',
+      pluginId: 'board-provider',
+      source: 'host:board-provider',
+      provider: { id: 'example', requires: '^1.0.0' },
+      providerVersion: '1.0.0',
+      actions: [],
+      views: [{ id: 'board', title: 'Project Board', icon: 'builtin:hub', placement: 'primary-sidebar', scope: 'global', blocks: [] }],
+    }, {
+      id: 'other-provider',
+      pluginId: 'other-provider',
+      source: 'host:other-provider',
+      provider: { id: 'example', requires: '^1.0.0' },
+      providerVersion: '1.0.0',
+      actions: [],
+      views: [{ id: 'overview', title: 'Other Integration', icon: 'builtin:workspace', placement: 'primary-sidebar', scope: 'global', blocks: [] }],
+    }], diagnostics: [] })
+    vi.spyOn(api, 'pluginWorkbenches').mockResolvedValue([{
+      id: 'daily',
+      pluginId: '@example/craft-hub-plugin-daily',
+      pluginName: 'Daily suite',
+      pluginVersion: '1.0.0',
+      title: 'Daily work',
+      views: [{ type: 'host', view: 'projects' }],
+    }])
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { wrapper, router } = await mountApp(pinia, '/integrations/board-provider/board')
+    await flushPromises()
+
+    expect(wrapper.find('.section-navigation').exists()).toBe(false)
+    expect(wrapper.find('.workbench-page-path').exists()).toBe(false)
+
+    await router.push('/activity')
+    await flushPromises()
+    expect(wrapper.find('.section-navigation').exists()).toBe(false)
+    expect(wrapper.find('.workbench-page-path').exists()).toBe(false)
+
+    await router.push('/workbenches')
+    await flushPromises()
+    expect(wrapper.find('.section-navigation').exists()).toBe(true)
+    expect(wrapper.find('.section-navigation a[href="/workbenches/%40example%2Fcraft-hub-plugin-daily/daily"]').exists()).toBe(false)
+    expect(wrapper.find('.section-navigation a[href="/integrations/board-provider/board"]').exists()).toBe(false)
+    expect(wrapper.find('.section-navigation a[href="/integrations/other-provider/overview"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
     FakeEventSource.instances = []

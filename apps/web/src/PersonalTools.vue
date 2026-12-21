@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { PersonalWorkbenchHome, PersonalWorkbenchTool } from 'craft-hub'
-import { personalWorkbenchHomeSchema } from 'craft-hub/personal-workbench'
+import type { PersonalWorkbenchHome, PersonalWorkbenchTool, WorkbenchDomainView, WorkbenchToolApplication } from 'craft-hub'
+import { personalWorkbenchHomeSchema, toolMatchesWorkbenchDomainView } from 'craft-hub/personal-workbench'
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import { Button as UiButton } from './components/ui/button'
@@ -14,7 +14,7 @@ import type { SoftwareArtwork } from './tool-icons'
 import { softwareWebsiteIdentity, toolArtwork as resolveToolArtwork } from './tool-icons'
 import SoftwareLinks from './SoftwareLinks.vue'
 
-const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
+const props = withDefaults(defineProps<{ compact?: boolean, domainView?: WorkbenchDomainView }>(), { compact: false, domainView: 'all' })
 const emit = defineEmits<{ openNavigation: [] }>()
 const store = useWorkbenchStore()
 const { locale } = useI18n()
@@ -54,6 +54,8 @@ const toolGroups = computed(() => {
   const groups = new Map<string, PersonalWorkbenchTool[]>()
   const tools = props.compact ? home.value.tools.slice(0, 6) : home.value.tools
   for (const tool of tools) {
+    if (!toolMatchesWorkbenchDomainView(tool, props.domainView))
+      continue
     if (!matches(tool.title, tool.url, tool.downloadUrl, tool.repositoryUrl, displayGroup(tool.group), tool.group, tool.description))
       continue
     groups.set(tool.group, [...(groups.get(tool.group) ?? []), tool])
@@ -90,12 +92,20 @@ async function openTool(tool: PersonalWorkbenchTool, event: MouseEvent): Promise
   }
   finally { openingToolId.value = '' }
 }
+const supportedApplications: ReadonlyArray<WorkbenchToolApplication> = ['raycast', 'paseo', 'orca', 'codex', 'antigravity', 'cursor', 'vscode', 'ghostty', 't3code']
 function setLaunch(tool: PersonalWorkbenchTool, event: Event): void {
-  const application = (event.target as HTMLSelectElement).value
-  if (application === 'raycast' || application === 'orca' || application === 'ghostty')
+  const application = (event.target as HTMLSelectElement).value as WorkbenchToolApplication | 'website'
+  if (application !== 'website' && supportedApplications.includes(application))
     tool.launch = { application }
   else
     delete tool.launch
+}
+function setToolDomain(tool: PersonalWorkbenchTool, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value as WorkbenchDomainView
+  if (value === 'work' || value === 'personal')
+    tool.domain = value
+  else
+    delete tool.domain
 }
 function domain(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, '') }
@@ -189,7 +199,7 @@ async function reloadDraft(): Promise<void> {
     <template #description>{{ copy('配置网站或本机执行工具。浏览器模式使用 HTTPS 网站入口，设置保存在本机。', 'Configure websites or local work tools. Browser mode uses the HTTPS website destination. Settings stay on this device.') }}</template>
     <template #header-actions><button class="home-icon-button" :disabled="saving" :aria-label="copy('关闭', 'Close')" @click="editing = false"><Icon name="close" /></button></template>
     <form id="home-tools-form" class="home-tools-form" @submit.prevent="saveTools">
-      <fieldset v-for="(tool, index) in draft" :key="tool.id" :disabled="saving" class="home-tool-editor"><legend>{{ copy('工具', 'Tool') }} {{ index + 1 }}</legend><label>{{ copy('名称', 'Name') }}<input v-model="tool.title" required maxlength="128" :placeholder="copy('工具名称', 'Tool name')"></label><label>{{ copy('分组', 'Group') }}<input v-model="tool.group" required maxlength="64" list="home-tool-groups"></label><label class="home-url-field">{{ copy('打开方式', 'Open with') }}<select :value="tool.launch?.application || 'website'" @change="setLaunch(tool, $event)"><option value="website">{{ copy('网站', 'Website') }}</option><option value="raycast">Raycast</option><option value="orca">Orca</option><option value="ghostty">Ghostty</option></select></label><label class="home-url-field">{{ copy('网站入口（浏览器回退）', 'Website destination (browser fallback)') }}<input v-model="tool.url" required type="url" maxlength="4096" placeholder="https://example.com"></label><label class="home-url-field">{{ copy('下载链接（可选）', 'Download URL (optional)') }}<input v-model="tool.downloadUrl" type="url" maxlength="4096" name="downloadUrl" placeholder="https://example.com/download"></label><label class="home-url-field">{{ copy('GitHub / 源码链接（可选）', 'GitHub / source URL (optional)') }}<input v-model="tool.repositoryUrl" type="url" maxlength="4096" name="repositoryUrl" placeholder="https://github.com/owner/repository"></label><label class="home-url-field">{{ copy('官方图标链接（可选）', 'Official icon URL (optional)') }}<input v-model="tool.iconUrl" type="url" maxlength="4096" name="iconUrl" placeholder="https://example.com/icon.png" @input="delete tool.macosIconUrl; delete tool.iconStyle; delete tool.iconScale"></label><label v-if="tool.iconUrl && !toolArtwork(tool).macosIconUrl" class="home-url-field">{{ copy('图标外形', 'Icon shape') }}<select :value="toolArtwork(tool).iconStyle || 'original'" @change="tool.iconStyle = ($event.target as HTMLSelectElement).value as 'original' | 'rounded'"><option value="original">{{ copy('保留原有形状', 'Preserve original shape') }}</option><option value="rounded">{{ copy('方形图片添加圆角', 'Round square artwork') }}</option></select></label><label v-if="tool.launch?.application === 'raycast'" class="home-url-field">{{ copy('Raycast 命令链接（可选）', 'Raycast command deeplink (optional)') }}<input v-model="tool.launch.commandUrl" maxlength="4096" placeholder="raycast://extensions/owner/extension/command"><span>{{ copy('从已安装命令复制 Deeplink，留空则打开 Raycast。不支持链接参数。', 'Copy Deeplink from an installed command. Leave blank to open Raycast. URL parameters are not supported.') }}</span></label><label class="home-url-field">{{ copy('描述（可选）', 'Description (optional)') }}<input v-model="tool.description" maxlength="512"></label><button type="button" class="home-remove-tool" @click="draft.splice(index, 1)">{{ copy('删除工具', 'Remove tool') }}</button></fieldset>
+      <fieldset v-for="(tool, index) in draft" :key="tool.id" :disabled="saving" class="home-tool-editor"><legend>{{ copy('工具', 'Tool') }} {{ index + 1 }}</legend><label>{{ copy('名称', 'Name') }}<input v-model="tool.title" required maxlength="128" :placeholder="copy('工具名称', 'Tool name')"></label><label>{{ copy('分组', 'Group') }}<input v-model="tool.group" required maxlength="64" list="home-tool-groups"></label><label class="home-url-field">{{ copy('打开方式', 'Open with') }}<select :value="tool.launch?.application || 'website'" @change="setLaunch(tool, $event)"><option value="website">{{ copy('网站', 'Website') }}</option><option value="raycast">Raycast</option><option value="paseo">Paseo</option><option value="orca">Orca</option><option value="codex">Codex</option><option value="antigravity">Antigravity</option><option value="cursor">Cursor</option><option value="vscode">VS Code</option><option value="ghostty">Ghostty</option><option value="t3code">T3 Code</option></select></label><label class="home-url-field">{{ copy('所属视图', 'Domain view') }}<select :value="tool.domain || 'all'" @change="setToolDomain(tool, $event)"><option value="all">{{ copy('全部（工作与个人）', 'All (Work & Personal)') }}</option><option value="work">{{ copy('工作', 'Work') }}</option><option value="personal">{{ copy('个人', 'Personal') }}</option></select></label><label class="home-url-field">{{ copy('网站入口（浏览器回退）', 'Website destination (browser fallback)') }}<input v-model="tool.url" required type="url" maxlength="4096" placeholder="https://example.com"></label><label class="home-url-field">{{ copy('下载链接（可选）', 'Download URL (optional)') }}<input v-model="tool.downloadUrl" type="url" maxlength="4096" name="downloadUrl" placeholder="https://example.com/download"></label><label class="home-url-field">{{ copy('GitHub / 源码链接（可选）', 'GitHub / source URL (optional)') }}<input v-model="tool.repositoryUrl" type="url" maxlength="4096" name="repositoryUrl" placeholder="https://github.com/owner/repository"></label><label class="home-url-field">{{ copy('官方图标链接（可选）', 'Official icon URL (optional)') }}<input v-model="tool.iconUrl" type="url" maxlength="4096" name="iconUrl" placeholder="https://example.com/icon.png" @input="delete tool.macosIconUrl; delete tool.iconStyle; delete tool.iconScale"></label><label v-if="tool.iconUrl && !toolArtwork(tool).macosIconUrl" class="home-url-field">{{ copy('图标外形', 'Icon shape') }}<select :value="toolArtwork(tool).iconStyle || 'original'" @change="tool.iconStyle = ($event.target as HTMLSelectElement).value as 'original' | 'rounded'"><option value="original">{{ copy('保留原有形状', 'Preserve original shape') }}</option><option value="rounded">{{ copy('方形图片添加圆角', 'Round square artwork') }}</option></select></label><label v-if="tool.launch?.application === 'raycast'" class="home-url-field">{{ copy('Raycast 命令链接（可选）', 'Raycast command deeplink (optional)') }}<input v-model="tool.launch.commandUrl" maxlength="4096" placeholder="raycast://extensions/owner/extension/command"><span>{{ copy('从已安装命令复制 Deeplink，留空则打开 Raycast。不支持链接参数。', 'Copy Deeplink from an installed command. Leave blank to open Raycast. URL parameters are not supported.') }}</span></label><label class="home-url-field">{{ copy('描述（可选）', 'Description (optional)') }}<input v-model="tool.description" maxlength="512"></label><button type="button" class="home-remove-tool" @click="draft.splice(index, 1)">{{ copy('删除工具', 'Remove tool') }}</button></fieldset>
       <datalist id="home-tool-groups"><option v-for="group in [...new Set(draft.map(tool => tool.group))]" :key="group" :value="group" /></datalist>
       <UiButton type="button" :disabled="saving || draft.length >= 100" @click="addTool"><Icon name="plus" />{{ copy('添加工具', 'Add tool') }}</UiButton>
       <p v-if="!draft.length" class="home-hint">{{ copy('尚无常用工具，可添加网站或本机应用。', 'No favorite tools yet. Add a website or local application.') }}</p>

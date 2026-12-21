@@ -237,3 +237,51 @@ private actor TodayFixture {
   await analysis.value
   #expect(model.analysis == nil && model.snapshot == nil && !model.analyzing)
 }
+
+@MainActor @Test func wakingReconnectPreservesCachedTodaySnapshotUntilRefreshed() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel()
+  let client = RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) })
+  model.connect(client)
+  await model.load()
+  let initial = try #require(model.snapshot?.checkedAt)
+  model.enterStandby()
+  #expect(model.snapshot?.checkedAt == initial)
+  model.connect(client, preserveCached: true)
+  #expect(model.snapshot?.checkedAt == initial && model.assistantAvailable)
+  await model.load()
+  #expect(model.snapshot?.checkedAt == "2026-10-22T00:00:02Z")
+  model.connect(nil)
+  #expect(model.snapshot == nil && !model.assistantAvailable)
+}
+
+@MainActor @Test func todayModelHydratesDiskCacheAsReadOnlyReplacesOnLiveLoadAndClearsOnInvalidate() async throws {
+  let dir = FileManager.default.temporaryDirectory
+    .appendingPathComponent("craft-hub-today-model-\(UUID())", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let cache = TodayFocusSnapshotCache(directory: dir)
+  let seed = TodayFocusSnapshot(
+    version: 1, checkedAt: "2026-10-21T00:00:00Z", sourceCount: 1, total: 1,
+    sources: [
+      .init(
+        key: "cached-source", title: "Tasks", path: "/integrations/tasks/todos", state: "loaded", complete: true,
+        cached: false, count: 1)
+    ],
+    items: [], candidates: [])
+  cache.save(seed, locale: "en")
+
+  let fixture = TodayFixture()
+  let model = TodayFocusModel(locale: { "en" }, cache: cache)
+  #expect(model.snapshot?.sources.first?.key == "cached-source")
+  #expect(model.snapshot?.sources.first?.cached == true)
+
+  model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  #expect(model.snapshot?.sources.first?.key == "cached-source")
+  await model.load()
+  #expect(model.snapshot?.sources.first?.key == "source")
+  #expect(cache.load(locale: "en")?.sources.first?.key == "source")
+
+  model.invalidate()
+  #expect(model.snapshot == nil)
+  #expect(cache.load(locale: "en") == nil)
+}

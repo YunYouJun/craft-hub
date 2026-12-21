@@ -43,124 +43,128 @@ struct DiagnosticsView: View {
         }
       }.padding(.bottom, 16).nativePageContent()
       if let error = model.error { NativeErrorView(message: error).nativePageContent() }
-      List(selection: $model.selectedID) {
-        if model.loading && model.snapshot == nil {
-          ProgressView(text.copy("正在检查插件、来源和配置…", "Checking plugins, sources and configuration…"))
-        }
-        Section(text.copy("本机运行时", "Local Runtime")) {
-          LabeledContent("Node", value: node.version.description)
-          LabeledContent(text.copy("可执行文件", "Executable")) {
-            Text(node.path).font(.caption.monospaced()).textSelection(.enabled)
-          }
-        }
-        if let snapshot = model.snapshot {
-          Section {
-            HStack {
-              Label("\(snapshot.summary.errors) " + text.copy("错误", "errors"), systemImage: "xmark.circle")
-              Label(
-                "\(snapshot.summary.warnings) " + text.copy("警告", "warnings"), systemImage: "exclamationmark.triangle")
-              Spacer()
-              Text(snapshot.checkedAt).font(.caption).foregroundStyle(.secondary)
-            }
-            if model.stale {
-              Label(
-                text.copy("显示上次检查结果，请重新检查。", "Showing previous results. Check again to refresh."),
-                systemImage: "clock.arrow.circlepath")
-            } else if model.allClear {
-              Label(text.copy("已完成的检查未发现问题", "Completed checks found no issues"), systemImage: "checkmark.circle")
-            } else if !snapshot.reportsComplete {
-              Label(
-                text.copy("部分诊断尚未完成，请查看下方来源状态。", "Some reports are incomplete. Review provider status below."),
-                systemImage: "exclamationmark.circle")
+      if model.loading && model.snapshot == nil {
+        NativeLoadingView(title: text.copy("正在检查插件、来源和配置…", "Checking plugins, sources and configuration…"))
+      } else {
+        List(selection: $model.selectedID) {
+          Section(text.copy("本机运行时", "Local Runtime")) {
+            LabeledContent("Node", value: node.version.description)
+            LabeledContent(text.copy("可执行文件", "Executable")) {
+              Text(node.path).font(.caption.monospaced()).textSelection(.enabled)
             }
           }
-          if let providers = snapshot.providers, !providers.isEmpty {
-            Section(text.copy("诊断来源", "Diagnostic Providers")) {
-              ForEach(providers) { provider in
-                DisclosureGroup {
-                  LabeledContent(text.copy("插件", "Plugin"), value: provider.pluginId)
-                  if let metadata = provider.metadata {
-                    if let version = metadata.version { LabeledContent(text.copy("版本", "Version"), value: version) }
-                    if let platform = metadata.platform { LabeledContent(text.copy("平台", "Platform"), value: platform) }
-                  }
-                  if let counts = provider.summary {
-                    Text(
-                      text.copy(
-                        "通过 \(counts.passed)，警告 \(counts.warnings)，错误 \(counts.errors)",
-                        "\(counts.passed) passed, \(counts.warnings) warnings, \(counts.errors) errors"))
-                  }
-                  if let date = provider.checkedAt { Text(date).font(.caption).foregroundStyle(.secondary) }
-                  if let message = provider.message { Text(message).textSelection(.enabled) }
-                  if provider.state == "error" {
-                    Text(text.copy("来源检查未能完成，请重新检查。", "The provider could not complete. Check again to retry."))
-                  } else if provider.state == "empty" {
-                    Text(text.copy("此来源尚未返回检查结果。", "This provider has not returned any check results."))
-                  } else if provider.state == "skipped" {
-                    Text(text.copy("此次未执行该来源的检查。", "This provider was not checked in this run."))
-                  }
-                } label: {
-                  HStack {
-                    Text(provider.title)
-                    Spacer()
-                    Text(providerState(provider.state)).foregroundStyle(.secondary)
+          if let snapshot = model.snapshot {
+            Section {
+              HStack {
+                Label("\(snapshot.summary.errors) " + text.copy("错误", "errors"), systemImage: "xmark.circle")
+                Label(
+                  "\(snapshot.summary.warnings) " + text.copy("警告", "warnings"), systemImage: "exclamationmark.triangle"
+                )
+                Spacer()
+                Text(snapshot.checkedAt).font(.caption).foregroundStyle(.secondary)
+              }
+              if model.stale {
+                Label(
+                  text.copy("显示上次检查结果，请重新检查。", "Showing previous results. Check again to refresh."),
+                  systemImage: "clock.arrow.circlepath")
+              } else if model.allClear {
+                Label(text.copy("已完成的检查未发现问题", "Completed checks found no issues"), systemImage: "checkmark.circle")
+              } else if !snapshot.reportsComplete {
+                Label(
+                  text.copy("部分诊断尚未完成，请查看下方来源状态。", "Some reports are incomplete. Review provider status below."),
+                  systemImage: "exclamationmark.circle")
+              }
+            }
+            if let providers = snapshot.providers, !providers.isEmpty {
+              Section(text.copy("诊断来源", "Diagnostic Providers")) {
+                ForEach(providers) { provider in
+                  DisclosureGroup {
+                    LabeledContent(text.copy("插件", "Plugin"), value: provider.pluginId)
+                    if let metadata = provider.metadata {
+                      if let version = metadata.version { LabeledContent(text.copy("版本", "Version"), value: version) }
+                      if let platform = metadata.platform {
+                        LabeledContent(text.copy("平台", "Platform"), value: platform)
+                      }
+                    }
+                    if let counts = provider.summary {
+                      Text(
+                        text.copy(
+                          "通过 \(counts.passed)，警告 \(counts.warnings)，错误 \(counts.errors)",
+                          "\(counts.passed) passed, \(counts.warnings) warnings, \(counts.errors) errors"))
+                    }
+                    if let date = provider.checkedAt { Text(date).font(.caption).foregroundStyle(.secondary) }
+                    if let message = provider.message { Text(message).textSelection(.enabled) }
+                    if provider.state == "error" {
+                      Text(text.copy("来源检查未能完成，请重新检查。", "The provider could not complete. Check again to retry."))
+                    } else if provider.state == "empty" {
+                      Text(text.copy("此来源尚未返回检查结果。", "This provider has not returned any check results."))
+                    } else if provider.state == "skipped" {
+                      Text(text.copy("此次未执行该来源的检查。", "This provider was not checked in this run."))
+                    }
+                  } label: {
+                    HStack {
+                      Text(provider.title)
+                      Spacer()
+                      Text(providerState(provider.state)).foregroundStyle(.secondary)
+                    }
                   }
                 }
               }
             }
-          }
-          ForEach(model.groups, id: \.self) { kind in
-            Section("\(kindTitle(kind)) (\(model.filtered.filter { $0.kind == kind }.count))") {
-              ForEach(model.filtered.filter { $0.kind == kind }) { item in
-                HStack(alignment: .top, spacing: 12) {
-                  Image(systemName: item.severity == "error" ? "xmark.circle" : "exclamationmark.triangle")
-                    .foregroundStyle(item.severity == "error" ? Color.red : Color.orange)
-                    .accessibilityLabel(
-                      item.severity == "error" ? text.copy("错误", "Error") : text.copy("警告", "Warning"))
-                  VStack(alignment: .leading, spacing: 5) {
-                    if let subject = item.subject { Text(subject).fontWeight(.semibold) }
-                    Text(item.message).textSelection(.enabled)
-                    if let path = DiagnosticPresentation.location(item) {
-                      Text(path).font(
-                        .caption.monospaced()
-                      ).textSelection(.enabled)
+            ForEach(model.groups, id: \.self) { kind in
+              Section("\(kindTitle(kind)) (\(model.filtered.filter { $0.kind == kind }.count))") {
+                ForEach(model.filtered.filter { $0.kind == kind }) { item in
+                  HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: item.severity == "error" ? "xmark.circle" : "exclamationmark.triangle")
+                      .foregroundStyle(item.severity == "error" ? Color.red : Color.orange)
+                      .accessibilityLabel(
+                        item.severity == "error" ? text.copy("错误", "Error") : text.copy("警告", "Warning"))
+                    VStack(alignment: .leading, spacing: 5) {
+                      if let subject = item.subject { Text(subject).fontWeight(.semibold) }
+                      Text(item.message).textSelection(.enabled)
+                      if let path = DiagnosticPresentation.location(item) {
+                        Text(path).font(
+                          .caption.monospaced()
+                        ).textSelection(.enabled)
+                      }
+                      if let code = item.code { Text(code).font(.caption).foregroundStyle(.secondary) }
                     }
-                    if let code = item.code { Text(code).font(.caption).foregroundStyle(.secondary) }
-                  }
-                  Spacer()
-                  if let target = item.target {
-                    Button(DiagnosticPresentation.targetTitle(target), systemImage: "arrow.right") {
-                      openTarget(target)
+                    Spacer()
+                    if let target = item.target {
+                      Button(DiagnosticPresentation.targetTitle(target), systemImage: "arrow.right") {
+                        openTarget(target)
+                      }
                     }
-                  }
-                }.padding(.vertical, 6).tag(item.id)
+                  }.padding(.vertical, 6).tag(item.id)
+                }
               }
             }
-          }
-          if model.filtered.isEmpty && model.hasFilters {
-            ContentUnavailableView(
-              text.copy("没有匹配的诊断", "No Matching Diagnostics"), systemImage: "line.3.horizontal.decrease.circle",
-              description: Text(text.copy("调整搜索、级别或来源筛选。", "Adjust the search, severity or provider filter.")))
-          }
-        }
-      }.listStyle(.inset)
-        .nativePageListContent()
-        .contextMenu(forSelectionType: String.self) { selection in
-          if let item = model.filtered.first(where: { selection.contains($0.id) }) {
-            Button(text.copy("查看详情…", "Show Details…")) { model.detailID = item.id }
-            if let target = item.target {
-              Button(DiagnosticPresentation.targetTitle(target)) { openTarget(target) }
+            if model.filtered.isEmpty && model.hasFilters {
+              ContentUnavailableView(
+                text.copy("没有匹配的诊断", "No Matching Diagnostics"), systemImage: "line.3.horizontal.decrease.circle",
+                description: Text(text.copy("调整搜索、级别或来源筛选。", "Adjust the search, severity or provider filter.")))
             }
           }
-        } primaryAction: { selection in
-          if let id = selection.first { model.detailID = id }
-        }
-      HStack {
-        Text(text.copy("\(model.filtered.count) 条诊断", "\(model.filtered.count) diagnostics"))
-          .font(.caption).foregroundStyle(.secondary)
-        Spacer()
-        Button(text.copy("查看详情…", "Show Details…")) { model.detailID = model.selectedID }
-          .disabled(model.selected == nil)
-      }.padding(.vertical, 12).nativePageContent()
+        }.listStyle(.inset)
+          .nativePageListContent()
+          .contextMenu(forSelectionType: String.self) { selection in
+            if let item = model.filtered.first(where: { selection.contains($0.id) }) {
+              Button(text.copy("查看详情…", "Show Details…")) { model.detailID = item.id }
+              if let target = item.target {
+                Button(DiagnosticPresentation.targetTitle(target)) { openTarget(target) }
+              }
+            }
+          } primaryAction: { selection in
+            if let id = selection.first { model.detailID = id }
+          }
+        HStack {
+          Text(text.copy("\(model.filtered.count) 条诊断", "\(model.filtered.count) diagnostics"))
+            .font(.caption).foregroundStyle(.secondary)
+          Spacer()
+          Button(text.copy("查看详情…", "Show Details…")) { model.detailID = model.selectedID }
+            .disabled(model.selected == nil)
+        }.padding(.vertical, 12).nativePageContent()
+      }
     }.task { await model.load() }.onChange(of: findRequest) { searchFocused = true }
       .sheet(isPresented: Binding(get: { model.detail != nil }, set: { if !$0 { model.detailID = nil } })) {
         if let item = model.detail, let snapshot = model.snapshot {

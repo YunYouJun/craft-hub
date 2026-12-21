@@ -48,10 +48,27 @@ const nativeCommands = new Set<string>(commands)
 
 interface NativeHostWindow extends Window {
   __craftHubNativeHost?: unknown
+  __craftHubNativePrimaryPaths?: unknown
   __craftHubNavigate?: (path: string) => Promise<void>
   __craftHubCommand?: (command: string) => void
   __craftHubSelect?: (selection: unknown) => void
   webkit?: { messageHandlers?: { craftHubNative?: { postMessage: (message: unknown) => void } } }
+}
+
+/** Return whether this document is hosted inside a native shell that provides primary chrome. */
+export function isNativeHost(target: Window = window): boolean {
+  const kind = (target as NativeHostWindow).__craftHubNativeHost
+  return typeof kind === 'string' && /^[a-z]+$/.test(kind)
+}
+
+/** Return same-app web routes promoted directly into the native shell's primary sidebar. */
+export function nativePrimaryPaths(target: Window = window): string[] {
+  if (!isNativeHost(target))
+    return []
+  const paths = (target as NativeHostWindow).__craftHubNativePrimaryPaths
+  if (!Array.isArray(paths))
+    return []
+  return paths.filter((item): item is string => typeof item === 'string' && item.startsWith('/') && !item.startsWith('//'))
 }
 
 /**
@@ -61,9 +78,9 @@ interface NativeHostWindow extends Window {
  */
 export function installNativeHost(router: Router, target: Window = window): boolean {
   const host = target as NativeHostWindow
-  const kind = host.__craftHubNativeHost
-  if (typeof kind !== 'string' || !/^[a-z]+$/.test(kind))
+  if (!isNativeHost(target))
     return false
+  const kind = host.__craftHubNativeHost as string
   host.document.documentElement.dataset.nativeHost = kind
   host.__craftHubNavigate = async (path) => {
     // Only same-app paths; a protocol-relative or absolute URL would leave the workbench.

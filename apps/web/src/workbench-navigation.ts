@@ -23,7 +23,7 @@ export function isEnvironmentView(view?: WorkbenchNavigationView): boolean {
 
 /** Keep existing deep links inside their new top-level navigation section. */
 export function classifyWorkbenchSection(routeName: string | symbol | null | undefined, integrationView?: WorkbenchNavigationView): WorkbenchSection | undefined {
-  if (routeName === 'overview')
+  if (routeName === 'overview' || routeName === 'activity')
     return 'home'
   if (routeName === 'workbench' || (typeof routeName === 'string' && (routeName === 'subscriptions' || routeName.startsWith('subscriptions-'))))
     return 'projects'

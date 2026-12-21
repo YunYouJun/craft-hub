@@ -64,24 +64,35 @@ async function startSidecar(root: string, profileLease: ProfileLease): Promise<v
     yunleTodoHostAuth: nativeChannel ? new NativeYunleAuthClient(nativeChannel) : undefined,
   })
   const hostExtensions = new HostExtensionManager(dataDir)
-  const runtime = await createDesktopHostRuntime({
-    builtinPlugins: builtinPlugins.plugins,
-    optionalPlugins: builtinPlugins.optionalPlugins,
-    configDir,
-    dataDir,
-    profileLease,
-    distribution: distribution?.distribution ?? communityDistribution,
-    distributionPlugins: distribution?.hostPlugins?.length
-      ? { id: distribution.distribution.id, name: distribution.distribution.name, manifestPath, modules: distribution.hostPlugins }
-      : undefined,
-    hostExtensions,
-    logError: message => process.stderr.write(`${message}\n`),
-  })
+  const activity = new NativeCodexActivity({ dataDir })
+  const [runtimeResult, activityResult] = await Promise.allSettled([
+    createDesktopHostRuntime({
+      builtinPlugins: builtinPlugins.plugins,
+      optionalPlugins: builtinPlugins.optionalPlugins,
+      configDir,
+      dataDir,
+      profileLease,
+      distribution: distribution?.distribution ?? communityDistribution,
+      distributionPlugins: distribution?.hostPlugins?.length
+        ? { id: distribution.distribution.id, name: distribution.distribution.name, manifestPath, modules: distribution.hostPlugins }
+        : undefined,
+      hostExtensions,
+      logError: message => process.stderr.write(`${message}\n`),
+    }),
+    activity.start(),
+  ])
+  if (runtimeResult.status === 'rejected') {
+    await activity.close().catch(() => {})
+    throw runtimeResult.reason
+  }
+  if (activityResult.status === 'rejected') {
+    await Promise.allSettled([runtimeResult.value.close(), activity.close()])
+    throw activityResult.reason
+  }
+  const runtime = runtimeResult.value
   const secret = randomBytes(32).toString('hex')
   const nativeApiToken = randomBytes(32).toString('hex')
   const guard = createSessionGuard(secret, nativeApiToken)
-  const activity = new NativeCodexActivity({ dataDir })
-  await activity.start()
   const cloud = nativeChannel
     ? new NativeCloudService({
         endpoint: process.env.CRAFT_HUB_CLOUD_ENDPOINT,

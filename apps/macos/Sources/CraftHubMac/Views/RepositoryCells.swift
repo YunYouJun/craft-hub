@@ -20,13 +20,7 @@ struct RepositoryLabel: View {
       if let first = parts.first, first.contains("."), !first.hasPrefix(".") {
         let domain = parts.removeFirst().lowercased()
         self.domain = domain
-        switch domain {
-        case "github.com": host = "GitHub"
-        case "gitlab.com": host = "GitLab"
-        default:
-          let labels = domain.split(separator: ".")
-          host = labels.count > 2 && labels.first == "git" ? labels[1].uppercased() : domain
-        }
+        host = RepositoryHost.shortLabel(for: domain)
       } else {
         domain = nil
         host = nil
@@ -35,45 +29,23 @@ struct RepositoryLabel: View {
     }
   }
 
-  // User-provided platform icons remain in the local profile, outside the shared application bundle.
-  private static let localIcons = loadIcons(from: NativeStorage.directory.appendingPathComponent("RepositoryIcons"))
-
   static func loadIcons(from directory: URL) -> [String: NSImage] {
-    let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-    var icons: [String: NSImage] = [:]
-    for file in files where file.pathExtension.lowercased() == "png" {
-      if let image = NSImage(contentsOf: file) {
-        icons[file.deletingPathExtension().lastPathComponent.lowercased()] = image
-      }
-    }
-    return icons
+    RepositoryHostIcon.loadIcons(from: directory)
   }
 
-  static let github = Bundle.module.url(
-    forResource: "github.com", withExtension: "ico", subdirectory: "RepositoryIcons"
-  )
-  .flatMap { NSImage(contentsOf: $0) }
+  static var github: NSImage? { RepositoryHostIcon.github }
 
   var body: some View {
     let parts = Parts(path: path, root: root)
     HStack(spacing: 6) {
-      if parts.domain == "github.com", let image = Self.github {
-        Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
-          .frame(width: 16, height: 16).foregroundStyle(.primary).fixedSize()
-      } else if let domain = parts.domain, let image = Self.localIcons[domain] {
-        Image(nsImage: image).renderingMode(.original).resizable().scaledToFit()
-          .frame(width: 16, height: 16).fixedSize()
-      } else if let host = parts.host {
-        let color: Color = host == "GitLab" ? .orange : .teal
-        Text(host).font(.caption.weight(.semibold)).foregroundStyle(color)
-          .padding(.horizontal, 5).padding(.vertical, 1)
-          .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-          .frame(maxWidth: 60)
+      if let domain = parts.domain {
+        RepositoryHostIcon(domain: domain, fallback: .badge(parts.host))
+          .layoutPriority(2)
       }
       if let owner = parts.owner {
         Text(owner).font(.callout).foregroundStyle(.secondary).truncationMode(.middle)
           .frame(maxWidth: 90, alignment: .trailing)
-        Text("/").foregroundStyle(.tertiary)
+        Text("/").foregroundStyle(.tertiary).fixedSize()
       }
       Text(parts.name).fontWeight(.medium).truncationMode(.middle).layoutPriority(1)
     }

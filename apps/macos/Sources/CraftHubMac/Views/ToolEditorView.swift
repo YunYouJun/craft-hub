@@ -135,8 +135,25 @@ private struct ToolFields: View {
         ) {
           Text(text.copy("网站", "Website")).tag("website")
           Text("Raycast").tag("raycast")
+          Text("Paseo").tag("paseo")
           Text("Orca").tag("orca")
+          Text("Codex").tag("codex")
+          Text("Antigravity").tag("antigravity")
+          Text("Cursor").tag("cursor")
+          Text("Visual Studio Code").tag("vscode")
           Text("Ghostty").tag("ghostty")
+          Text("T3 Code").tag("t3code")
+        }
+        Picker(
+          text.copy("所属视图", "Domain View"),
+          selection: Binding(
+            get: { tool.domain ?? "all" },
+            set: { tool.domain = $0 == "all" ? nil : $0 }
+          )
+        ) {
+          Text(text.copy("全部（工作与个人）", "All (Work & Personal)")).tag("all")
+          Text(text.copy("工作", "Work")).tag("work")
+          Text(text.copy("个人", "Personal")).tag("personal")
         }
         TextField(text.copy("网站入口", "Website"), text: $tool.url, prompt: Text("https://example.com"))
         if tool.launch?.application == "raycast" {

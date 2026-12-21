@@ -39,14 +39,15 @@ import Testing
             })
           let bitmap = try #require(badge.image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
           let fill = try #require(bitmap.colorAt(x: 2, y: bitmap.pixelsHigh / 2))
+          let fillLum = try luminance(fill)
           var ink: NSColor?
-          var brightest: CGFloat = -1
+          var maxDistance: CGFloat = -1
           for y in 0..<bitmap.pixelsHigh {
             for x in 0..<bitmap.pixelsWide {
               if let pixel = bitmap.colorAt(x: x, y: y), pixel.alphaComponent >= 0.99 {
-                let value = try luminance(pixel)
-                if value > brightest {
-                  brightest = value
+                let distance = abs(try luminance(pixel) - fillLum)
+                if distance > maxDistance {
+                  maxDistance = distance
                   ink = pixel
                 }
               }

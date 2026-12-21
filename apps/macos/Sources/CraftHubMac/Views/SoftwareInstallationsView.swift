@@ -85,8 +85,7 @@ struct SoftwareInstallationsView: View {
 
   @ViewBuilder private var content: some View {
     if model.runs.isEmpty && model.loadingRuns {
-      ProgressView(text.copy("正在读取安装记录…", "Loading installation history…"))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      NativeLoadingView(title: text.copy("正在读取安装记录…", "Loading installation history…"))
     } else if model.runs.isEmpty && !model.historyErrors.isEmpty {
       ContentUnavailableView {
         Label(text.copy("无法读取安装记录", "Could Not Load Installation History"), systemImage: "exclamationmark.triangle")

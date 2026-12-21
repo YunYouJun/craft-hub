@@ -61,8 +61,10 @@ private func overviewSnapshot() throws -> TodayFocusSnapshot {
   #expect(control.items[0].image?.isValid == true)
   #expect(control.items[1].image?.isValid == true)
   #expect(control.items[0].image?.tiffRepresentation != control.items[1].image?.tiffRepresentation)
+  let artwork = control.items[0].image
   control.activateSegment(at: 1)
   try await Task.sleep(for: .milliseconds(50))
+  #expect(control.items[0].image === artwork)
   window.setContentSize(NSSize(width: 400, height: 500))
   hosting.layoutSubtreeIfNeeded()
   try await Task.sleep(for: .milliseconds(100))

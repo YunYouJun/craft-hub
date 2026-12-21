@@ -23,8 +23,18 @@ export async function openPersonalWorkbenchTool(
   const application = tool.launch.application
   let fallbackReason: WorkbenchToolOpenResult['fallbackReason'] = 'unsupported-platform'
   if (platform === 'darwin') {
-    const applicationName = { raycast: 'Raycast', orca: 'Orca', ghostty: 'Ghostty' }[application]
-    const args = ['-a', applicationName]
+    const applicationName: Record<typeof application, string> = {
+      raycast: 'Raycast',
+      paseo: 'Paseo',
+      orca: 'Orca',
+      codex: 'Codex',
+      antigravity: 'Antigravity',
+      cursor: 'Cursor',
+      vscode: 'Visual Studio Code',
+      ghostty: 'Ghostty',
+      t3code: 'T3 Code',
+    }
+    const args = ['-a', applicationName[application]]
     if (tool.launch.application === 'raycast' && tool.launch.commandUrl)
       args.push(tool.launch.commandUrl)
     try {

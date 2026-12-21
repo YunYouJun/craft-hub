@@ -23,20 +23,45 @@ final class TodayFocusModel {
   @ObservationIgnored private var completionSnapshot: TodayFocusSnapshot?
   @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private let currentLocale: @MainActor () -> String
+  @ObservationIgnored private let cache: TodayFocusSnapshotCache?
   private var locale: String { currentLocale() }
 
   init(
     now: @escaping () -> Date = Date.init,
-    locale: @escaping @MainActor () -> String = { NativePreferences.shared.language.rawValue }
+    locale: @escaping @MainActor () -> String = { NativePreferences.shared.language.rawValue },
+    cache: TodayFocusSnapshotCache? = nil
   ) {
     self.now = now
     currentLocale = locale
+    self.cache = cache
+    if let cache {
+      snapshot = cache.load(locale: locale(), now: now())
+    }
   }
 
-  func connect(_ client: RuntimeAPIClient?) {
-    invalidate()
+  func connect(_ client: RuntimeAPIClient?, preserveCached: Bool = false) {
+    if preserveCached, let client, snapshot != nil {
+      generation = UUID()
+      invalidationGeneration = UUID()
+      readTask?.cancel()
+      readTask = nil
+      analysisTask?.cancel()
+      analysisTask = nil
+      self.client = client
+      loading = false
+      analyzing = false
+      loadedAt = nil
+      loadingLocale = nil
+      loadingRevision = nil
+      error = nil
+      return
+    }
+    invalidate(clearDiskCache: client == nil)
     self.client = client
     assistantAvailable = false
+    if client != nil, snapshot == nil, let cache {
+      snapshot = cache.load(locale: locale, now: now())
+    }
   }
 
   /// Stops active fetches before idle sleep while preserving the cached focus snapshot for menu items.
@@ -55,7 +80,7 @@ final class TodayFocusModel {
     loadingRevision = nil
   }
 
-  func invalidate() {
+  func invalidate(clearDiskCache: Bool = true) {
     completionSnapshot = nil
     generation = UUID()
     invalidationGeneration = UUID()
@@ -73,6 +98,7 @@ final class TodayFocusModel {
     loadingRevision = nil
     workItemsRevision += 1
     error = nil
+    if clearDiskCache { cache?.clearAll() }
   }
 
   func load(force: Bool = false) async {
@@ -125,6 +151,7 @@ final class TodayFocusModel {
             error = nil
             loadedAt = now()
             loadedLocale = language
+            cache?.save(value, locale: language)
           } catch {
             if attempt == generation, revision == workItemsRevision { self.error = error.localizedDescription }
           }

@@ -3,6 +3,7 @@ import type { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { access, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import process from 'node:process'
 import chokidar from 'chokidar'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { z } from 'zod'
@@ -583,6 +584,10 @@ export class LocalDocumentSpaceStore {
   }
 }
 
+const documentSpaceWatchDepth = 8
+const supportsNativeRecursiveWatch = process.platform === 'darwin' || process.platform === 'win32'
+const watcherReadyTimeoutMs = 5_000
+
 /** Built-in local filesystem Document Space provider with bundle cards, optimistic locking, and file watching. */
 export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvider {
   readonly id = 'local'
@@ -590,6 +595,8 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
   private readonly pending = new Map<string, Set<string>>()
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly listeners = new Set<(event: DocumentSpaceChangeEvent) => void>()
+  private readonly pendingReady = new Set<() => void>()
+  private closed = false
 
   constructor(
     private readonly store: LocalDocumentSpaceStore,
@@ -909,6 +916,10 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
 
   /** Stop all active filesystem watchers. */
   async close(): Promise<void> {
+    this.closed = true
+    for (const settle of [...this.pendingReady])
+      settle()
+    this.pendingReady.clear()
     for (const timer of this.timers.values())
       clearTimeout(timer)
     this.timers.clear()
@@ -1143,24 +1154,29 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
   }
 
   private async watchSpace(space: StoredLocalSpace): Promise<void> {
-    if (this.watchers.has(space.id))
+    if (this.closed || this.watchers.has(space.id))
       return
     const watchRoot = await realpath(space.rootPath)
+    if (this.closed || this.watchers.has(space.id))
+      return
     const watcher = chokidar.watch(watchRoot, {
       atomic: true,
-      depth: 8,
+      ...(supportsNativeRecursiveWatch ? {} : { depth: documentSpaceWatchDepth }),
       followSymlinks: false,
       ignoreInitial: true,
       ignored: (targetPath, stats) => {
         const rel = relative(watchRoot, targetPath).split(sep).join('/')
         if (!rel)
           return false
-        if (rel.split('/').some(part => part.startsWith('.') || forbiddenSegments.has(part)))
+        const parts = rel.split('/')
+        if (parts.length - 1 > documentSpaceWatchDepth)
+          return true
+        if (parts.some(part => part.startsWith('.') || forbiddenSegments.has(part)))
           return true
         if (rel.endsWith('.tmp'))
           return true
         if (stats?.isDirectory())
-          return false
+          return parts.length > documentSpaceWatchDepth
         return false
       },
     })
@@ -1195,7 +1211,22 @@ export class LocalFilesystemDocumentSpaceProvider implements DocumentSpaceProvid
     })
     watcher.on('error', () => {})
     await new Promise<void>((resolveReady) => {
-      watcher.once('ready', resolveReady)
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = (): void => {
+        if (settled)
+          return
+        settled = true
+        if (timer)
+          clearTimeout(timer)
+        this.pendingReady.delete(settle)
+        watcher.off('ready', settle)
+        resolveReady()
+      }
+      timer = setTimeout(settle, watcherReadyTimeoutMs)
+      timer.unref()
+      this.pendingReady.add(settle)
+      watcher.once('ready', settle)
     })
   }
 

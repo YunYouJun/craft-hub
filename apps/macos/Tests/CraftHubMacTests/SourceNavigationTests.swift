@@ -95,3 +95,13 @@ func pluginViewsAlwaysOpenWebWithoutNativeCatalogReads(_ view: String) {
     #expect(model.sidebarSelection == .builtin(.workbenches))
   }
 }
+
+@MainActor @Test func activityOpensSharedProgressPageWithoutASecondBrowser() {
+  withPluginNavigationModel { model in
+    model.selectSidebar(.builtin(.activity))
+    #expect(model.showsWebContent && model.webContentRequested)
+    #expect(Destination.activity.path == "/activity")
+    model.routeChanged(Destination.activity.path)
+    #expect(model.sidebarSelection == .builtin(.activity))
+  }
+}

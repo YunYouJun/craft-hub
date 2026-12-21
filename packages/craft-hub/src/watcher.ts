@@ -2,6 +2,7 @@ import type { FSWatcher } from 'chokidar'
 import type { ProjectRecord } from './types'
 import { realpath } from 'node:fs/promises'
 import { extname, matchesGlob, relative, sep } from 'node:path'
+import process from 'node:process'
 import chokidar from 'chokidar'
 
 /** Semantic area affected by project files or machine-local project preferences. */
@@ -39,6 +40,8 @@ const ignoredDirectoryNames = new Set([
 ])
 const projectWatchDepth = 4
 const projectConfigPaths = new Set(['.craft-hub/project.jsonc'])
+const supportsNativeRecursiveWatch = process.platform === 'darwin' || process.platform === 'win32'
+const watcherReadyTimeoutMs = 5_000
 
 function normalizedRelativePath(root: string, path: string): string {
   return relative(root, path).split(sep).join('/')
@@ -70,6 +73,8 @@ export class ProjectWatcher {
   private readonly pending = new Map<string, Set<ProjectChangeScope>>()
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly activationPatterns = new Map<string, string[]>()
+  private readonly pendingReady = new Set<() => void>()
+  private closed = false
 
   constructor(
     private readonly listener: ProjectChangeListener,
@@ -78,21 +83,28 @@ export class ProjectWatcher {
 
   /** Begin watching a project. Repeated calls for the same project are ignored. */
   async watch(project: ProjectRecord): Promise<void> {
-    if (this.watchers.has(project.id))
+    if (this.closed || this.watchers.has(project.id))
       return
 
     const watchRoot = await realpath(project.path)
+    if (this.closed || this.watchers.has(project.id))
+      return
     const watcher = chokidar.watch(watchRoot, {
       atomic: true,
-      depth: projectWatchDepth,
+      ...(supportsNativeRecursiveWatch ? {} : { depth: projectWatchDepth }),
       followSymlinks: false,
       ignoreInitial: true,
       ignored: (path, stats) => {
         const relativePath = normalizedRelativePath(watchRoot, path)
-        if (relativePath.split('/').some(part => ignoredDirectoryNames.has(part)))
+        if (!relativePath)
+          return false
+        const parts = relativePath.split('/')
+        if (parts.some(part => ignoredDirectoryNames.has(part)))
+          return true
+        if (parts.length - 1 > projectWatchDepth)
           return true
         if (stats?.isDirectory() || (!stats && !extname(relativePath)))
-          return false
+          return parts.length > projectWatchDepth
         return !isRelevantProjectPath(relativePath, this.activationPatterns.get(project.id))
       },
     })
@@ -104,12 +116,31 @@ export class ProjectWatcher {
     })
     watcher.on('error', () => {})
     await new Promise<void>((resolvePromise) => {
-      watcher.once('ready', resolvePromise)
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = (): void => {
+        if (settled)
+          return
+        settled = true
+        if (timer)
+          clearTimeout(timer)
+        this.pendingReady.delete(settle)
+        watcher.off('ready', settle)
+        resolvePromise()
+      }
+      timer = setTimeout(settle, watcherReadyTimeoutMs)
+      timer.unref()
+      this.pendingReady.add(settle)
+      watcher.once('ready', settle)
     })
   }
 
   /** Stop every watcher and discard pending events. */
   async close(): Promise<void> {
+    this.closed = true
+    for (const settle of [...this.pendingReady])
+      settle()
+    this.pendingReady.clear()
     for (const timer of this.timers.values())
       clearTimeout(timer)
     this.timers.clear()

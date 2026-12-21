@@ -144,6 +144,20 @@ public struct NodeLocator {
     self.architecture = architecture
   }
 
+  /// Resolves ephemeral shell-session `fnm_multishells` symlinks to a stable executable path when available.
+  public static func canonicalizeEphemeralNodePath(
+    _ path: String,
+    resolveSymlinks: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path },
+    isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+  ) -> String {
+    guard path.contains("/fnm_multishells/") else { return path }
+    let resolved = resolveSymlinks(path)
+    guard resolved.hasPrefix("/"), !resolved.contains("/fnm_multishells/"), isExecutable(resolved) else {
+      return path
+    }
+    return resolved
+  }
+
   /// Directories searched for `node`, in priority order.
   public func candidateDirectories() -> [String] {
     func join(_ base: String, _ path: String) -> String { (base as NSString).appendingPathComponent(path) }
@@ -198,7 +212,8 @@ public struct NodeLocator {
       return .failure(.invalidPath)
     }
     guard isExecutable(path) else { return .failure(.missingExecutable) }
-    switch inspect(path) {
+    let resolvedPath = explicit ? path : Self.canonicalizeEphemeralNodePath(path, isExecutable: isExecutable)
+    switch inspect(resolvedPath) {
     case .failure(let failure): return .failure(.probe(failure))
     case .success(let info):
       guard info.version.isSupportedByRuntime else { return .failure(.unsupportedVersion(info.version.description)) }
@@ -206,7 +221,7 @@ public struct NodeLocator {
         return .failure(.architectureMismatch(found: info.architecture, expected: architecture))
       }
       return .success(
-        ResolvedNode(path: path, version: info.version, explicit: explicit, architecture: info.architecture))
+        ResolvedNode(path: resolvedPath, version: info.version, explicit: explicit, architecture: info.architecture))
     }
   }
 }

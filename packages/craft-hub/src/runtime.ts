@@ -19,6 +19,7 @@ import { isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
 import { AccountSyncService } from './account-sync'
 import { AgentActionService } from './agent-actions'
+import { AgentProgressService } from './agent-progress'
 import { AgentTaskManager } from './agent-tasks'
 import { ApplicationMaintenanceService } from './application-maintenance'
 import { bundledSoftwareCatalog } from './bundled-software-catalog'
@@ -102,6 +103,7 @@ export class CraftHubRuntime {
   readonly projects: ProjectRegistry
   readonly workAssistant: WorkAssistant
   readonly workItemProjects: WorkItemProjectService
+  readonly agentProgress: AgentProgressService
   readonly paseoDispatch: PaseoDispatchService
   readonly settings: CraftHubSettingsService
   readonly userConfig: UserConfigService
@@ -215,11 +217,33 @@ export class CraftHubRuntime {
     ]
     this.projects = new ProjectRegistry(this.store)
     this.workItemProjects = new WorkItemProjectService(this.store.dataDir, () => this.store.listProjects())
+    this.settings = new CraftHubSettingsService(this.store.dataDir)
+    this.agentProgress = new AgentProgressService({
+      dataDir: this.store.dataDir,
+      getProjects: () => this.store.listProjects(),
+      getProject: id => this.projects.get(id),
+      getWorkDomains: async () => (await this.settings.get()).settings['workbench.home'].workDomains,
+      hostEnvironment: () => this.hostEnvironment,
+    })
     this.paseoDispatch = new PaseoDispatchService({
       getProject: id => this.projects.get(id),
       hostEnvironment: () => this.hostEnvironment,
+      onDispatched: async ({ project, result, workItem }) => {
+        await this.agentProgress.recordReceipt({
+          target: 'paseo',
+          mode: 'dispatch',
+          projectId: project.id,
+          projectName: project.name,
+          cwd: project.path,
+          ...(result.agentId ? { sessionId: result.agentId } : {}),
+          ...(result.workspaceId ? { workspaceId: result.workspaceId } : {}),
+          ...(result.branchName ? { branchName: result.branchName } : {}),
+          ...(result.profileName ? { profileName: result.profileName } : {}),
+          contextTransferred: true,
+          ...(workItem ? { workItem } : {}),
+        })
+      },
     })
-    this.settings = new CraftHubSettingsService(this.store.dataDir)
     this.personalConfigRepository = new PersonalConfigRepository(this.store.dataDir)
     this.dotfilesManager = new DotfilesManager(this.store.dataDir, this.personalConfigRepository)
     const configDir = normalizedOptions.configDir ?? getCraftHubConfigDir(process.env)
@@ -439,9 +463,12 @@ export class CraftHubRuntime {
     confirmed?: boolean
     reviewedAction?: unknown
     reviewedConnection?: unknown
+    resolvedContribution?: ResolvedIntegrationContribution
+    precheckedConnection?: IntegrationActionResult
   }): Promise<IntegrationActionResult> {
-    const { integrations } = await this.integrationContributions()
-    const contribution = integrations.find(candidate => candidate.id === options.integrationId)
+    const contribution = options.resolvedContribution?.id === options.integrationId
+      ? options.resolvedContribution
+      : (await this.integrationContributions()).integrations.find(candidate => candidate.id === options.integrationId)
     if (!contribution)
       throw new Error(`Integration contribution is unavailable: ${options.integrationId}`)
     const action = contribution.actions.find(candidate => candidate.id === options.actionId)
@@ -496,7 +523,9 @@ export class CraftHubRuntime {
       : Promise.resolve(undefined)
     // Optional continuity metadata must not prevent the provider's authoritative operation.
     const connection = cacheable || writingWorkItems
-      ? await readConnection().catch(() => undefined)
+      ? (options.precheckedConnection && 'connected' in options.precheckedConnection && !writingWorkItems
+          ? options.precheckedConnection
+          : await readConnection().catch(() => undefined))
       : undefined
     const session = connection && 'connected' in connection ? connection.session : undefined
     const key = cacheable && session?.cacheReads ? session.cacheKey : undefined

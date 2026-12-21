@@ -24,7 +24,7 @@ import { classifyWorkbenchSection } from './workbench-navigation'
 
 const props = withDefaults(defineProps<{
   collapsed?: boolean
-  activeView?: 'diagnostics' | 'tools' | 'software' | 'environment' | 'integration' | 'marketplace' | 'navigation' | 'overview' | 'plugin-workbench' | 'spaces' | 'subscriptions' | 'workbench' | 'workbenches'
+  activeView?: 'activity' | 'diagnostics' | 'tools' | 'software' | 'environment' | 'integration' | 'marketplace' | 'navigation' | 'overview' | 'plugin-workbench' | 'spaces' | 'subscriptions' | 'workbench' | 'workbenches'
   activeIntegrationId?: string
   activeIntegrationViewId?: string
   activePluginWorkbenchId?: string

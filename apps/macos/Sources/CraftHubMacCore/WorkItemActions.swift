@@ -27,7 +27,7 @@ public struct WorkItemSourceReference: Codable, Equatable, Sendable {
 }
 
 /// Explicit source scope for a native quick action; cached targets can only display their loaded snapshot.
-public struct WorkItemActionTarget: Decodable, Equatable, Sendable {
+public struct WorkItemActionTarget: Codable, Equatable, Sendable {
   public let integrationId: String
   public let projectId: String?
   public let item: IntegrationPresentation.Entity

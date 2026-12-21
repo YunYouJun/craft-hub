@@ -118,8 +118,7 @@ struct WebsiteNavigationView: View {
   @ViewBuilder private var content: some View {
     if model.panels == nil {
       if model.loading {
-        ProgressView(text.copy("正在读取网站导航…", "Loading website directory…"))
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        NativeLoadingView(title: text.copy("正在读取网站导航…", "Loading website directory…"))
       } else {
         ContentUnavailableView {
           Label(text.copy("无法读取网站导航", "Could Not Load Website Directory"), systemImage: "exclamationmark.triangle")

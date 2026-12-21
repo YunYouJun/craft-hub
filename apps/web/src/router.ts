@@ -9,6 +9,7 @@ export function createWorkbenchRouter(history: RouterHistory = createWebHistory(
     routes: [
       { path: '/', name: 'workbench', component: App },
       { path: '/overview', name: 'overview', component: App },
+      { path: '/activity', name: 'activity', component: App },
       { path: '/subscriptions', name: 'subscriptions', component: App },
       { path: '/subscriptions/discover', name: 'subscriptions-discover', component: App },
       { path: '/subscriptions/new', name: 'subscriptions-new', component: App },

@@ -6,7 +6,7 @@ import { isActiveWorkItem, isPersonalWorkItem, workItemIdentityKey } from './wor
 /** Navigation context for a reviewed native action; provider authorization remains authoritative. */
 export interface WorkItemActionTarget {
   integrationId: string
-  item: Pick<PresentedIntegrationEntity, 'key' | 'id' | 'title' | 'active' | 'personal' | 'sourceRef' | 'metadata' | 'status' | 'statusLabel' | 'statusCategory' | 'statusUpdateAvailable'>
+  item: Pick<PresentedIntegrationEntity, 'key' | 'id' | 'title' | 'url' | 'active' | 'personal' | 'sourceRef' | 'metadata' | 'status' | 'statusLabel' | 'statusCategory' | 'statusUpdateAvailable'>
   readOnly: boolean
   accountKey?: string
   connectionCacheKey?: string
@@ -26,6 +26,7 @@ export function workItemActionTarget(item: IntegrationEntity, page: IntegrationE
       key: opaque(workItemIdentityKey(item)),
       id: item.id,
       title: item.title,
+      ...(item.url ? { url: item.url } : {}),
       active: isActiveWorkItem(item),
       personal: isPersonalWorkItem(item, page.currentUser),
       ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),

@@ -19,14 +19,15 @@ private func completionSnapshot() throws -> TodayFocusSnapshot {
   }
   let sources: [[String: Any]] = ["owner", "other"].map { account in
     [
-      "key": account, "title": account, "path": "/integrations/todos/tasks", "state": "loaded", "complete": true,
+      "key": account, "integrationId": "todos", "domain": "personal", "title": account,
+      "path": "/integrations/todos/tasks", "state": "loaded", "complete": true,
       "cached": false, "count": 3,
       "browser": [
         "accountKey": account, "projectMode": false, "collections": [["key": "inbox", "title": "Tasks"]],
         "items": ["first", "task", "last"].map { id in
           [
-            "key": id, "title": id, "collectionKey": "inbox", "categories": ["important"],
-            "actionTarget": target(account, id),
+            "key": id, "title": id, "collectionKey": "inbox", "url": "https://example.com/tasks/\(id)",
+            "categories": ["important"], "actionTarget": target(account, id),
           ] as [String: Any]
         },
       ],
@@ -34,7 +35,8 @@ private func completionSnapshot() throws -> TodayFocusSnapshot {
   }
   let items: [[String: Any]] = ["first", "task", "last"].map { id in
     [
-      "key": id, "title": id, "sourceTitle": "Tasks", "sourceKey": "owner", "path": "/integrations/todos/tasks",
+      "key": id, "title": id, "url": "https://example.com/tasks/\(id)", "sourceTitle": "Tasks", "sourceKey": "owner",
+      "domain": "personal", "path": "/integrations/todos/tasks",
       "reasons": ["Important"], "actionTarget": target("owner", id),
     ]
   }
@@ -69,6 +71,8 @@ private func completionSnapshot() throws -> TodayFocusSnapshot {
     restored.items.map(\.key) == ["first", "task", "last"]
       && restored.candidates.map(\.key) == ["first", "task", "last"])
   #expect(restored.sources[0].browser?.items[1].actionTarget?.item.status == "inProgress")
+  #expect(restored.sources[0].integrationId == "todos" && restored.sources[0].domain == "personal")
+  #expect(restored.items[1].url == "https://example.com/tasks/task" && restored.items[1].domain == "personal")
   let repeated = restored.applyingCompletion(to: target, receipt: target.item, restoringFrom: original)
   #expect(repeated.total == 6 && repeated.sources[0].browser?.items.count == 3)
 }

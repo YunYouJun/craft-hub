@@ -17,6 +17,20 @@ describe('bundled software platform metadata', () => {
     expect(entries[0]?.description).toContain('Thaw Bar')
   })
 
+  it('includes yunpad once as a downloadable macOS productivity app', () => {
+    const entries = bundledSoftwareCatalog.items.filter(item => item.id === 'yunpad')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      title: { en: 'YunPad', zh: '云板' },
+      platforms: ['macos'],
+      group: { id: 'productivity' },
+      url: 'https://www.yunle.fun/apps/pad/',
+      downloadUrl: 'https://github.com/YunLeFun/pad/releases/latest',
+      repositoryUrl: 'https://github.com/YunLeFun/pad',
+      installation: { kind: 'download' },
+    })
+  })
+
   it('keeps verified cross-platform support and leaves unknown metadata absent', () => {
     const find = (id: string) => bundledSoftwareCatalog.items.find(item => item.id === id)
     expect(find('vscode')?.platforms).toEqual(['macos', 'windows', 'linux'])

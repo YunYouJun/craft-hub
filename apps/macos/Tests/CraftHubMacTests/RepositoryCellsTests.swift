@@ -51,6 +51,51 @@ import Testing
   #expect(icons["git.example.org"] == nil)
 }
 
+@MainActor @Test func repositoryHostIconsSupportIcoAndPreferPngOverride() throws {
+  let icoData = try #require(
+    Bundle.module.url(forResource: "github.com", withExtension: "ico", subdirectory: "RepositoryIcons")
+      .flatMap { try? Data(contentsOf: $0) }
+  )
+  let image = try #require(NSImage(data: icoData))
+  let tiff = try #require(image.tiffRepresentation)
+  let bitmap = try #require(NSBitmapImageRep(data: tiff))
+  let pngData = try #require(bitmap.representation(using: .png, properties: [:]))
+
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  try icoData.write(to: directory.appendingPathComponent("code.example.org.ico"))
+  try icoData.write(to: directory.appendingPathComponent("git.example.com.ico"))
+  try pngData.write(to: directory.appendingPathComponent("git.example.com.png"))
+
+  let icons = RepositoryHostIcon.loadIcons(from: directory)
+  #expect(icons["code.example.org"] != nil)
+  let preferred = try #require(icons["git.example.com"])
+  #expect(preferred.representations.count == NSImage(data: pngData)?.representations.count)
+  #expect(preferred.size == NSImage(data: pngData)?.size)
+}
+
+@MainActor @Test func softwareIconCacheReturnsCachedImageSynchronouslyUntilExpired() async throws {
+  let svg = Data(
+    #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>"#
+      .utf8)
+  let url = URL(string: "https://git.example.com/favicon.ico")!
+  var now = Date()
+  let cache = SoftwareIconCache(
+    lifetime: 60, now: { now },
+    transport: { request in
+      let response = HTTPURLResponse(
+        url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/svg+xml"])!
+      return (svg, response)
+    })
+  #expect(cache.cachedImage(for: url) == nil)
+  #expect(await cache.image(for: url)?.isValid == true)
+  #expect(cache.cachedImage(for: url)?.isValid == true)
+  now = now.addingTimeInterval(61)
+  #expect(cache.cachedImage(for: url) == nil)
+}
+
 @Test func repositoryFiltersCombinePlatformStatusAndSearch() throws {
   func row(_ states: [String]) throws -> LocalRepository {
     let data = try JSONSerialization.data(withJSONObject: [

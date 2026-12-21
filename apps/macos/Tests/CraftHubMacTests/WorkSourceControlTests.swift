@@ -40,6 +40,27 @@ import Testing
     view.layoutSubtreeIfNeeded()
   }
 
+  @Test func arrowKeysSkipDisabledSourcesAndRepeatedSelectionDoesNotNotify() throws {
+    try withControl { view, _, items in
+      #expect(view.strip.selectedSegmentBezelColor == NSColor.controlAccentColor)
+      var selected: [String] = []
+      view.onSelection = { selected.append($0) }
+      view.strip.activateSegment(at: 0)
+      view.strip.setEnabled(false, forSegment: 1)
+      let arrow = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+          characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false, keyCode: 124))
+      view.strip.keyDown(with: event)
+      #expect(selected == ["third"])
+      view.update(items: items, selection: "fourth", title: "Work Source", segmented: nil)
+      view.strip.keyDown(with: event)
+      #expect(view.strip.selectedKey == "fourth")
+      #expect(selected == ["third"])
+    }
+  }
+
   @Test func nativePopupActionsSurviveNarrowAndWideWindowResizing() throws {
     try withControl { view, window, _ in
       #expect(view.popup == nil)

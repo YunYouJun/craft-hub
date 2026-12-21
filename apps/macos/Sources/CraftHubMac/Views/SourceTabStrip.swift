@@ -1,7 +1,10 @@
 import AppKit
+import QuartzCore
 
 @MainActor final class SourceTabStripView: NSSegmentedControl {
   private let sizingControl = NSSegmentedControl()
+  private let marker = SourceSelectionMarker()
+  private var segmentCenters: [CGFloat] = []
   private var badges: [SourceBadgeImageView] = []
   private weak var badgeContainer: NSView?
   private(set) var items: [WorkSourceControl.Item] = []
@@ -11,7 +14,10 @@ import AppKit
     didSet { refreshBadges() }
   }
   override var isHidden: Bool {
-    didSet { for badge in badges { badge.isHidden = isHidden } }
+    didSet {
+      for badge in badges { badge.isHidden = isHidden }
+      positionMarker(animated: false)
+    }
   }
 
   override init(frame frameRect: NSRect) {
@@ -19,6 +25,7 @@ import AppKit
     // Keep the original cell and draw path so AppKit can choose its modern effects.
     trackingMode = .selectOne
     segmentDistribution = .fit
+    selectedSegmentBezelColor = .controlAccentColor
     target = self
     action = #selector(selectSource(_:))
     sizingControl.segmentCount = 1
@@ -29,6 +36,10 @@ import AppKit
 
   func setBadgeContainer(_ container: NSView) {
     badgeContainer = container
+    marker.wantsLayer = true
+    marker.setAccessibilityElement(false)
+    marker.setAccessibilityHidden(true)
+    container.addSubview(marker)
     for badge in badges { container.addSubview(badge) }
     needsLayout = true
   }
@@ -43,6 +54,7 @@ import AppKit
     let changedSize =
       changedStructure || self.items.map(\.title) != items.map(\.title)
       || self.items.map(\.count) != items.map(\.count)
+      || self.items.map(\.disconnected) != items.map(\.disconnected)
       || self.items.map { $0.image != nil } != items.map { $0.image != nil }
     self.items = items
     if segmentCount != items.count { segmentCount = items.count }
@@ -52,6 +64,7 @@ import AppKit
       badges = items.map { item in
         let badge = SourceBadgeImageView()
         badge.identifier = NSUserInterfaceItemIdentifier("source-count-" + item.key)
+        badge.wantsLayer = true
         badge.imageScaling = .scaleNone
         badge.setAccessibilityElement(false)
         badge.setAccessibilityHidden(true)
@@ -80,7 +93,8 @@ import AppKit
         sizingControl.setImage(item.image, forSegment: 0)
         sizingControl.setImageScaling(.scaleProportionallyDown, forSegment: 0)
         setWidth(
-          ceil(sizingControl.intrinsicContentSize.width) + SourceCountBadge.size(count: item.count).width + 14,
+          ceil(sizingControl.intrinsicContentSize.width)
+            + SourceCountBadge.size(count: item.count, disconnected: item.disconnected).width + 14,
           forSegment: index)
       }
     }
@@ -89,6 +103,32 @@ import AppKit
     if changedSize { invalidateIntrinsicContentSize() }
     refreshBadges()
     if changedSize { needsLayout = true }
+    positionMarker(animated: !changedSize)
+  }
+
+  func select(key: String) {
+    let index = items.firstIndex { $0.key == key } ?? -1
+    guard selectedSegment != index else { return }
+    selectedSegment = index
+    refreshBadges()
+    positionMarker(animated: true)
+  }
+
+  override func keyDown(with event: NSEvent) {
+    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    guard modifiers.isEmpty, let key = event.specialKey, key == .leftArrow || key == .rightArrow else {
+      super.keyDown(with: event)
+      return
+    }
+    let step = (key == .rightArrow) == (userInterfaceLayoutDirection == .leftToRight) ? 1 : -1
+    var next = selectedSegment + step
+    while items.indices.contains(next) {
+      if isEnabled(forSegment: next) {
+        activateSegment(at: next)
+        return
+      }
+      next += step
+    }
   }
 
   /// Exercise the same target/action path as a native segment activation.
@@ -101,6 +141,13 @@ import AppKit
   @objc private func selectSource(_ sender: NSSegmentedControl) {
     guard items.indices.contains(sender.selectedSegment) else { return }
     refreshBadges()
+    positionMarker(animated: true)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+      pulse.values = [0.92, 1.08, 1]
+      pulse.duration = 0.18
+      badges[sender.selectedSegment].layer?.add(pulse, forKey: "selection")
+    }
     onSelection?(items[sender.selectedSegment].key)
   }
 
@@ -109,15 +156,42 @@ import AppKit
     guard !items.isEmpty else { return }
     let widths = items.indices.map { width(forSegment: $0) }
     let gap = items.count > 1 ? max(0, intrinsicContentSize.width - widths.reduce(0, +)) / CGFloat(items.count - 1) : 0
+    segmentCenters.removeAll(keepingCapacity: true)
     var x = bounds.minX
     for (index, item) in items.enumerated() {
-      let size = SourceCountBadge.size(count: item.count)
+      let size = SourceCountBadge.size(count: item.count, disconnected: item.disconnected)
       let frame = NSRect(
         x: userInterfaceLayoutDirection == .rightToLeft ? x + 4 : x + widths[index] - size.width - 4,
         y: bounds.midY - size.height / 2, width: size.width, height: size.height)
       let converted = badgeContainer.map { convert(frame, to: $0) } ?? frame
       if badges[index].frame != converted { badges[index].frame = converted }
+      segmentCenters.append(x + widths[index] / 2)
       x += widths[index] + gap
+    }
+    positionMarker(animated: false)
+  }
+
+  private func positionMarker(animated: Bool) {
+    guard let badgeContainer, !isHidden, segmentCenters.indices.contains(selectedSegment) else {
+      marker.isHidden = true
+      return
+    }
+    let bottom = isFlipped ? bounds.maxY - 2 : bounds.minY
+    let rect = NSRect(x: segmentCenters[selectedSegment] - 16, y: bottom, width: 32, height: 2)
+    let target = convert(rect, to: badgeContainer)
+    let previous = marker.layer?.presentation()?.frame.midX ?? marker.frame.midX
+    let slide = animated && !marker.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    marker.isHidden = false
+    guard marker.frame != target else { return }
+    marker.frame = target
+    marker.layer?.removeAnimation(forKey: "slide")
+    if slide {
+      let animation = CABasicAnimation(keyPath: "transform.translation.x")
+      animation.fromValue = previous - target.midX
+      animation.toValue = 0
+      animation.duration = 0.15
+      animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      marker.layer?.add(animation, forKey: "slide")
     }
   }
 
@@ -129,8 +203,10 @@ import AppKit
   private func refreshBadges() {
     effectiveAppearance.performAsCurrentDrawingAppearance {
       for (index, item) in items.enumerated() where badges.indices.contains(index) {
+        if !isSelected(forSegment: index) { badges[index].layer?.removeAnimation(forKey: "selection") }
         badges[index].update(
-          count: item.count, selected: isSelected(forSegment: index), appearance: effectiveAppearance.name)
+          count: item.count, selected: isSelected(forSegment: index), disconnected: item.disconnected,
+          appearance: effectiveAppearance.name)
         let alpha: CGFloat = isEnabled && isEnabled(forSegment: index) ? 1 : 0.5
         if badges[index].alphaValue != alpha { badges[index].alphaValue = alpha }
       }
@@ -144,16 +220,27 @@ import AppKit
   private struct Content: Equatable {
     let count: Int
     let selected: Bool
+    let disconnected: Bool
     let appearance: NSAppearance.Name
   }
   private var content: Content?
 
-  func update(count: Int, selected: Bool, appearance: NSAppearance.Name) {
-    let next = Content(count: count, selected: selected, appearance: appearance)
+  func update(count: Int, selected: Bool, disconnected: Bool, appearance: NSAppearance.Name) {
+    let next = Content(count: count, selected: selected, disconnected: disconnected, appearance: appearance)
     guard next != content else { return }
     content = next
-    image = SourceCountBadge.image(count: count, selected: selected)
+    image = SourceCountBadge.image(count: count, selected: selected, disconnected: disconnected)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Keep a second selection cue even when AppKit desaturates an inactive window.
+@MainActor private final class SourceSelectionMarker: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.controlAccentColor.setFill()
+    NSBezierPath(roundedRect: bounds, xRadius: 1, yRadius: 1).fill()
+  }
 }

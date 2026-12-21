@@ -8,6 +8,7 @@ struct WorkItemsBrowserView: View {
   let sourceIcon: String?
   let workItemActions: WorkItemQuickActionsModel
   @Binding var selection: WorkItemsBrowserSelection
+  var precomputedPresentation: WorkItemsBrowserSelection.Presentation?
   private var text: L10n { .text }
   private var collectionSelection: Binding<String?> {
     Binding(
@@ -21,7 +22,7 @@ struct WorkItemsBrowserView: View {
   }
 
   var body: some View {
-    let presentation = selection.presentation(browser)
+    let presentation = precomputedPresentation ?? selection.presentation(browser)
     GeometryReader { geometry in
       let wide = geometry.size.width >= 720
       if wide {
@@ -178,7 +179,7 @@ struct WorkItemsBrowserView: View {
               }
             } header: {
               if !group.title.isEmpty {
-                groupHeader(group, count: presentation.groups.first { $0.id == group.id }?.items.count ?? 0)
+                groupHeader(group, count: presentation.groupCounts[group.id, default: 0])
               }
             }
           }
@@ -299,10 +300,17 @@ struct WorkItemRowView: View {
     }.padding(.vertical, compact ? 4 : 8)
   }
 
+  private var titleInfo: WorkItemTitlePresentation {
+    WorkItemText.titlePresentation(item.title)
+  }
+  private var externalURL: URL? {
+    titleInfo.embeddedURL ?? DesktopBridge.externalURL(item.url)
+  }
+
   private var title: some View {
     Button(action: openDetails) {
       VStack(alignment: .leading, spacing: 4) {
-        Text(item.title).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        Text(titleInfo.displayTitle).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
           .alignmentGuide(WorkItemRowLayout.titleAlignment) { WorkItemRowLayout.firstLineCenter(in: $0) }
         if hasMetadata {
           HStack(spacing: 7) {
@@ -329,9 +337,9 @@ struct WorkItemRowView: View {
         Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange)
           .accessibilityLabel(text.copy("重要", "Important"))
       }
-      if let url = DesktopBridge.externalURL(item.url) {
+      if let url = externalURL {
         Link(destination: url) { Image(systemName: "arrow.up.right") }
-          .help(text.copy("打开原文", "Open Original"))
+          .help(text.copy("在浏览器中打开 \(url.host ?? url.absoluteString)", "Open \(url.host ?? url.absoluteString)"))
       }
       Menu {
         Button(text.copy("复制标题", "Copy Title"), action: copyTitle)

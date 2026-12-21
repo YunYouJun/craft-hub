@@ -1,3 +1,4 @@
+import AppKit
 import CraftHubMacCore
 import SwiftUI
 
@@ -9,52 +10,77 @@ struct TodayFocusView: View {
   let workItemActions: WorkItemQuickActionsModel
   @State private var expanded = false
   @State private var showsFocus = true
-  @State private var focusContentHeight: CGFloat = 144
+  @State private var domainView = "all"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var text: L10n { .text }
-  private var rows: [TodayFocusSnapshot.Item] {
-    guard let snapshot = today.snapshot else { return [] }
-    if let analysis = today.analysis {
-      return analysis.items.compactMap { recommendation in snapshot.items.first { $0.key == recommendation.key } }
-    }
-    return Array(snapshot.items.prefix(expanded ? 80 : 3))
-  }
-  private var hasFocusContent: Bool { !rows.isEmpty || today.analysis != nil }
 
   var body: some View {
+    let displayedSnapshot = today.snapshot?.filtered(by: domainView)
+    let sourceByKey = Dictionary(
+      (displayedSnapshot?.sources ?? []).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    let recommendationByKey = Dictionary(
+      (today.analysis?.items ?? []).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    let rows: [TodayFocusSnapshot.Item] = {
+      guard let snapshot = displayedSnapshot else { return [] }
+      if let analysis = today.analysis {
+        let itemsByKey = Dictionary(snapshot.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return analysis.items.compactMap { itemsByKey[$0.key] }
+      }
+      return Array(snapshot.items.prefix(expanded ? 80 : 3))
+    }()
+    let hasFocusContent = !rows.isEmpty || today.analysis != nil
+    let hasMoreFocus = today.analysis == nil && (displayedSnapshot?.items.count ?? 0) > 3
+
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
-        focusHeader
+        focusHeader(hasFocusContent: hasFocusContent)
         if let error = today.error { NativeErrorView(message: error).padding(.bottom, 12) }
-        if let snapshot = today.snapshot, snapshot.sourceCount > 0 {
+        if let snapshot = displayedSnapshot, snapshot.sourceCount > 0 {
           if !hasFocusContent {
             focusEmptyState(snapshot).padding(.vertical, 20)
           } else if showsFocus {
-            focusItems
+            focusItems(
+              rows: rows, sourceByKey: sourceByKey, recommendationByKey: recommendationByKey,
+              hasMoreFocus: hasMoreFocus)
           }
         }
       }
       .nativePageContent()
-      if let snapshot = today.snapshot {
+      if let snapshot = displayedSnapshot {
         if snapshot.sourceCount == 0 {
-          GeometryReader { geometry in
-            ScrollView {
-              focusEmptyState(snapshot)
-                .padding(.top, min(100, max(32, geometry.size.height * 0.16)))
-                .padding(.bottom, 32)
+          if domainView != "all", (today.snapshot?.sourceCount ?? 0) > 0 {
+            ContentUnavailableView(
+              text.copy("当前视图暂无已归类来源", "No Sources in This View"),
+              systemImage: "line.3.horizontal.decrease.circle",
+              description: Text(
+                text.copy(
+                  "在完整工作台的归类规则中将来源指定为工作或个人。",
+                  "Classify sources as Work or Personal in Domain Rules inside the full workbench."))
+            )
+            .nativePageContent(.emptyState).frame(maxHeight: .infinity)
+          } else {
+            GeometryReader { geometry in
+              ScrollView {
+                focusEmptyState(snapshot)
+                  .padding(.top, min(100, max(32, geometry.size.height * 0.16)))
+                  .padding(.bottom, 32)
+              }
             }
           }
         } else {
           Divider()
-          WorkItemsOverviewView(
-            snapshot: snapshot, loading: today.loading, navigate: navigate,
-            refresh: { Task { await today.refreshWorkItems() } }, showWorkbench: showWorkbench,
-            workItemActions: workItemActions)
+          // Source changes only affect the remaining space below the focus section.
+          GeometryReader { _ in
+            WorkItemsOverviewView(
+              snapshot: snapshot, loading: today.loading, navigate: navigate,
+              refresh: { Task { await today.refreshWorkItems() } }, showWorkbench: showWorkbench,
+              workItemActions: workItemActions, domainView: domainView)
+          }
         }
       } else {
         VStack(spacing: 12) {
           if today.loading {
-            ProgressView(text.copy("正在读取待办…", "Loading work items…"))
+            NativeLoadingView(title: text.copy("正在读取待办…", "Loading work items…"), style: .section)
           } else {
             ContentUnavailableView(
               text.copy("暂无法读取待办", "Work Items Unavailable"),
@@ -63,52 +89,54 @@ struct TodayFocusView: View {
             Button(text.copy("重新读取", "Reload")) { Task { await today.refreshWorkItems() } }
           }
           Button(text.copy("完整工作台…", "Full Workbench…"), action: showWorkbench).buttonStyle(.borderless)
-        }.nativePageContent(.emptyState).frame(maxHeight: .infinity)
+        }
+        .nativePageContent(.emptyState)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
       }
     }
     .background(.background)
     .task(id: NativePreferences.shared.language) { await today.load() }
-    .task {
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        await today.load()
-      }
-    }
   }
 
-  private var focusItems: some View {
+  @ViewBuilder private func focusItems(
+    rows: [TodayFocusSnapshot.Item],
+    sourceByKey: [String: TodayFocusSnapshot.Source],
+    recommendationByKey: [String: TodayFocusAnalysis.Recommendation],
+    hasMoreFocus: Bool
+  ) -> some View {
     VStack(spacing: 0) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          if let analysis = today.analysis {
-            Text(analysis.summary).textSelection(.enabled)
-              .frame(maxWidth: NativePageLayout.ContentWidth.reading.maximum, alignment: .leading)
-              .padding(.bottom, 8)
-          }
-          ForEach(Array(rows.enumerated()), id: \.element.key) { index, item in
-            focusRow(item, index: index)
-            if index < rows.count - 1 { Divider().padding(.leading, 28) }
-          }
+      let listContent = VStack(alignment: .leading, spacing: 0) {
+        if let analysis = today.analysis {
+          Text(analysis.summary).textSelection(.enabled)
+            .frame(maxWidth: NativePageLayout.ContentWidth.reading.maximum, alignment: .leading)
+            .padding(.bottom, 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) {
-          $0.size.height
-        } action: {
-          focusContentHeight = $0
+        ForEach(Array(rows.enumerated()), id: \.element.key) { index, item in
+          focusRow(
+            item, index: index, source: item.sourceKey.flatMap { sourceByKey[$0] },
+            recommendation: recommendationByKey[item.key])
+          if index < rows.count - 1 { Divider().padding(.leading, 28) }
         }
       }
-      .frame(height: min(max(72, focusContentHeight), expanded ? 300 : 160))
-      if !rows.isEmpty {
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      if expanded {
+        ScrollView { listContent }
+          .frame(maxHeight: 320)
+      } else {
+        listContent
+      }
+
+      if hasMoreFocus || expanded {
         HStack {
-          Text(text.copy("截止时间与优先级", "Deadlines & Priority")).foregroundStyle(.secondary)
           Spacer()
-          if today.analysis == nil, (today.snapshot?.items.count ?? 0) > 3 {
-            Button(expanded ? text.copy("收起重点", "Show Less") : text.copy("显示更多重点", "Show More")) {
-              withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
-            }
-            .buttonStyle(.borderless)
+          Button(expanded ? text.copy("收起重点", "Show Less") : text.copy("显示更多重点", "Show More")) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
           }
-        }.font(.caption).padding(.vertical, 8)
+          .buttonStyle(.borderless)
+        }.font(.caption).padding(.top, 4).padding(.bottom, 8)
+      } else {
+        Color.clear.frame(height: 8)
       }
     }
   }
@@ -166,7 +194,7 @@ struct TodayFocusView: View {
     }
   }
 
-  private var focusHeader: some View {
+  private func focusHeader(hasFocusContent: Bool) -> some View {
     HStack(spacing: 10) {
       if !hasFocusContent {
         Text(text.copy("今日重点", "Today’s Focus")).font(.title3.weight(.semibold))
@@ -184,22 +212,60 @@ struct TodayFocusView: View {
           .accessibilityValue(showsFocus ? text.copy("已展开", "Expanded") : text.copy("已收起", "Collapsed"))
       }
       Text(Date(), format: .dateTime.month().day()).font(.caption).foregroundStyle(.secondary)
+      NeutralSegmentedPicker(
+        title: text.copy("工作域", "Domain"),
+        options: [
+          .init(value: "all", title: text.copy("全部", "All")),
+          .init(value: "work", title: text.copy("工作", "Work")),
+          .init(value: "personal", title: text.copy("个人", "Personal")),
+        ],
+        selection: $domainView,
+        controlSize: .small
+      )
+      .frame(width: 156, height: 22)
       Spacer(minLength: 8)
       if today.loading { ProgressView().controlSize(.small) }
       if hasFocusContent {
         Button(text.copy("快速记录", "Quick Capture"), systemImage: "plus", action: capture)
+          .buttonStyle(.bordered)
           .controlSize(.small)
         Button(
           today.analyzing ? text.copy("分析中…", "Analyzing…") : text.copy("AI 分析", "AI Analysis"), systemImage: "sparkles"
         ) { Task { await today.analyze() } }
+        .buttonStyle(.borderless)
         .controlSize(.small)
         .disabled(today.analyzing || !today.assistantAvailable || today.snapshot?.candidates.isEmpty != false)
       }
+      Menu {
+        Button(text.copy("任务进度", "Activity"), systemImage: "bolt.horizontal.circle") {
+          navigate("/activity")
+        }
+        Divider()
+        Text(text.copy("按截止时间与优先级排序", "Sorted by deadlines & priority"))
+      } label: {
+        Image(systemName: "ellipsis.circle")
+          .foregroundStyle(.secondary)
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help(text.copy("更多选项", "More Options"))
+      .accessibilityLabel(text.copy("更多选项", "More Options"))
     }.padding(.top, 16).padding(.bottom, 10)
   }
 
-  private func focusRow(_ item: TodayFocusSnapshot.Item, index: Int) -> some View {
-    HStack(alignment: WorkItemRowLayout.titleAlignment, spacing: 10) {
+  private func focusRow(
+    _ item: TodayFocusSnapshot.Item,
+    index: Int,
+    source: TodayFocusSnapshot.Source?,
+    recommendation: TodayFocusAnalysis.Recommendation?
+  ) -> some View {
+    let titleInfo = WorkItemText.titlePresentation(item.title)
+    let itemURL = WorkItemText.externalURL(item.url ?? item.actionTarget?.item.url)
+    let primaryExternalURL = titleInfo.embeddedURL ?? itemURL
+    let hasDistinctItemURL = itemURL != nil && titleInfo.embeddedURL != nil && itemURL != titleInfo.embeddedURL
+
+    return HStack(alignment: WorkItemRowLayout.titleAlignment, spacing: 10) {
       if let target = item.actionTarget, target.isCloudTodo {
         WorkItemCompletionButton(target: target, actions: workItemActions)
       } else {
@@ -208,13 +274,21 @@ struct TodayFocusView: View {
       }
       DisclosureGroup {
         VStack(alignment: .leading, spacing: 8) {
-          if let recommendation = today.analysis?.items.first(where: { $0.key == item.key }) {
+          if let recommendation {
             Text(recommendation.reason)
             Text(text.copy("下一步：", "Next: ") + recommendation.nextStep)
           } else {
             Text(item.reasons.joined(separator: " · "))
           }
-          HStack {
+          HStack(spacing: 12) {
+            if let embedded = titleInfo.embeddedURL {
+              Link(
+                hasDistinctItemURL ? text.copy("打开标题链接", "Open Title Link") : text.copy("打开链接", "Open Link"),
+                destination: embedded)
+            }
+            if let itemURL, hasDistinctItemURL || titleInfo.embeddedURL == nil {
+              Link(text.copy("打开原文", "Open Original"), destination: itemURL)
+            }
             Button(text.copy("前往来源", "Open Source")) { navigate(item.path) }.buttonStyle(.borderless)
             if let target = item.actionTarget, !target.isCloudTodo {
               WorkItemQuickActions(target: target, model: workItemActions)
@@ -222,32 +296,81 @@ struct TodayFocusView: View {
           }
         }.font(.callout).padding(.vertical, 8).textSelection(.enabled)
       } label: {
-        VStack(alignment: .leading, spacing: 3) {
-          Button {
-            if let target = item.actionTarget {
-              Task { await workItemActions.open(target, mode: .detail) }
-            } else {
-              navigate(item.path)
+        HStack(alignment: WorkItemRowLayout.titleAlignment, spacing: 8) {
+          VStack(alignment: .leading, spacing: 3) {
+            Button {
+              if titleInfo.embeddedURL != nil && item.actionTarget == nil, let url = titleInfo.embeddedURL {
+                NSWorkspace.shared.open(url)
+              } else if let target = item.actionTarget {
+                Task { await workItemActions.open(target, mode: .detail) }
+              } else if let url = primaryExternalURL {
+                NSWorkspace.shared.open(url)
+              } else {
+                navigate(item.path)
+              }
+            } label: {
+              Text(titleInfo.displayTitle).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: NativePageLayout.ContentWidth.reading.maximum, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .alignmentGuide(WorkItemRowLayout.titleAlignment) { WorkItemRowLayout.firstLineCenter(in: $0) }
             }
-          } label: {
-            Text(item.title).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: NativePageLayout.ContentWidth.reading.maximum, alignment: .leading)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .alignmentGuide(WorkItemRowLayout.titleAlignment) { WorkItemRowLayout.firstLineCenter(in: $0) }
-          }.buttonStyle(.plain).help(text.copy("查看详情", "View Details"))
-          HStack(spacing: 8) {
-            PluginIconView(
-              icon: today.snapshot?.sources.first { $0.key == item.sourceKey }?.icon ?? "builtin:list",
-              fallbackSymbol: "checklist", size: 14)
-            Text(item.project ?? item.sourceTitle).help(item.sourceTitle)
-            if let status = item.status, item.actionTarget?.isCloudTodo != true {
-              Text("·").accessibilityHidden(true)
-              WorkItemStatusLabel(title: status, category: item.statusCategory)
+            .buttonStyle(.plain)
+            .help(
+              item.actionTarget != nil
+                ? text.copy("查看详情", "View Details")
+                : primaryExternalURL.map {
+                  text.copy("在浏览器中打开 \($0.host ?? $0.absoluteString)", "Open \($0.host ?? $0.absoluteString)")
+                } ?? text.copy("前往来源", "Open Source"))
+            HStack(spacing: 8) {
+              PluginIconView(
+                icon: source?.icon ?? "builtin:list",
+                fallbackSymbol: "checklist", size: 14)
+              Text(item.project ?? item.sourceTitle).help(item.sourceTitle)
+              if let status = item.status, item.actionTarget?.isCloudTodo != true {
+                Text("·").accessibilityHidden(true)
+                WorkItemStatusLabel(title: status, category: item.statusCategory)
+              }
+            }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+
+          if let url = primaryExternalURL {
+            Link(destination: url) {
+              Image(systemName: "arrow.up.right")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
             }
-          }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain)
+            .help(text.copy("在浏览器中打开 \(url.host ?? url.absoluteString)", "Open \(url.host ?? url.absoluteString)"))
+            .accessibilityLabel(text.copy("打开链接：\(titleInfo.displayTitle)", "Open link: \(titleInfo.displayTitle)"))
+          }
+        }
       }
-      .disclosureGroupStyle(WorkItemDisclosureStyle(title: item.title))
-    }.padding(.vertical, 8)
+      .disclosureGroupStyle(WorkItemDisclosureStyle(title: titleInfo.displayTitle))
+    }
+    .padding(.vertical, 8)
+    .contextMenu {
+      if let target = item.actionTarget {
+        Button(text.copy("查看详情", "View Details")) {
+          Task { await workItemActions.open(target, mode: .detail) }
+        }
+      }
+      if let url = primaryExternalURL {
+        Link(text.copy("打开链接", "Open Link"), destination: url)
+      }
+      Button(text.copy("复制标题", "Copy Title")) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(titleInfo.displayTitle, forType: .string)
+      }
+      if let url = primaryExternalURL {
+        Button(text.copy("复制链接", "Copy Link")) {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        }
+      }
+      Divider()
+      Button(text.copy("前往来源", "Open Source")) { navigate(item.path) }
+    }
   }
 }

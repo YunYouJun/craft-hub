@@ -203,11 +203,19 @@ struct ContentView: View {
         }
       }
     case .resolving:
-      StatusView(symbol: "magnifyingglass", title: text.findingNode, showsProgress: true)
+      if model.hasCachedNativeContent {
+        cachedWakingView
+      } else {
+        StatusView(symbol: "magnifyingglass", title: text.findingNode, showsProgress: true)
+      }
     case .starting(let node):
-      StatusView(
-        symbol: "bolt.horizontal", title: text.starting, message: text.usingNode(node.path, node.version.description),
-        showsProgress: true)
+      if model.hasCachedNativeContent {
+        cachedWakingView
+      } else {
+        StatusView(
+          symbol: "bolt.horizontal", title: text.starting, message: text.usingNode(node.path, node.version.description),
+          showsProgress: true)
+      }
     case .missingNode:
       StatusView(
         symbol: "exclamationmark.triangle", title: text.missingNodeTitle,
@@ -231,14 +239,41 @@ struct ContentView: View {
         }.frame(maxWidth: NativePageLayout.ContentWidth.emptyState.maximum)
       }
     case .sleeping:
-      StatusView(symbol: "bolt.horizontal", title: text.starting, showsProgress: true)
-        .onAppear { sidecar.ensureStarted() }
+      if model.hasCachedNativeContent {
+        cachedWakingView
+          .onAppear { sidecar.ensureStarted() }
+      } else {
+        StatusView(symbol: "bolt.horizontal", title: text.starting, showsProgress: true)
+          .onAppear { sidecar.ensureStarted() }
+      }
     case .failed(let message):
       StatusView(symbol: "xmark.octagon", title: text.failedTitle, message: message) {
         VStack(spacing: 14) {
           Button(text.retry) { sidecar.start() }.buttonStyle(.borderedProminent).disabled(sidecar.privateNode.busy)
           PrivateNodeControls(sidecar: sidecar)
         }.frame(maxWidth: NativePageLayout.ContentWidth.emptyState.maximum)
+      }
+    }
+  }
+
+  @ViewBuilder private var cachedWakingView: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text(text.copy("正在唤醒 Craft Hub 运行时…", "Waking Craft Hub runtime…"))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      .padding(8)
+      if model.selection == .overview {
+        TodayFocusView(
+          today: model.today, capture: { model.run("capture") }, navigate: model.navigateToWebPath,
+          showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions)
+      } else if model.selection == .projects {
+        ProjectsView(
+          projects: model.projects, findRequest: model.findRequest,
+          openProject: { model.selectProject($0, capability: nil) },
+          showWorkbench: model.showWebWorkbench)
       }
     }
   }
@@ -288,7 +323,7 @@ struct StatusView<Actions: View>: View {
       } else {
         Image(systemName: symbol).font(.system(size: 34, weight: .regular)).foregroundStyle(.secondary)
       }
-      Text(title).font(.title3.weight(.semibold))
+      Text(title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
       if let message {
         Text(message)
           .font(.callout)

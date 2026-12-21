@@ -32,7 +32,14 @@ struct ProjectsView: View {
       }
       Table(projects.filtered, selection: $projects.selectedID) {
         TableColumn(text.copy("名称", "Name")) { project in
-          Label(project.name, systemImage: "folder").lineLimit(1)
+          HStack(spacing: 6) {
+            if let domain = RepositoryHost.domain(inCheckoutPath: project.path) {
+              RepositoryHostIcon(domain: domain, fallback: .symbol("folder"))
+            } else {
+              Image(systemName: "folder").foregroundStyle(.secondary).frame(width: 16, height: 16).fixedSize()
+            }
+            Text(project.name).lineLimit(1)
+          }
         }.width(min: 140, ideal: 230)
         TableColumn(text.copy("路径", "Path"), value: \.path)
         TableColumn(text.copy("信任", "Trust")) { project in
@@ -49,7 +56,9 @@ struct ProjectsView: View {
         if let id = selection.first { openProject(id) }
       }
       .overlay {
-        if projects.filtered.isEmpty && !projects.loading {
+        if projects.projects.isEmpty && projects.loading {
+          NativeLoadingView(title: text.copy("正在读取项目…", "Loading projects…"))
+        } else if projects.filtered.isEmpty && !projects.loading {
           ContentUnavailableView(
             projects.search.isEmpty
               ? text.copy("添加第一个项目", "Add your first project") : text.copy("没有匹配项目", "No matching projects"),

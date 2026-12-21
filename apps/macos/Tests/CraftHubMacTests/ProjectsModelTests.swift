@@ -106,3 +106,21 @@ private actor ProjectFixture {
   await old.value
   #expect(model.projects.isEmpty && !model.loading)
 }
+
+@MainActor @Test func wakingReconnectPreservesCachedProjectsUntilRefreshed() async throws {
+  let fixture = ProjectFixture()
+  let model = ProjectsModel()
+  let client = RuntimeAPIClient(connection: try projectConnection(), transport: { try await fixture.receive($0) })
+  model.connect(client)
+  await model.add([URL(fileURLWithPath: "/cached-project")])
+  #expect(model.projects.map(\.path) == ["/cached-project"])
+  model.enterStandby()
+  #expect(model.projects.map(\.path) == ["/cached-project"])
+  model.connect(client, preserveCached: true)
+  #expect(model.projects.map(\.path) == ["/cached-project"])
+  await model.load()
+  #expect(model.projects.map(\.path) == ["/cached-project"])
+  #expect(await fixture.reads == 2)
+  model.connect(nil)
+  #expect(model.projects.isEmpty)
+}

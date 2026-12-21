@@ -13,7 +13,7 @@ final class WorkbenchModel {
   let projectDetails = ProjectDetailsModel()
   let projectCommand = ProjectCommandModel()
   let projectTerminal: ProjectTerminalModel
-  let today = TodayFocusModel()
+  let today: TodayFocusModel
   let settings = NativeSettingsModel()
   let plugins = PluginsModel()
   let diagnostics = DiagnosticsModel()
@@ -49,6 +49,12 @@ final class WorkbenchModel {
     !webOperationPending && !webDraftDirty && connectionBrowser.request == nil && resourceBridge.importRequest == nil
   }
   var presentsNativeContent: Bool { selection?.isNative == true && !showsWebContent }
+  var hasCachedNativeContent: Bool {
+    presentsNativeContent
+      && ((selection == .overview && today.snapshot != nil)
+        || (selection == .projects && !projects.projects.isEmpty && projectDetails.projectID == nil
+          && projectCommand.capabilityID == nil))
+  }
   private(set) var canGoBack = false
   private(set) var canGoForward = false
   var navigationError: String?
@@ -78,8 +84,9 @@ final class WorkbenchModel {
   private static let lastDestinationKey = "lastDestination"
   private static let toolsPageKey = "toolsPage"
 
-  init(defaults: UserDefaults = NativeStorage.defaults) {
+  init(defaults: UserDefaults = NativeStorage.defaults, todayCache: TodayFocusSnapshotCache? = nil) {
     self.defaults = defaults
+    today = TodayFocusModel(cache: todayCache)
     projectTerminal = ProjectTerminalModel(defaults: defaults)
     selection = defaults.string(forKey: Self.lastDestinationKey).flatMap(Destination.init(rawValue:)) ?? .overview
     toolsPage = defaults.string(forKey: Self.toolsPageKey).flatMap(ToolsPage.init(rawValue:)) ?? .favorites
@@ -145,7 +152,7 @@ final class WorkbenchModel {
     }
   }
 
-  func connect(_ connection: RuntimeConnection?) {
+  func connect(_ connection: RuntimeConnection?, preserveCached: Bool = false) {
     if runtimeConnected { pendingSelection = nil }
     runtimeConnected = connection != nil
     connectionGeneration = UUID()
@@ -162,11 +169,11 @@ final class WorkbenchModel {
     retainedWebSession = nil
     machine?.disconnect()
     machine = connection.map { MachineModel(client: RuntimeAPIClient(connection: $0)) }
-    projects.connect(connection.map { RuntimeAPIClient(connection: $0) })
+    projects.connect(connection.map { RuntimeAPIClient(connection: $0) }, preserveCached: preserveCached)
     projectDetails.connect(connection.map { RuntimeAPIClient(connection: $0) })
     projectCommand.connect(connection.map { RuntimeAPIClient(connection: $0) })
     projectTerminal.connect(connection.map { RuntimeAPIClient(connection: $0) })
-    today.connect(connection.map { RuntimeAPIClient(connection: $0) })
+    today.connect(connection.map { RuntimeAPIClient(connection: $0) }, preserveCached: preserveCached)
     preferencesClient = connection.map { RuntimeAPIClient(connection: $0) }
     settings.connect(preferencesClient)
     cloud.connect(preferencesClient)
@@ -189,10 +196,8 @@ final class WorkbenchModel {
     NativePreferences.shared.refresh(preferencesClient)
     observation.connect(connection)
     if connection != nil {
-      Task {
-        await projects.load()
-        await today.load()
-      }
+      Task { await projects.load() }
+      Task { await today.load() }
     }
     if connection != nil, let selection, !selection.isNative, pendingSelection == nil, !desktopLinksPending {
       let path = routeDestination == selection ? route : selection.path

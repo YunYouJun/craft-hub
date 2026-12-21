@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
+import type { IntegrationEntity, IntegrationEntityPage, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView } from 'craft-hub'
 import type { HomeWorkGroup, HomeWorkSource } from './personal-workbench'
 import { personalActiveWork, workItemIdentityKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, watch } from 'vue'
@@ -9,25 +9,28 @@ import { SkeletonList } from './components/ui/skeleton'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from './components/ui/tabs'
 import { Icon } from './icons'
 import { useI18n } from './i18n'
-import { homeWorkGroups, homeWorkSources } from './personal-workbench'
+import { homeWorkGroups, homeWorkSources, matchesWorkbenchDomainView, resolveIntegrationDomain } from './personal-workbench'
 import { useWorkbenchStore } from './store'
 import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
 import WorkCollectionBrowser from './WorkCollectionBrowser.vue'
 
-const props = withDefaults(defineProps<{ compact?: boolean, tabbed?: boolean, integrations?: string[], refreshKey?: number }>(), { compact: false, tabbed: false, refreshKey: 0 })
+const props = withDefaults(defineProps<{ compact?: boolean, tabbed?: boolean, integrations?: string[], refreshKey?: number, domainView?: WorkbenchDomainView, domainConfig?: WorkbenchDomainsConfig }>(), { compact: false, tabbed: false, refreshKey: 0, domainView: 'all' })
 const emit = defineEmits<{
   prepareHandoff: [work: { source: HomeWorkSource, item: IntegrationEntity }]
   openIntegration: [integrationId: string, viewId: string, scope: 'global']
   capture: []
   openMarketplace: []
+  assignIntegrationDomain: [integrationId: string, domain: WorkbenchDomain]
 }>()
 const store = useWorkbenchStore()
 const workData = useHomeWorkDataStore()
 const { locale } = useI18n()
 const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
-const sources = computed(() => homeWorkSources(store.integrationContributions, locale.value).filter(source => !props.integrations || props.integrations.includes(source.integrationId)))
+const allSources = computed(() => homeWorkSources(store.integrationContributions, locale.value).filter(source => !props.integrations || props.integrations.includes(source.integrationId)))
+const sources = computed(() => allSources.value.filter(source => matchesWorkbenchDomainView(resolveIntegrationDomain(source.integrationId, props.domainConfig), props.domainView)))
+const unclassifiedGroups = computed(() => props.domainView === 'all' ? [] : homeWorkGroups(allSources.value.filter(source => resolveIntegrationDomain(source.integrationId, props.domainConfig) === 'unclassified')))
 const groups = computed(() => homeWorkGroups(sources.value))
 const selectedGroup = ref('')
 const selectedSources = ref<Record<string, string>>({})
@@ -186,9 +189,17 @@ function coverageLabel(source: HomeWorkSource): string {
       <UiButton variant="secondary" size="compact" @click="store.loadIntegrations()">{{ copy('重试', 'Retry') }}</UiButton>
     </div>
     <div v-else-if="!sources.length" class="home-empty daily-surface daily-empty">
-      <Icon name="list" /><strong>{{ copy('接入你的工作事项', 'Connect your work items') }}</strong>
-      <p class="daily-caption">{{ copy('通过插件接入个人待办或分配给你的事项。', 'Connect personal or assigned work through plugins.') }}</p>
-      <UiButton variant="secondary" size="compact" @click="emit('openMarketplace')">{{ copy('浏览插件', 'Browse plugins') }}</UiButton>
+      <Icon name="list" /><strong>{{ domainView === 'all' ? copy('接入你的工作事项', 'Connect your work items') : copy('当前视图暂无已归类来源', 'No sources classified for this view') }}</strong>
+      <p class="daily-caption">{{ domainView === 'all' ? copy('通过插件接入个人待办或分配给你的事项。', 'Connect personal or assigned work through plugins.') : copy('可将下方未归类来源一键指定到工作或个人视图。', 'Assign an unclassified source below to Work or Personal.') }}</p>
+      <UiButton v-if="domainView === 'all'" variant="secondary" size="compact" @click="emit('openMarketplace')">{{ copy('浏览插件', 'Browse plugins') }}</UiButton>
+    </div>
+    <div v-if="unclassifiedGroups.length" class="home-unclassified-bar" data-testid="unclassified-sources-bar">
+      <span>{{ copy('未归类来源：', 'Unclassified sources: ') }}</span>
+      <span v-for="group in unclassifiedGroups" :key="group.integrationId" class="home-unclassified-chip">
+        <strong>{{ group.title }}</strong>
+        <button type="button" @click="emit('assignIntegrationDomain', group.integrationId, 'work')">{{ copy('工作', 'Work') }}</button>
+        <button type="button" @click="emit('assignIntegrationDomain', group.integrationId, 'personal')">{{ copy('个人', 'Personal') }}</button>
+      </span>
     </div>
     <component :is="tabbed ? TabsRoot : 'div'" class="home-work-tabs" v-bind="tabbed ? { modelValue: selectedGroup } : {}" @update:model-value="selectGroup">
       <div v-if="tabbed && groups.length" class="home-provider-bar">
@@ -403,4 +414,8 @@ function coverageLabel(source: HomeWorkSource): string {
 .home-error strong { font-weight: 500; }
 .home-preview-note p, .home-source-notice p, .home-empty p { margin: 0; }
 .home-preview-note { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.home-unclassified-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); font-size: 12px; color: var(--muted); }
+.home-unclassified-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.home-unclassified-chip button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.home-unclassified-chip button:hover { text-decoration: underline; }
 </style>

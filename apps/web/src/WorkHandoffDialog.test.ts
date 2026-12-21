@@ -428,7 +428,35 @@ describe('shared work handoff dialog', () => {
       workspaceMode: 'worktree',
       branchName: 'issue-42',
       openInDesktop: true,
+      workItem: expect.objectContaining({
+        title: 'Review proposal',
+        integrationId: 'tasks-personal',
+        viewId: 'work',
+      }),
     }))
     expect(document.body.querySelector('[data-testid="handoff-paseo-receipt"]')?.textContent).toContain('agent_1')
+  })
+
+  it('launches local ADE apps from the handoff dialog without claiming context transfer', async () => {
+    const store = useWorkbenchStore()
+    store.hostEnvironment = { kind: 'local', capabilities: { localProjectDirectories: true, localGitSync: true } }
+    const openSpy = vi.spyOn(api, 'openAgentTarget').mockResolvedValue({ ok: true, target: 'codex', mode: 'project', projectId: 'a' })
+    const receiptSpy = vi.spyOn(api, 'recordHandoffReceipt').mockResolvedValue({
+      id: 'rec-1',
+      target: 'codex',
+      mode: 'open',
+      projectId: 'a',
+      domain: 'unclassified',
+      contextTransferred: false,
+      createdAt: '2026-12-21T04:00:00.000Z',
+    })
+    await open({ initialProjectId: 'a' })
+    await flushPromises()
+
+    document.body.querySelector<HTMLButtonElement>('[data-testid="handoff-launch-codex"]')!.click()
+    await flushPromises()
+    expect(openSpy).toHaveBeenCalledWith({ target: 'codex', projectId: 'a' })
+    expect(receiptSpy).toHaveBeenCalledWith(expect.objectContaining({ target: 'codex', mode: 'open', contextTransferred: false }))
+    expect(document.body.textContent).toContain('context was not transferred')
   })
 })

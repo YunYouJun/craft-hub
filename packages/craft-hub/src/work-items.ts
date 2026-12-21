@@ -133,6 +133,28 @@ export function personalActiveWork(page: IntegrationEntityPage): IntegrationEnti
   })
 }
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>()
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function cachedFormatter(cache: Map<string, Intl.DateTimeFormat>, timeZone: string, withTime: boolean): Intl.DateTimeFormat {
+  const existing = cache.get(timeZone)
+  if (existing)
+    return existing
+  const formatter = new Intl.DateTimeFormat(
+    'en-CA',
+    withTime
+      ? { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }
+      : { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' },
+  )
+  if (cache.size >= 64) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined)
+      cache.delete(oldest)
+  }
+  cache.set(timeZone, formatter)
+  return formatter
+}
+
 /** Compare deadlines in their declared timezone; unknown offsetless zones are not guessed. */
 export function isWorkItemOverdue(dueDate: WorkItemDueDate | undefined, now: number): boolean {
   if (!dueDate || !Number.isFinite(now))
@@ -143,7 +165,7 @@ export function isWorkItemOverdue(dueDate: WorkItemDueDate | undefined, now: num
     if (!/^\d{4}-\d{2}-\d{2}T/.test(dueDate.dateTime) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== dueDay)
       return false
     try {
-      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: dueDate.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
+      const parts = cachedFormatter(dateFormatters, dueDate.timeZone, false).formatToParts(now)
       const part = (name: Intl.DateTimeFormatPartTypes): string => parts.find(part => part.type === name)!.value
       return dueDay < `${part('year')}-${part('month')}-${part('day')}`
     }
@@ -155,7 +177,7 @@ export function isWorkItemOverdue(dueDate: WorkItemDueDate | undefined, now: num
   if (!Number.isFinite(wallTime))
     return false
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: dueDate.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(now)
+    const parts = cachedFormatter(dateTimeFormatters, dueDate.timeZone, true).formatToParts(now)
     const part = (name: Intl.DateTimeFormatPartTypes): string => parts.find(part => part.type === name)!.value
     const localNow = Date.parse(`${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}Z`) + now % 1000
     return wallTime < localNow
@@ -193,7 +215,7 @@ function parseDeadline(dateTime: string): { day: string, instant: number, offset
 
 function dayInTimeZone(instant: number, timeZone: string): string | undefined {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant)
+    const parts = cachedFormatter(dateFormatters, timeZone, false).formatToParts(instant)
     const part = (name: Intl.DateTimeFormatPartTypes): string => parts.find(part => part.type === name)!.value
     return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`
   }

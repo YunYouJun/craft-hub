@@ -71,3 +71,26 @@ import Testing
     inspect: { _ in .success(NodeRuntimeInfo(version: NodeVersion(major: 20, minor: 0, patch: 0))) })
   #expect(locator.resolve(explicitPath: nil) == nil)
 }
+
+@Test func canonicalizesEphemeralFnmMultishellsNodePaths() {
+  let ephemeral = "/Users/me/.local/state/fnm_multishells/12345_67890/bin/node"
+  let stable = "/Users/me/.local/share/fnm/node-versions/v26.13.1/installation/bin/node"
+  #expect(
+    NodeLocator.canonicalizeEphemeralNodePath(
+      ephemeral,
+      resolveSymlinks: { $0 == ephemeral ? stable : $0 },
+      isExecutable: { $0 == stable }
+    ) == stable)
+  #expect(
+    NodeLocator.canonicalizeEphemeralNodePath(
+      ephemeral,
+      resolveSymlinks: { _ in stable },
+      isExecutable: { _ in false }
+    ) == ephemeral)
+  #expect(
+    NodeLocator.canonicalizeEphemeralNodePath(
+      "/opt/homebrew/bin/node",
+      resolveSymlinks: { _ in "/opt/homebrew/Cellar/node/24.0.0/bin/node" },
+      isExecutable: { _ in true }
+    ) == "/opt/homebrew/bin/node")
+}

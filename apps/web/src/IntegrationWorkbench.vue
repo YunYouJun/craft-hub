@@ -13,6 +13,7 @@ import { api } from './api'
 import { Badge } from './components/ui/badge'
 import { Button as UiButton } from './components/ui/button'
 import { Input } from './components/ui/input'
+import { LoadingState } from './components/ui/loading'
 import { FormSelect } from './components/ui/select'
 import ConfigurationManager from './ConfigurationManager.vue'
 import { completionActionId } from './home-work-data'
@@ -119,6 +120,35 @@ function translate(value: string): string {
 
 function connectionStatus(result: IntegrationActionResult | undefined): IntegrationConnectionStatus | undefined {
   return result && 'connected' in result ? result : undefined
+}
+
+function safeConnectionLinks(status: IntegrationConnectionStatus | undefined): Array<{ title: string, url: string }> {
+  return (status?.links ?? []).flatMap((link) => {
+    try {
+      const url = new URL(link.url)
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? [{ title: link.title, url: url.href }] : []
+    }
+    catch { return [] }
+  })
+}
+
+function isCompactConnection(block: WorkbenchIntegrationView['blocks'][number]): boolean {
+  if (block.type !== 'connection-status' || block.collapsible)
+    return false
+  const state = stateFor(block.id)
+  if (state.error)
+    return false
+  const status = connectionStatus(state.result)
+  if (!status?.connected)
+    return false
+  if (status.session?.expiresAt && Date.parse(status.session.expiresAt) <= now.value)
+    return false
+  if (status.session?.renewal === 'failed')
+    return false
+  if (status.message || status.authorizationUrl || status.deviceAuthorization)
+    return false
+  const hasInteractiveForms = Boolean(contribution.value?.actions.some(action => action.operation === 'connection.update') && status.forms?.length)
+  return !hasInteractiveForms
 }
 
 function currentSession(): IntegrationConnectionStatus['session'] {
@@ -461,8 +491,28 @@ defineExpose({ refresh })
       </section>
 
       <div v-else class="integration-blocks">
-        <component :is="block.collapsible ? 'details' : 'article'" v-for="block in view.blocks" :key="block.id" class="integration-block" :class="{ 'integration-block-collapsible': block.collapsible }" :data-testid="`integration-block-${block.id}`">
-          <component :is="block.collapsible ? 'summary' : 'header'" v-if="!['resource-browser', 'configuration-manager'].includes(block.type) && (block.type !== 'document-space' || block.title)" class="integration-block-heading">
+        <component :is="block.collapsible ? 'details' : 'article'" v-for="block in view.blocks" :key="block.id" class="integration-block" :class="{ 'integration-block-collapsible': block.collapsible, 'integration-block-compact': isCompactConnection(block) }" :data-testid="`integration-block-${block.id}`">
+          <header v-if="isCompactConnection(block)" class="integration-connection-bar">
+            <div class="integration-connection-bar-main">
+              <span class="integration-connection-mark"><Icon name="check" /></span>
+              <strong class="integration-connection-bar-status">{{ t('integrationConnected') }}</strong>
+              <Badge v-if="connectionStatus(stateFor(block.id).result)?.accountLabel" variant="success">
+                {{ connectionStatus(stateFor(block.id).result)?.accountLabel }}
+              </Badge>
+              <a v-for="link in safeConnectionLinks(connectionStatus(stateFor(block.id).result))" :key="link.url" class="integration-connection-bar-link" :href="link.url" target="_blank" rel="noopener noreferrer">
+                {{ translate(link.title) }}<Icon name="externalLink" />
+              </a>
+              <span v-if="connectionStatus(stateFor(block.id).result)?.session" class="integration-connection-bar-session">
+                {{ sessionHint(connectionStatus(stateFor(block.id).result)!) }}
+                <time v-if="connectionStatus(stateFor(block.id).result)?.session?.expiresAt" :datetime="connectionStatus(stateFor(block.id).result)?.session?.expiresAt"> · {{ copy('访问凭据到期', 'Access expires') }}: {{ new Date(connectionStatus(stateFor(block.id).result)!.session!.expiresAt!).toLocaleString(locale) }}</time>
+                <time v-if="connectionStatus(stateFor(block.id).result)?.session?.renewalExpiresAt" :datetime="connectionStatus(stateFor(block.id).result)?.session?.renewalExpiresAt"> · {{ copy('续期授权到期', 'Renewal expires') }}: {{ new Date(connectionStatus(stateFor(block.id).result)!.session!.renewalExpiresAt!).toLocaleString(locale) }}</time>
+              </span>
+            </div>
+            <UiButton variant="ghost" size="icon" class="integration-block-refresh" :disabled="stateFor(block.id).loading" :aria-label="t('refresh')" :title="t('refresh')" @click="refresh()">
+              <Icon :name="stateFor(block.id).loading ? 'loading' : 'refresh'" />
+            </UiButton>
+          </header>
+          <component :is="block.collapsible ? 'summary' : 'header'" v-else-if="!['resource-browser', 'configuration-manager'].includes(block.type) && (block.type !== 'document-space' || block.title)" class="integration-block-heading">
             <Icon v-if="block.collapsible" class="integration-block-chevron" name="arrowRight" />
             <div>
               <h2>{{ actionTitle(block) }}</h2>
@@ -470,9 +520,8 @@ defineExpose({ refresh })
                 {{ translate(block.description) }}
               </p>
             </div>
-            <UiButton v-if="block.type !== 'entity-search' && block.type !== 'action-form' && block.type !== 'document-space'" size="compact" :disabled="stateFor(block.id).loading" @click="block.type === 'connection-status' ? refresh() : invoke(block)">
+            <UiButton v-if="block.type !== 'entity-search' && block.type !== 'action-form' && block.type !== 'document-space'" variant="ghost" size="icon" class="integration-block-refresh" :disabled="stateFor(block.id).loading" :aria-label="t('refresh')" :title="t('refresh')" @click="block.type === 'connection-status' ? refresh() : invoke(block)">
               <Icon :name="stateFor(block.id).loading ? 'loading' : 'refresh'" />
-              {{ t('refresh') }}
             </UiButton>
           </component>
 
@@ -525,7 +574,7 @@ defineExpose({ refresh })
             <time v-if="stateFor(block.id).fetchedAt" :datetime="stateFor(block.id).fetchedAt">{{ copy('最近成功读取', 'Last successful read') }}: {{ new Date(stateFor(block.id).fetchedAt!).toLocaleString(locale) }}</time>
           </p>
 
-          <div v-if="connectionStatus(stateFor(block.id).result)" class="integration-connection" :class="{ connected: connectionStatus(stateFor(block.id).result)?.connected }">
+          <div v-if="!isCompactConnection(block) && connectionStatus(stateFor(block.id).result)" class="integration-connection" :class="{ connected: connectionStatus(stateFor(block.id).result)?.connected }">
             <span class="integration-connection-mark"><Icon :name="connectionStatus(stateFor(block.id).result)?.connected ? 'check' : 'link'" /></span>
             <div class="integration-connection-body">
               <div class="integration-connection-title">
@@ -548,14 +597,14 @@ defineExpose({ refresh })
             @updated="stateFor(block.id).result = $event"
           />
 
-          <p v-if="connectionStatus(stateFor(block.id).result)?.session" class="integration-session" role="status">
+          <p v-if="!isCompactConnection(block) && connectionStatus(stateFor(block.id).result)?.session" class="integration-session" role="status">
             <span>{{ sessionHint(connectionStatus(stateFor(block.id).result)!) }}</span>
             <time v-if="connectionStatus(stateFor(block.id).result)?.session?.expiresAt" :datetime="connectionStatus(stateFor(block.id).result)?.session?.expiresAt">{{ copy('访问凭据到期', 'Access expires') }}: {{ new Date(connectionStatus(stateFor(block.id).result)!.session!.expiresAt!).toLocaleString(locale) }}</time>
             <time v-if="connectionStatus(stateFor(block.id).result)?.session?.renewalExpiresAt" :datetime="connectionStatus(stateFor(block.id).result)?.session?.renewalExpiresAt">{{ copy('续期授权到期', 'Renewal expires') }}: {{ new Date(connectionStatus(stateFor(block.id).result)!.session!.renewalExpiresAt!).toLocaleString(locale) }}</time>
           </p>
 
           <IntegrationConnectionSetup
-            v-if="connectionStatus(stateFor(block.id).result)"
+            v-if="!isCompactConnection(block) && connectionStatus(stateFor(block.id).result)"
             :key="`${integrationId}:${viewId}:${inspectedProjectId}:${locale}:${currentSession()?.cacheKey ?? ''}`"
             :status="connectionStatus(stateFor(block.id).result)!"
             :integration-id="integrationId"
@@ -586,9 +635,7 @@ defineExpose({ refresh })
             @updated="applyEntityUpdate(block.id, $event)"
           />
 
-          <p v-else-if="stateFor(block.id).loading" class="integration-loading">
-            <Icon name="loading" /> {{ t('loading') }}
-          </p>
+          <LoadingState v-else-if="stateFor(block.id).loading" class="integration-loading" :label="t('loading')" variant="section" />
 
           <footer v-if="entityPage(stateFor(block.id).result) && ['entity-list', 'entity-search'].includes(block.type)" class="integration-page-progress" :data-testid="`integration-pagination-${block.id}`">
             <div role="status" aria-live="polite">
@@ -631,6 +678,17 @@ defineExpose({ refresh })
 .integration-scope :deep([data-slot='select-trigger']) { width: auto; max-width: min(280px, calc(100% - 72px)); }
 .integration-blocks { display: grid; gap: var(--space-3); }
 .integration-block { min-width: 0; overflow: hidden; border: 1px solid var(--integration-card-border); border-radius: var(--integration-card-radius); background: var(--integration-card-background); }
+.integration-block-compact { background: var(--surface-subtle); }
+.integration-connection-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; padding: var(--space-2) var(--integration-row-padding-inline); }
+.integration-connection-bar-main { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.integration-connection-bar .integration-connection-mark { width: 22px; height: 22px; color: var(--integration-status-connected); background: color-mix(in srgb, var(--integration-status-connected) var(--integration-status-tint), var(--surface)); }
+.integration-connection-bar .integration-connection-mark .app-icon { width: 13px; height: 13px; }
+.integration-connection-bar-status { color: var(--text); font-size: var(--font-size-body); font-weight: 600; }
+.integration-connection-bar-link { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-size: var(--font-size-caption); font-weight: 500; text-decoration: none; }
+.integration-connection-bar-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.integration-connection-bar-link .app-icon { width: 12px; height: 12px; }
+.integration-connection-bar-session { color: var(--muted); font-size: var(--font-size-caption); }
+.integration-block-refresh { flex-shrink: 0; }
 .integration-block-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--integration-row-padding-block) var(--integration-row-padding-inline); border-bottom: 1px solid var(--integration-card-border); background: var(--surface-subtle); }
 .integration-block-heading > div { min-width: 0; }
 .integration-block-heading > button { flex-shrink: 0; white-space: nowrap; }
@@ -658,10 +716,7 @@ defineExpose({ refresh })
 .integration-connection-title strong { color: var(--text); font-size: var(--font-size-emphasis); font-weight: 600; }
 .integration-connection p { margin: 0; color: var(--muted); font-size: var(--font-size-body); line-height: var(--line-height-body); }
 .integration-error { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--integration-row-gap) var(--integration-row-padding-inline) var(--space-4); padding: var(--space-2) var(--integration-row-padding-inline); border: 1px solid color-mix(in srgb, var(--integration-status-attention) 32%, var(--border)); border-radius: var(--integration-card-radius); background: var(--danger-soft); color: var(--integration-status-attention); font-size: var(--font-size-body); }
-.integration-loading, .integration-empty-copy { margin: 0; padding: var(--integration-row-padding-block) var(--integration-row-padding-inline); color: var(--muted); font-size: var(--font-size-body); }
-.integration-loading { display: flex; align-items: center; gap: var(--space-2); }
-.integration-loading .app-icon { width: 15px; height: 15px; }
-.integration-empty-copy { padding: var(--space-6) var(--integration-row-padding-inline); font-size: var(--font-size-emphasis); text-align: center; }
+.integration-empty-copy { margin: 0; padding: var(--space-6) var(--integration-row-padding-inline); color: var(--muted); font-size: var(--font-size-emphasis); text-align: center; }
 .integration-diagnostics { display: flex; gap: var(--space-3); margin-bottom: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--integration-status-attention) 35%, var(--border)); border-radius: var(--integration-card-radius); color: var(--integration-status-attention); background: color-mix(in srgb, var(--integration-status-attention) 6%, var(--surface)); }
 .integration-diagnostics .app-icon { flex: none; width: 18px; height: 18px; }
 .integration-diagnostics p { margin: 3px 0 0; font-size: var(--font-size-body); }

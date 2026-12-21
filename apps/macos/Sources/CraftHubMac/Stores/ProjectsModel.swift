@@ -26,7 +26,19 @@ final class ProjectsModel {
   }
   var selected: PaletteProject? { projects.first { $0.id == selectedID } }
 
-  func connect(_ client: RuntimeAPIClient?) {
+  func connect(_ client: RuntimeAPIClient?, preserveCached: Bool = false) {
+    if preserveCached, let client, !projects.isEmpty {
+      generation = UUID()
+      loadTask?.cancel()
+      loadTask = nil
+      self.client = client
+      loading = false
+      adding = false
+      error = nil
+      revision += 1
+      loadedRevision = -1
+      return
+    }
     generation = UUID()
     loadTask?.cancel()
     loadTask = nil

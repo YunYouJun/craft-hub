@@ -8,6 +8,15 @@ struct WorkSourceControl: NSViewRepresentable {
     let title: String
     let count: Int
     let image: NSImage?
+    let disconnected: Bool
+
+    init(key: String, title: String, count: Int, image: NSImage?, disconnected: Bool = false) {
+      self.key = key
+      self.title = title
+      self.count = count
+      self.image = image
+      self.disconnected = disconnected
+    }
   }
 
   let items: [WorkSourceControl.Item]
@@ -39,8 +48,16 @@ struct WorkSourceControl: NSViewRepresentable {
   private var segmented: Bool?
   var onSelection: ((String) -> Void)?
 
+  // AppKit measures every segment on demand. Reuse that result across SwiftUI layout proposals.
+  private var measuredStripSize: NSSize?
+  private var stripSize: NSSize {
+    if let measuredStripSize { return measuredStripSize }
+    let size = strip.intrinsicContentSize
+    measuredStripSize = size
+    return size
+  }
+
   override var intrinsicContentSize: NSSize {
-    let stripSize = strip.intrinsicContentSize
     if segmented == false, let popup { return popup.intrinsicContentSize }
     return NSSize(width: stripSize.width, height: max(stripSize.height, popup?.intrinsicContentSize.height ?? 0))
   }
@@ -61,16 +78,23 @@ struct WorkSourceControl: NSViewRepresentable {
       self.items.count != items.count
       || zip(self.items, items).contains {
         $0.key != $1.key || $0.title != $1.title || $0.count != $1.count || $0.image !== $1.image
+          || $0.disconnected != $1.disconnected
       }
     let presentationChanged = self.segmented != segmented
     let selectionChanged = selectedKey != selection
     let titleChanged = self.title != title
+    guard metadataChanged || presentationChanged || selectionChanged || titleChanged else { return }
     self.items = items
     selectedKey = selection
     self.title = title
     self.segmented = segmented
     if accessibilityLabel() != title { setAccessibilityLabel(title) }
-    strip.update(items: items, selection: selection, title: title)
+    if metadataChanged || titleChanged {
+      measuredStripSize = nil
+      strip.update(items: items, selection: selection, title: title)
+    } else {
+      strip.select(key: selection)
+    }
     if let popup {
       if metadataChanged { updatePopupItems(popup) }
       if titleChanged, popup.accessibilityLabel() != title { popup.setAccessibilityLabel(title) }
@@ -85,7 +109,6 @@ struct WorkSourceControl: NSViewRepresentable {
   }
 
   func fittingSize(availableWidth: CGFloat?) -> NSSize {
-    let stripSize = strip.intrinsicContentSize
     if segmented == true { return stripSize }
     let width = availableWidth.map { $0.isFinite ? max(0, $0) : stripSize.width } ?? stripSize.width
     let compact = segmented == false || width < stripSize.width
@@ -101,7 +124,7 @@ struct WorkSourceControl: NSViewRepresentable {
   override func layout() {
     super.layout()
     guard bounds.width > 0 && bounds.height > 0 else { return }
-    let compact = segmented == false || (segmented == nil && bounds.width < strip.intrinsicContentSize.width)
+    let compact = segmented == false || (segmented == nil && bounds.width < stripSize.width)
     let representationChanged = showsPopup != compact
     let oldControl: NSView
     if showsPopup, let popup { oldControl = popup } else { oldControl = strip }
@@ -124,8 +147,8 @@ struct WorkSourceControl: NSViewRepresentable {
       }
       control = strip
     }
-    let height = min(bounds.height, control.intrinsicContentSize.height)
-    let width = min(bounds.width, compact ? bounds.width : strip.intrinsicContentSize.width)
+    let height = min(bounds.height, compact ? control.intrinsicContentSize.height : stripSize.height)
+    let width = min(bounds.width, compact ? bounds.width : stripSize.width)
     let frame = NSRect(x: bounds.minX, y: bounds.midY - height / 2, width: width, height: height)
     if control.frame != frame { control.frame = frame }
     if focused, oldControl !== control { window?.makeFirstResponder(control) }
@@ -175,13 +198,13 @@ struct WorkSourceControl: NSViewRepresentable {
 
   private func choose(_ key: String) {
     guard items.contains(where: { $0.key == key }) else { return }
-    let selectionChanged = selectedKey != key
+    guard selectedKey != key else { return }
     selectedKey = key
-    if segmented == false, selectionChanged {
+    if segmented == false {
       invalidateIntrinsicContentSize()
       needsLayout = true
     }
-    if strip.selectedKey != key { strip.update(items: items, selection: key, title: title) }
+    strip.select(key: key)
     if let popup { synchronizePopupSelection(popup) }
     onSelection?(key)
   }

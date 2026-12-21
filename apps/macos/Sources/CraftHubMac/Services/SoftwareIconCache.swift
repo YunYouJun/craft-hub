@@ -45,6 +45,11 @@ import Foundation
     memory.totalCostLimit = 32 * 1024 * 1024
   }
 
+  func cachedImage(for url: URL) -> NSImage? {
+    guard let entry = memory.object(forKey: url as NSURL), fresh(entry.record) else { return nil }
+    return entry.image
+  }
+
   func image(for url: URL) async -> NSImage? {
     guard !SoftwareArtwork(website: "", iconURL: url.absoluteString).sources.isEmpty else { return nil }
     if let entry = memory.object(forKey: url as NSURL), fresh(entry.record) { return entry.image }

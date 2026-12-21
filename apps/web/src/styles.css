@@ -442,8 +442,6 @@ kbd { white-space: nowrap; flex-shrink: 0; border: 1px solid var(--border-strong
 .trust-scope-note strong { display: inline; }
 .trust-run-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .git-integration-dialog { width: min(620px, calc(100vw - 40px)); max-height: min(760px, calc(100vh - 40px)); overflow-y: auto; }
-.git-integration-loading { display: flex; align-items: center; gap: 9px; margin: 22px 0; color: var(--muted); font-size: var(--font-size-body); }
-.git-integration-loading .app-icon { width: 18px; height: 18px; }
 .git-integration-summary { display: grid; overflow: hidden; margin: 18px 0 14px; border: 1px solid var(--border); border-radius: 9px; }
 .git-integration-summary > div { display: grid; min-height: 38px; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 11px; }
 .git-integration-summary > div + div { border-top: 1px solid var(--border); }

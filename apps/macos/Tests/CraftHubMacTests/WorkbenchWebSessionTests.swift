@@ -145,3 +145,29 @@ import WebKit
   model.routeChanged("/overview")
   #expect(model.selection == .software && model.presentsNativeContent)
 }
+
+@MainActor @Test func nativeHostBootstrapScriptPublishesDirectPrimaryRoutes() {
+  let script = WorkbenchWebSession.nativeHostBootstrapScript()
+  #expect(script.contains("window.__craftHubNativeHost = 'macos'"))
+  #expect(script.contains("window.__craftHubNativePrimaryPaths = ["))
+  for path in Destination.nativeDirectWebPaths {
+    #expect(script.contains(path.replacingOccurrences(of: "/", with: "\\/")) || script.contains(path))
+  }
+  #expect(Destination.nativeDirectWebPaths.contains(Destination.tasks.path))
+  #expect(Destination.nativeDirectWebPaths.contains(Destination.board.path))
+  #expect(Destination.nativeDirectWebPaths.contains(Destination.activity.path))
+  #expect(!Destination.nativeDirectWebPaths.contains(Destination.workbenches.path))
+  #expect(!Destination.nativeDirectWebPaths.contains(Destination.environment.path))
+}
+
+@MainActor @Test func nativeLoadingViewRendersPageAndSectionVariants() {
+  let page = NSHostingView(rootView: NativeLoadingView(title: "Loading page…", message: "Please wait", style: .page))
+  page.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+  page.layoutSubtreeIfNeeded()
+  #expect(page.fittingSize.width > 0 && page.fittingSize.height > 0)
+
+  let section = NSHostingView(rootView: NativeLoadingView(title: "Loading section…", style: .section))
+  section.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+  section.layoutSubtreeIfNeeded()
+  #expect(section.fittingSize.width > 0 && section.fittingSize.height > 0)
+}

@@ -1,5 +1,51 @@
 import SwiftUI
 
+/// Centered progress feedback shared by native pages, panels, and sheets so loading states align consistently.
+struct NativeLoadingView: View {
+  enum Style {
+    case page
+    case section
+  }
+
+  let title: String
+  var message: String? = nil
+  var style: Style = .page
+  var delayed = false
+
+  var body: some View {
+    if delayed {
+      DelayedLoadingFeedback(active: true, label: title) {
+        indicator
+      }
+      .frame(maxWidth: .infinity, maxHeight: style == .page ? .infinity : nil, alignment: .center)
+    } else {
+      indicator
+    }
+  }
+
+  private var indicator: some View {
+    VStack(alignment: .center, spacing: style == .page ? 12 : 8) {
+      ProgressView()
+        .controlSize(style == .page ? .regular : .small)
+      Text(title)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+      if let message {
+        Text(message)
+          .font(.caption)
+          .foregroundStyle(.tertiary)
+          .multilineTextAlignment(.center)
+          .textSelection(.enabled)
+      }
+    }
+    .padding(.horizontal, NativePageLayout.horizontalInset)
+    .padding(.vertical, style == .page ? 32 : 24)
+    .frame(maxWidth: .infinity, maxHeight: style == .page ? .infinity : nil, alignment: .center)
+    .accessibilityElement(children: .combine)
+  }
+}
+
 /// A single cancellable delay avoids flashing feedback for fast reads. No repeating timer or shimmer is used.
 struct DelayedLoadingFeedback<Content: View>: View {
   let active: Bool

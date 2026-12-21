@@ -9,8 +9,8 @@ import { z } from 'zod'
 import { createDefaultPersonalWorkbenchHome, personalWorkbenchHomeSchema } from './personal-workbench'
 import { craftHubVersion } from './version'
 
-export { createDefaultPersonalWorkbenchHome, defaultPersonalWorkbenchTools, isRaycastCommandUrl, personalWorkbenchHomeSchema, personalWorkbenchToolSchema } from './personal-workbench'
-export type { PersonalWorkbenchHome, PersonalWorkbenchTool, PersonalWorkbenchToolLaunch, WorkbenchToolOpenResult } from './personal-workbench'
+export { createDefaultPersonalWorkbenchHome, defaultPersonalWorkbenchTools, isRaycastCommandUrl, matchesWorkbenchDomainView, normalizeDomainPath, personalWorkbenchHomeSchema, personalWorkbenchToolSchema, resolveIntegrationDomain, resolvePathDomain, resolveProjectDomain, toolMatchesWorkbenchDomainView, workbenchDomainPathRuleSchema, workbenchDomainSchema, workbenchDomainsConfigSchema, workbenchDomainViewSchema } from './personal-workbench'
+export type { ClassifiedWorkbenchDomain, PersonalWorkbenchHome, PersonalWorkbenchTool, PersonalWorkbenchToolLaunch, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView, WorkbenchToolApplication, WorkbenchToolOpenResult } from './personal-workbench'
 
 /** File name used for editable global settings. */
 export const settingsFileName = 'settings.json'

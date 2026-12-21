@@ -42,7 +42,7 @@ struct ProjectCommandView: View {
         }.padding(.horizontal, NativePageLayout.horizontalInset).padding(.vertical).background(.orange.opacity(0.1))
       }
       if model.loading && model.command == nil {
-        ProgressView(text.copy("正在读取命令", "Reading Command")).frame(maxWidth: .infinity, maxHeight: .infinity)
+        NativeLoadingView(title: text.copy("正在读取命令…", "Reading Command…"))
       } else if let command = model.command {
         VSplitView {
           ScrollView {

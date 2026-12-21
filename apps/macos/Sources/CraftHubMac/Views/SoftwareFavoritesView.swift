@@ -64,7 +64,9 @@ struct SoftwareFavoritesView: View {
         Text(text.copy("正在显示上次读取的工具，请重新读取后编辑。", "Showing previously loaded tools. Reload before editing."))
           .font(.caption).foregroundStyle(.secondary).padding(.horizontal, NativePageLayout.horizontalInset)
       }
-      if model.snapshot == nil {
+      if model.snapshot == nil && model.loading {
+        NativeLoadingView(title: text.copy("正在读取常用工具…", "Loading favorite tools…"))
+      } else if model.snapshot == nil {
         ContentUnavailableView(
           text.copy("尚未读取常用工具", "Favorites Not Loaded"), systemImage: "star",
           description: Text(text.copy("重新读取以查看已保存的网站和应用。", "Reload to view your saved websites and apps."))

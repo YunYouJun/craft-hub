@@ -107,7 +107,7 @@ public struct IntegrationPresentation: Decodable, Sendable {
     }
     public struct User: Decodable, Sendable { public let id: String }
   }
-  public struct Entity: Decodable, Identifiable, Sendable, Equatable {
+  public struct Entity: Codable, Identifiable, Sendable, Equatable {
     public let key: String
     public let id: String
     public let title: String
@@ -124,11 +124,11 @@ public struct IntegrationPresentation: Decodable, Sendable {
     public let metadata: [String: IntegrationValue]?
     public let details: [Detail]?
     public let configurationToggle: ConfigurationToggle?
-    public struct Detail: Decodable, Sendable, Equatable {
+    public struct Detail: Codable, Sendable, Equatable {
       public let label: String
       public let value: String
     }
-    public struct ConfigurationToggle: Decodable, Sendable, Equatable {
+    public struct ConfigurationToggle: Codable, Sendable, Equatable {
       public let enabled: Bool
       public let inherited: Bool
       public let revision: String

@@ -75,20 +75,21 @@ struct PluginsView: View {
         .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8).nativePageContent()
       }
       if model.loading && model.snapshot == nil && model.tab != .hosts {
-        ProgressView(text.copy("正在读取插件目录…", "Loading plugins…")).padding()
+        NativeLoadingView(title: text.copy("正在读取插件目录…", "Loading plugins…"))
+      } else {
+        switch model.tab {
+        case .discover: catalogList
+        case .installed: installedList
+        case .sources: PluginSourcesView(model: model)
+        case .hosts:
+          PluginHostsView(
+            model: model.hostComponents,
+            restart: {
+              do { try await restart() } catch { restartError = error.localizedDescription }
+            })
+        }
+        if model.tab == .discover || model.tab == .installed { listFooter }
       }
-      switch model.tab {
-      case .discover: catalogList
-      case .installed: installedList
-      case .sources: PluginSourcesView(model: model)
-      case .hosts:
-        PluginHostsView(
-          model: model.hostComponents,
-          restart: {
-            do { try await restart() } catch { restartError = error.localizedDescription }
-          })
-      }
-      if model.tab == .discover || model.tab == .installed { listFooter }
     }
     .task { await model.load() }
     .onDisappear { model.cancelChange() }
@@ -357,9 +358,9 @@ struct PluginsView: View {
       }
       if let error = model.updatesError { NativeErrorView(message: error) }
       if model.updatesLoading {
-        ProgressView(text.copy("正在检查更新…", "Checking for Updates…"))
+        NativeLoadingView(title: text.copy("正在检查更新…", "Checking for Updates…"), style: .section)
       } else if model.busy {
-        ProgressView(text.copy("正在应用更新…", "Applying Updates…"))
+        NativeLoadingView(title: text.copy("正在应用更新…", "Applying Updates…"), style: .section)
       } else if model.updatesStale {
         Label(
           text.copy("插件或来源已变化，请重新检查。", "Plugins or sources changed. Check again before updating."),

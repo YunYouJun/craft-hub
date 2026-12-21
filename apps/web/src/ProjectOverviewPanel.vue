@@ -3,6 +3,7 @@ import type { Capability, CommandCapability, CommandCategory, CommandPackage, Co
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Button as UiButton } from './components/ui/button'
+import { LoadingState } from './components/ui/loading'
 import { Icon } from './icons'
 import { useI18n } from './i18n'
 import MarkdownPreview from './MarkdownPreview.vue'
@@ -115,7 +116,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="project-overview-panel" data-testid="project-overview-panel">
-    <div v-if="store.projectOverviewLoading" class="overview-state"><Icon name="loading" /> {{ t('loadingProjectOverview') }}</div>
+    <LoadingState v-if="store.projectOverviewLoading" class="overview-state" :label="t('loadingProjectOverview')" variant="section" />
     <div v-else-if="store.projectOverviewError" class="overview-state error-message" role="alert">{{ store.projectOverviewError }}</div>
     <template v-else-if="activePackage && store.selectedProject">
       <header class="overview-heading">

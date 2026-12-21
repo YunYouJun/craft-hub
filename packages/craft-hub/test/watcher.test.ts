@@ -76,4 +76,48 @@ describe('project watcher', () => {
     expect(isRelevantProjectPath('widget.config.ts', ['widget.config.ts'])).toBe(true)
     expect(isRelevantProjectPath('apps/web/widget.config.ts', ['apps/*/widget.config.*'])).toBe(true)
   })
+
+  it('enforces the configured watch depth bound on recursive backends', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'craft-hub-watcher-depth-'))
+    await mkdir(join(root, 'a', 'b', 'c', 'd', 'e'), { recursive: true })
+    const project: ProjectRecord = {
+      id: 'depth-project',
+      name: 'Depth Project',
+      path: root,
+      trust: 'untrusted',
+      addedAt: new Date().toISOString(),
+    }
+    const events: ProjectChangeEvent[] = []
+    const watcher = new ProjectWatcher(event => events.push(event), 80)
+
+    try {
+      await watcher.watch(project)
+      await writeFile(join(root, 'a', 'b', 'c', 'd', 'e', 'package.json'), JSON.stringify({ scripts: { deep: 'echo deep' } }))
+      await new Promise(resolve => setTimeout(resolve, 250))
+      expect(events).toHaveLength(0)
+
+      const depthFourEvent = nextEvent(events, 0)
+      await writeFile(join(root, 'a', 'b', 'c', 'd', 'package.json'), JSON.stringify({ scripts: { ok: 'echo ok' } }))
+      await expect(depthFourEvent).resolves.toEqual({ projectId: 'depth-project', scopes: ['capabilities'] })
+    }
+    finally {
+      await watcher.close()
+    }
+  })
+
+  it('resolves close cleanly when called concurrently with watch', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'craft-hub-watcher-close-'))
+    await writeFile(join(root, 'package.json'), '{}')
+    const project: ProjectRecord = {
+      id: 'concurrent-close',
+      name: 'Concurrent Close',
+      path: root,
+      trust: 'untrusted',
+      addedAt: new Date().toISOString(),
+    }
+    const watcher = new ProjectWatcher(() => {})
+    const watching = watcher.watch(project)
+    await watcher.close()
+    await expect(watching).resolves.toBeUndefined()
+  })
 })

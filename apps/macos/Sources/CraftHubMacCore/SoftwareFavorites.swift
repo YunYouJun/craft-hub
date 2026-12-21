@@ -18,6 +18,7 @@ public struct SoftwareFavoritesSnapshot: Decodable, Sendable {
     public var macosIconUrl: String?
     public var iconStyle: String?
     public var iconScale: Double?
+    public var domain: String?
     public var launch: Launch?
     public init(id: String = UUID().uuidString, title: String = "", group: String = "", url: String = "") {
       self.id = id

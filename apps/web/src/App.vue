@@ -3,6 +3,7 @@ import { lazyComponent } from './lazy-components'
 
 // Home, project and shell chrome stay in the startup bundle; other views and dialogs load on demand and prefetch
 // while idle so first navigation still feels immediate. Module scope keeps one wrapper per view for the app's life.
+const AgentActivityWorkbench = lazyComponent(() => import('./AgentActivityWorkbench.vue'))
 const MarketplaceDialog = lazyComponent(() => import('./MarketplaceDialog.vue'))
 const ConfigurationSubscriptions = lazyComponent(() => import('./ConfigurationSubscriptions.vue'))
 const DocumentSpacesWorkbench = lazyComponent(() => import('./DocumentSpacesWorkbench.vue'))
@@ -38,6 +39,7 @@ import { subscribeToProjectChanges } from './api'
 import CapabilityList from './CapabilityList.vue'
 import { celebration } from './celebration'
 import { Button as UiButton } from './components/ui/button'
+import { LoadingState } from './components/ui/loading'
 import DetailPanel from './DetailPanel.vue'
 import Icon from './NavigationIcon.vue'
 import { useI18n } from './i18n'
@@ -57,7 +59,7 @@ import WorkbenchSplitter from './WorkbenchSplitter.vue'
 import WorkspaceProjectList from './WorkspaceProjectList.vue'
 import { useWorkbenchStore } from './store'
 import { prefetchLazyComponents, useOpenedOnce } from './lazy-components'
-import { nativeCommandEvent, nativeSelectionEvent, nativeWorkbenchReady, reportNativeRoute, requestNativePanel } from './native-host'
+import { isNativeHost, nativeCommandEvent, nativePrimaryPaths, nativeSelectionEvent, nativeWorkbenchReady, reportNativeRoute, requestNativePanel } from './native-host'
 
 const quickCaptureOpen = ref(false)
 let stopQuickCapture: (() => void) | undefined
@@ -178,6 +180,7 @@ const marketplaceOpen = computed(() => route.name === 'marketplace' || route.nam
 const subscriptionsOpen = computed(() => String(route.name).startsWith('subscriptions'))
 const navigationOpen = computed(() => route.name === 'navigation')
 const overviewOpen = computed(() => route.name === 'overview')
+const activityOpen = computed(() => route.name === 'activity')
 const diagnosticsOpen = computed(() => route.name === 'diagnostics')
 const setupProfileOpen = computed(() => route.name === 'setup-profile')
 const environmentSourcesOpen = computed(() => route.name === 'environment-sources')
@@ -194,6 +197,9 @@ watch(spacesOpen, (open) => {
     spacesFocusMode.value = false
 })
 const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
+const nativeHostActive = computed(() => isNativeHost())
+const nativeDirectPaths = computed(() => new Set(nativePrimaryPaths()))
+const currentRouteDirectNative = computed(() => nativeHostActive.value && nativeDirectPaths.value.has(route.path))
 const currentIntegrationView = computed(() => store.integrationViews.find(view => view.integrationId === route.params.integrationId && view.id === route.params.viewId))
 const activeSection = computed(() => classifyWorkbenchSection(route.name, currentIntegrationView.value))
 watch([() => route.path, activeSection], ([path, section]) => reportNativeRoute(path, section), { immediate: true, flush: 'post' })
@@ -211,6 +217,16 @@ function integrationPath(integrationId: string, viewId: string): string {
   return `/integrations/${encodeURIComponent(integrationId)}/${encodeURIComponent(viewId)}`
 }
 const sectionGroups = computed<WorkbenchNavigationGroup[]>(() => {
+  if (currentRouteDirectNative.value)
+    return []
+  if (activeSection.value === 'home' && activityOpen.value) {
+    if (nativeHostActive.value)
+      return []
+    return [{ entries: [
+      { key: 'overview', title: copy('首页', 'Home'), icon: 'builtin:hub', to: '/overview' },
+      { key: 'activity', title: copy('任务进度', 'Activity'), icon: 'builtin:terminal', to: '/activity' },
+    ] }]
+  }
   if (activeSection.value === 'projects') {
     return [{ entries: [
       { key: 'projects', title: copy('项目与工作区', 'Projects and workspaces'), icon: 'builtin:folder', to: '/' },
@@ -237,25 +253,37 @@ const sectionGroups = computed<WorkbenchNavigationGroup[]>(() => {
     ].filter(group => group.entries.length)
   }
   if (activeSection.value === 'workbenches') {
+    const installedWorkbenches = nativeHostActive.value
+      ? []
+      : store.pluginWorkbenches.map(workbench => ({
+          key: `${workbench.pluginId}:${workbench.id}`,
+          title: workbench.title,
+          icon: workbench.icon,
+          to: `/workbenches/${encodeURIComponent(workbench.pluginId)}/${encodeURIComponent(workbench.id)}`,
+        }))
+    const standaloneIntegrations = store.standaloneIntegrationViews
+      .filter(view => !isEnvironmentView(view))
+      .filter(view => !nativeHostActive.value || !nativeDirectPaths.value.has(integrationPath(view.integrationId, view.id)))
+      .map(view => ({
+        key: `${view.integrationId}:${view.id}`,
+        title: view.title,
+        icon: view.icon,
+        to: integrationPath(view.integrationId, view.id),
+      }))
     return [
       { entries: [{ key: 'workbenches', title: copy('全部工作台', 'All workbenches'), icon: 'builtin:hub', to: '/workbenches' }] },
-      { title: copy('已安装工作台', 'Installed workbenches'), entries: store.pluginWorkbenches.map(workbench => ({
-        key: `${workbench.pluginId}:${workbench.id}`, title: workbench.title, icon: workbench.icon,
-        to: `/workbenches/${encodeURIComponent(workbench.pluginId)}/${encodeURIComponent(workbench.id)}`,
-      })) },
-      { title: copy('独立集成', 'Standalone integrations'), entries: store.standaloneIntegrationViews.filter(view => !isEnvironmentView(view)).map(view => ({
-        key: `${view.integrationId}:${view.id}`, title: view.title, icon: view.icon, to: integrationPath(view.integrationId, view.id),
-      })) },
+      { title: copy('已安装工作台', 'Installed workbenches'), entries: installedWorkbenches },
+      { title: copy('独立集成', 'Standalone integrations'), entries: standaloneIntegrations },
     ].filter(group => group.entries.length)
   }
   return []
 })
 const pageBreadcrumbs = computed(() => {
   const pluginWorkbench = store.pluginWorkbenches.find(workbench => workbench.pluginId === route.params.pluginId && workbench.id === route.params.workbenchId)
-  const label = overviewOpen.value ? copy('首页', 'Home') : spacesOpen.value ? copy('文档空间', 'Document Spaces') : marketplaceOpen.value ? copy('插件管理', 'Plugins') : navigationOpen.value ? copy('网站导航', 'Website navigation') : softwareOpen.value ? copy('软件中心', 'Software center') : toolsOpen.value ? copy('常用工具', 'Favorite tools') : workbenchesOpen.value ? copy('全部工作台', 'All workbenches') : setupProfileOpen.value ? copy('我的环境方案', 'My environment profile') : environmentSourcesOpen.value ? copy('配置源连接', 'Source connections') : environmentOpen.value ? copy('本机检测', 'Machine checks') : diagnosticsOpen.value ? t('diagnostics') : integrationOpen.value ? (currentIntegrationView.value?.title ?? copy('集成', 'Integration')) : (pluginWorkbench?.title ?? copy('插件工作台', 'Plugin workbench'))
+  const label = overviewOpen.value ? copy('首页', 'Home') : activityOpen.value ? copy('任务进度', 'Activity') : spacesOpen.value ? copy('文档空间', 'Document Spaces') : marketplaceOpen.value ? copy('插件管理', 'Plugins') : navigationOpen.value ? copy('网站导航', 'Website navigation') : softwareOpen.value ? copy('软件中心', 'Software center') : toolsOpen.value ? copy('常用工具', 'Favorite tools') : workbenchesOpen.value ? copy('全部工作台', 'All workbenches') : setupProfileOpen.value ? copy('我的环境方案', 'My environment profile') : environmentSourcesOpen.value ? copy('配置源连接', 'Source connections') : environmentOpen.value ? copy('本机检测', 'Machine checks') : diagnosticsOpen.value ? t('diagnostics') : integrationOpen.value ? (currentIntegrationView.value?.title ?? copy('集成', 'Integration')) : (pluginWorkbench?.title ?? copy('插件工作台', 'Plugin workbench'))
   return [
     { label: store.applicationName, to: '/overview' },
-    ...(activeSection.value && activeSection.value !== 'home' ? [{ label: sectionTitle.value, to: sectionPath.value }] : []),
+    ...(activeSection.value && activeSection.value !== 'home' && !currentRouteDirectNative.value ? [{ label: sectionTitle.value, to: sectionPath.value }] : []),
     { label, to: marketplaceOpen.value ? '/marketplace' : undefined },
     ...(route.name === 'plugin-detail' ? [{ label: String(route.params.packageName) }] : []),
   ]
@@ -314,8 +342,13 @@ async function openMarketplace(): Promise<void> {
 }
 
 async function openWorkbench(): Promise<void> {
-  if (overviewOpen.value || spacesOpen.value || subscriptionsOpen.value || marketplaceOpen.value || navigationOpen.value || toolsOpen.value || workbenchesOpen.value || softwareOpen.value || environmentOpen.value || diagnosticsOpen.value || integrationOpen.value || pluginWorkbenchOpen.value)
+  if (overviewOpen.value || activityOpen.value || spacesOpen.value || subscriptionsOpen.value || marketplaceOpen.value || navigationOpen.value || toolsOpen.value || workbenchesOpen.value || softwareOpen.value || environmentOpen.value || diagnosticsOpen.value || integrationOpen.value || pluginWorkbenchOpen.value)
     await router.push({ name: 'workbench' })
+}
+
+async function openActivity(): Promise<void> {
+  if (!activityOpen.value)
+    await router.push({ name: 'activity' })
 }
 
 async function openSpaces(): Promise<void> {
@@ -790,11 +823,11 @@ onBeforeUnmount(() => {
         <button type="button" @click="retryProjects">{{ t('retry') }}</button>
       </div>
     </section>
-    <section v-if="overviewOpen || spacesOpen || subscriptionsOpen || navigationOpen || toolsOpen || workbenchesOpen || marketplaceOpen || integrationOpen || pluginWorkbenchOpen || softwareOpen || environmentOpen || diagnosticsOpen" class="navigation-view-shell" :class="{ 'spaces-focus-mode': spacesOpen && spacesFocusMode }">
+    <section v-if="overviewOpen || activityOpen || spacesOpen || subscriptionsOpen || navigationOpen || toolsOpen || workbenchesOpen || marketplaceOpen || integrationOpen || pluginWorkbenchOpen || softwareOpen || environmentOpen || diagnosticsOpen" class="navigation-view-shell" :class="{ 'spaces-focus-mode': spacesOpen && spacesFocusMode }">
       <ProjectRail
         v-if="!desktopSidebarHidden && !(spacesOpen && spacesFocusMode)"
         :collapsed="desktopSidebarCollapsed"
-        :active-view="overviewOpen ? 'overview' : spacesOpen ? 'spaces' : subscriptionsOpen ? 'subscriptions' : pluginWorkbenchOpen ? 'plugin-workbench' : integrationOpen ? 'integration' : navigationOpen ? 'navigation' : toolsOpen ? 'tools' : workbenchesOpen ? 'workbenches' : softwareOpen ? 'software' : environmentOpen ? 'environment' : diagnosticsOpen ? 'diagnostics' : 'marketplace'"
+        :active-view="overviewOpen ? 'overview' : activityOpen ? 'activity' : spacesOpen ? 'spaces' : subscriptionsOpen ? 'subscriptions' : pluginWorkbenchOpen ? 'plugin-workbench' : integrationOpen ? 'integration' : navigationOpen ? 'navigation' : toolsOpen ? 'tools' : workbenchesOpen ? 'workbenches' : softwareOpen ? 'software' : environmentOpen ? 'environment' : diagnosticsOpen ? 'diagnostics' : 'marketplace'"
         :active-integration-id="activeIntegrationId"
         :active-integration-view-id="activeIntegrationViewId"
         :active-plugin-workbench-id="activePluginWorkbenchId"
@@ -832,6 +865,7 @@ onBeforeUnmount(() => {
           @capture="showQuickCapture"
           :refresh-key="navigationRevision"
           v-if="overviewOpen"
+          @open-activity="openActivity"
           @open-project="openProject"
           @open-workspace="openWorkspace"
           @open-navigation="openTools"
@@ -840,6 +874,13 @@ onBeforeUnmount(() => {
           @open-settings="openSettings()"
           @open-diagnostics="openDiagnostics"
           @open-marketplace="openMarketplace"
+        />
+        <AgentActivityWorkbench
+          v-else-if="activityOpen"
+          :refresh-key="navigationRevision"
+          @vue:mounted="completePageTrace"
+          @open-project="openProject"
+          @open-integration="openIntegration"
         />
         <ToolsWorkbench v-else-if="toolsOpen" @vue:mounted="completePageTrace" />
         <WorkbenchesOverview v-else-if="workbenchesOpen" @vue:mounted="completePageTrace" />
@@ -899,10 +940,7 @@ onBeforeUnmount(() => {
             <p>{{ store.projectsLoadError }}</p>
             <button type="button" @click="retryProjects">{{ t('retry') }}</button>
           </section>
-          <section v-else-if="store.projectsLoadState !== 'ready' && store.projectsLoadState !== 'error' && !store.selectedProject && !store.selectedWorkspace" class="project-load-state" aria-live="polite">
-            <Icon name="loading" />
-            <p>{{ t('loading') }}</p>
-          </section>
+          <LoadingState v-else-if="store.projectsLoadState !== 'ready' && store.projectsLoadState !== 'error' && !store.selectedProject && !store.selectedWorkspace" class="project-load-state" :label="t('loading')" variant="page" />
           <WelcomePanel
             v-else-if="onboardingOpen || !store.projects.length"
             :replaying="Boolean(store.projects.length)"

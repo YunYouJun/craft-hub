@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IntegrationEntity, PaseoDispatchResult, PaseoStatus, ProjectRecord, WorkItemProjectSnapshot, WorkItemProjectTarget } from 'craft-hub'
+import type { AgentLaunchTarget, IntegrationEntity, PaseoDispatchResult, PaseoStatus, ProjectRecord, WorkItemProjectSnapshot, WorkItemProjectTarget } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
 import { workItemContainerKey, workItemSourceKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
@@ -42,6 +42,16 @@ const dispatching = ref(false)
 const dispatchError = ref('')
 const dispatchResult = ref<PaseoDispatchResult>()
 const defaultProfileValue = '__craft_hub_default_profile__'
+const localLaunching = ref(false)
+const quickAdeTargets: ReadonlyArray<{ id: AgentLaunchTarget, label: string }> = [
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'paseo', label: 'Paseo' },
+  { id: 'orca', label: 'Orca' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'vscode', label: 'VS Code' },
+]
+const canQuickLaunchLocal = computed(() => store.hostEnvironment.kind === 'local')
 let generation = 0
 const projects = computed(() => props.projects ?? store.projects)
 const projectOptions = computed(() => [
@@ -211,6 +221,64 @@ async function loadPaseoStatus(): Promise<void> {
   }
 }
 
+function currentWorkItemRef(): { title: string, url?: string, sourceKey?: string, integrationId?: string, viewId?: string } | undefined {
+  if (!props.work)
+    return undefined
+  let url: string | undefined
+  if (props.work.item.url) {
+    try {
+      const parsed = new URL(props.work.item.url)
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password)
+        url = parsed.href
+    }
+    catch {}
+  }
+  return {
+    title: props.work.item.title,
+    ...(url ? { url } : {}),
+    ...(sourceRef.value ? { sourceKey: workItemSourceKey(sourceRef.value) } : {}),
+    integrationId: props.work.source.integrationId,
+    viewId: props.work.source.viewId,
+  }
+}
+
+async function quickLaunchAde(target: AgentLaunchTarget): Promise<void> {
+  if (localLaunching.value)
+    return
+  const current = generation
+  localLaunching.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const projectTarget = project.value && ['codex', 'cursor', 'vscode', 'ghostty'].includes(target) ? project.value.id : undefined
+    const result = await api.openAgentTarget({ target, ...(projectTarget ? { projectId: projectTarget } : {}) })
+    if (generation !== current)
+      return
+    const label = quickAdeTargets.find(item => item.id === target)?.label ?? target
+    notice.value = result.mode === 'project'
+      ? copy(`已请求在 ${label} 中打开所选项目；上下文未自动传入。`, `Requested project in ${label}; context was not transferred.`)
+      : copy(`已请求打开 ${label}；请在目标工具中粘贴上下文。`, `Requested ${label}; paste context in the target tool.`)
+    try {
+      await api.recordHandoffReceipt({
+        target,
+        mode: 'open',
+        ...(project.value ? { projectId: project.value.id, projectName: project.value.name, cwd: project.value.path } : {}),
+        contextTransferred: false,
+        ...(currentWorkItemRef() ? { workItem: currentWorkItemRef() } : {}),
+      })
+    }
+    catch {}
+  }
+  catch {
+    if (generation === current)
+      error.value = copy(`无法打开 ${target}，请确认应用已安装。`, `Could not open ${target}. Confirm the app is installed.`)
+  }
+  finally {
+    if (generation === current)
+      localLaunching.value = false
+  }
+}
+
 async function dispatchToPaseo(): Promise<void> {
   if (!canDispatchToPaseo.value || !project.value)
     return
@@ -219,6 +287,7 @@ async function dispatchToPaseo(): Promise<void> {
   dispatchError.value = ''
   dispatchResult.value = undefined
   try {
+    const workItem = currentWorkItemRef()
     const result = await api.dispatchToPaseo({
       projectId: project.value.id,
       confirmed: true,
@@ -228,6 +297,7 @@ async function dispatchToPaseo(): Promise<void> {
       workspaceMode: paseoWorkspaceMode.value,
       ...(paseoWorkspaceMode.value === 'worktree' && paseoBranchName.value.trim() ? { branchName: paseoBranchName.value.trim() } : {}),
       openInDesktop: true,
+      ...(workItem ? { workItem } : {}),
     })
     if (generation === current)
       dispatchResult.value = result
@@ -351,6 +421,15 @@ onUnmounted(() => { generation++ })
           <template v-if="dispatchResult.agentId"> · {{ dispatchResult.agentId }}</template>
           <template v-if="!dispatchResult.openedInDesktop"> · {{ copy('（请在 Paseo Desktop 中打开）', '(open in Paseo Desktop)') }}</template>
         </p>
+      </section>
+      <section v-if="canQuickLaunchLocal" class="handoff-tool-section" :aria-labelledby="`${formId}-ade`" data-testid="handoff-quick-ade">
+        <h3 :id="`${formId}-ade`">{{ copy('直接拉起本地 ADE', 'Launch local ADE') }}</h3>
+        <p class="home-hint">{{ copy('仅拉起应用或打开已选项目（不会自动传上下文，请先复制）。', 'Opens the app or selected project without transferring context; copy context first.') }}</p>
+        <div class="home-handoff-tools">
+          <UiButton v-for="ade in quickAdeTargets" :key="ade.id" variant="secondary" size="compact" :data-testid="`handoff-launch-${ade.id}`" :disabled="localLaunching" @click="quickLaunchAde(ade.id)">
+            {{ ade.label }}
+          </UiButton>
+        </div>
       </section>
       <section v-if="tools.length" class="handoff-tool-section" :aria-labelledby="`${formId}-tools`">
         <h3 :id="`${formId}-tools`">{{ copy('继续处理', 'Continue in a tool') }}</h3>

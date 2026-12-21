@@ -331,8 +331,36 @@ export interface GhProjectsClient {
   updateItemStatus: (input: { projectId: string, itemId: string, fieldId: string, optionId: string }) => Promise<void>
 }
 
+const PROJECT_BATCH_SIZE = 10
+const CONNECTION_CACHE_MS = 15_000
+const CONNECTION_ERROR_CACHE_MS = 5_000
+const ITEM_CACHE_MS = 5_000
+
+function buildBatchedProjectDetailQuery(count: number): string {
+  const vars = Array.from({ length: count }, (_, index) => `$p${index}: ID!`).join(', ')
+  const fields = Array.from({ length: count }, (_, index) => `
+  p${index}: node(id: $p${index}) {
+    ... on ProjectV2 {
+      ${projectFieldsFragment}
+      items(first: 50) {
+        totalCount
+        pageInfo { hasNextPage }
+        nodes {
+          ${itemFieldsFragment}
+        }
+      }
+    }
+  }`).join('\n')
+  return `query(${vars}) {\n${fields}\n}`
+}
+
 /** Typed wrapper around local `gh api graphql` calls for GitHub Projects v2. */
 export function createGitHubProjectsClient(runGh: GhCommandRunner = defaultGhRunner): GhProjectsClient {
+  let connectionCache: { value: GhConnectionCheck, expiresAt: number } | undefined
+  let inFlightConnection: Promise<GhConnectionCheck> | undefined
+  const itemCache = new Map<string, { value: GhProjectItemDetail, expiresAt: number }>()
+  const inFlightItems = new Map<string, Promise<GhProjectItemDetail>>()
+
   async function graphql<T>(query: string, variables: Record<string, string> = {}): Promise<T> {
     const args = ['api', 'graphql', '-f', `query=${query}`]
     for (const [key, value] of Object.entries(variables))
@@ -355,22 +383,42 @@ export function createGitHubProjectsClient(runGh: GhCommandRunner = defaultGhRun
   }
 
   async function checkConnection(): Promise<GhConnectionCheck> {
-    try {
-      const data = await graphql<{ viewer?: GhViewer | null }>(connectionQuery)
-      if (!data.viewer?.login)
-        return { state: 'unauthenticated' }
-      return { state: 'connected', viewer: { login: data.viewer.login, name: data.viewer.name } }
-    }
-    catch (error) {
-      if (isMissingCli(error))
-        return { state: 'missing-cli' }
-      const message = errorText(error)
-      if (isMissingScopeMessage(message))
-        return { state: 'missing-scope' }
-      if (isUnauthenticatedMessage(message))
-        return { state: 'unauthenticated' }
-      return { state: 'error', message: message.trim() || 'Unable to reach GitHub.' }
-    }
+    if (connectionCache && connectionCache.expiresAt > Date.now())
+      return connectionCache.value
+    if (inFlightConnection)
+      return inFlightConnection
+    inFlightConnection = (async () => {
+      let result: GhConnectionCheck
+      try {
+        const data = await graphql<{ viewer?: GhViewer | null }>(connectionQuery)
+        if (!data.viewer?.login)
+          result = { state: 'unauthenticated' }
+        else
+          result = { state: 'connected', viewer: { login: data.viewer.login, name: data.viewer.name } }
+      }
+      catch (error) {
+        if (isMissingCli(error)) {
+          result = { state: 'missing-cli' }
+        }
+        else {
+          const message = errorText(error)
+          if (isMissingScopeMessage(message))
+            result = { state: 'missing-scope' }
+          else if (isUnauthenticatedMessage(message))
+            result = { state: 'unauthenticated' }
+          else
+            result = { state: 'error', message: message.trim() || 'Unable to reach GitHub.' }
+        }
+      }
+      connectionCache = {
+        value: result,
+        expiresAt: Date.now() + (result.state === 'connected' ? CONNECTION_CACHE_MS : CONNECTION_ERROR_CACHE_MS),
+      }
+      return result
+    })().finally(() => {
+      inFlightConnection = undefined
+    })
+    return inFlightConnection
   }
 
   async function fetchProjectsSnapshot(): Promise<GhProjectsSnapshot> {
@@ -410,48 +458,103 @@ export function createGitHubProjectsClient(runGh: GhCommandRunner = defaultGhRun
     let partial = false
     let failedCount = 0
     let firstError: unknown
-    const projects = await Promise.all(shells.map(async ({ node, ownerType, ownerLogin }): Promise<GhProject> => {
+    const projects: GhProject[] = []
+    const batches: Array<typeof shells> = []
+    for (let start = 0; start < shells.length; start += PROJECT_BATCH_SIZE)
+      batches.push(shells.slice(start, start + PROJECT_BATCH_SIZE))
+
+    const batchResults = await Promise.all(batches.map(async (batch): Promise<GhProject[]> => {
+      const variables: Record<string, string> = {}
+      for (const [index, shell] of batch.entries())
+        variables[`p${index}`] = assertGraphQlId(shell.node.id, 'project ID')
       try {
-        const detail = await graphql<{ node?: RawProjectNode | null }>(projectDetailQuery, {
-          projectId: assertGraphQlId(node.id, 'project ID'),
+        const data = await graphql<Record<string, RawProjectNode | null | undefined>>(
+          buildBatchedProjectDetailQuery(batch.length),
+          variables,
+        )
+        return batch.map(({ node, ownerType, ownerLogin }, index): GhProject => {
+          const resolvedNode = data[`p${index}`]
+          if (!resolvedNode) {
+            failedCount++
+            partial = true
+            return {
+              id: node.id,
+              number: node.number,
+              title: node.title,
+              url: node.url,
+              closed: node.closed,
+              ownerType,
+              ownerLogin,
+              fields: [],
+              items: [],
+              hasNextPage: false,
+            }
+          }
+          const hasNextPage = Boolean(resolvedNode.items?.pageInfo?.hasNextPage)
+          if (hasNextPage)
+            partial = true
+          return {
+            id: resolvedNode.id,
+            number: resolvedNode.number,
+            title: resolvedNode.title,
+            url: resolvedNode.url,
+            closed: resolvedNode.closed,
+            ownerType,
+            ownerLogin,
+            fields: normalizeFields(resolvedNode.fields),
+            items: (resolvedNode.items?.nodes ?? []).filter((item): item is GhProjectItem => Boolean(item?.id && item.content)),
+            hasNextPage,
+          }
         })
-        const resolved = detail.node ?? node
-        const hasNextPage = Boolean(resolved.items?.pageInfo?.hasNextPage)
-        if (hasNextPage)
-          partial = true
-        return {
-          id: resolved.id,
-          number: resolved.number,
-          title: resolved.title,
-          url: resolved.url,
-          closed: resolved.closed,
-          ownerType,
-          ownerLogin,
-          fields: normalizeFields(resolved.fields),
-          items: (resolved.items?.nodes ?? []).filter((item): item is GhProjectItem => Boolean(item?.id && item.content)),
-          hasNextPage,
-        }
       }
       catch (error) {
-        failedCount++
-        firstError ??= error
-        partial = true
-        return {
-          id: node.id,
-          number: node.number,
-          title: node.title,
-          url: node.url,
-          closed: node.closed,
-          ownerType,
-          ownerLogin,
-          fields: [],
-          items: [],
-          hasNextPage: false,
-        }
+        // Fallback to per-project fetches when one inaccessible project breaks the whole batch.
+        return Promise.all(batch.map(async ({ node, ownerType, ownerLogin }): Promise<GhProject> => {
+          try {
+            const detail = await graphql<{ node?: RawProjectNode | null }>(projectDetailQuery, {
+              projectId: assertGraphQlId(node.id, 'project ID'),
+            })
+            const resolved = detail.node ?? node
+            const hasNextPage = Boolean(resolved.items?.pageInfo?.hasNextPage)
+            if (hasNextPage)
+              partial = true
+            return {
+              id: resolved.id,
+              number: resolved.number,
+              title: resolved.title,
+              url: resolved.url,
+              closed: resolved.closed,
+              ownerType,
+              ownerLogin,
+              fields: normalizeFields(resolved.fields),
+              items: (resolved.items?.nodes ?? []).filter((item): item is GhProjectItem => Boolean(item?.id && item.content)),
+              hasNextPage,
+            }
+          }
+          catch (itemError) {
+            failedCount++
+            firstError ??= itemError ?? error
+            partial = true
+            return {
+              id: node.id,
+              number: node.number,
+              title: node.title,
+              url: node.url,
+              closed: node.closed,
+              ownerType,
+              ownerLogin,
+              fields: [],
+              items: [],
+              hasNextPage: false,
+            }
+          }
+        }))
       }
     }))
+    for (const batchProjects of batchResults)
+      projects.push(...batchProjects)
     if (shells.length > 0 && failedCount === shells.length)
-      throw firstError
+      throw firstError ?? new Error('Unable to load GitHub Projects.')
 
     return {
       viewer: { login: discovered.viewer.login, name: discovered.viewer.name },
@@ -462,50 +565,72 @@ export function createGitHubProjectsClient(runGh: GhCommandRunner = defaultGhRun
 
   async function fetchProjectItem(itemId: string): Promise<GhProjectItemDetail> {
     const validItemId = assertGraphQlId(itemId, 'project item ID')
-    const data = await graphql<{
-      viewer?: GhViewer | null
-      node?: (GhProjectItem & {
-        project?: (RawProjectNode & {
-          owner?: { __typename?: string, login?: string | null } | null
+    const cached = itemCache.get(validItemId)
+    if (cached && cached.expiresAt > Date.now())
+      return cached.value
+    const pending = inFlightItems.get(validItemId)
+    if (pending)
+      return pending
+    const request = (async () => {
+      const data = await graphql<{
+        viewer?: GhViewer | null
+        node?: (GhProjectItem & {
+          project?: (RawProjectNode & {
+            owner?: { __typename?: string, login?: string | null } | null
+          }) | null
         }) | null
-      }) | null
-    }>(projectItemDetailQuery, { itemId: validItemId })
-    if (!data.viewer?.login)
-      throw new Error('UNAUTHENTICATED: Sign in with gh auth login -s project.')
-    const node = data.node
-    if (!node?.id || !node.project?.id || !node.content)
-      throw new Error('GitHub Project item was not found or is inaccessible.')
-    const ownerType = node.project.owner?.__typename === 'Organization' ? 'organization' : 'user'
-    const ownerLogin = node.project.owner?.login ?? data.viewer.login
-    return {
-      viewer: { login: data.viewer.login, name: data.viewer.name },
-      project: {
-        id: node.project.id,
-        number: node.project.number,
-        title: node.project.title,
-        url: node.project.url,
-        closed: node.project.closed,
-        ownerType,
-        ownerLogin,
-        fields: normalizeFields(node.project.fields),
-      },
-      item: {
-        id: node.id,
-        isArchived: node.isArchived,
-        updatedAt: node.updatedAt,
-        fieldValues: node.fieldValues,
-        content: node.content,
-      },
-    }
+      }>(projectItemDetailQuery, { itemId: validItemId })
+      if (!data.viewer?.login)
+        throw new Error('UNAUTHENTICATED: Sign in with gh auth login -s project.')
+      const node = data.node
+      if (!node?.id || !node.project?.id || !node.content)
+        throw new Error('GitHub Project item was not found or is inaccessible.')
+      const ownerType = node.project.owner?.__typename === 'Organization' ? 'organization' : 'user'
+      const ownerLogin = node.project.owner?.login ?? data.viewer.login
+      const detail: GhProjectItemDetail = {
+        viewer: { login: data.viewer.login, name: data.viewer.name },
+        project: {
+          id: node.project.id,
+          number: node.project.number,
+          title: node.project.title,
+          url: node.project.url,
+          closed: node.project.closed,
+          ownerType,
+          ownerLogin,
+          fields: normalizeFields(node.project.fields),
+        },
+        item: {
+          id: node.id,
+          isArchived: node.isArchived,
+          updatedAt: node.updatedAt,
+          fieldValues: node.fieldValues,
+          content: node.content,
+        },
+      }
+      if (itemCache.size >= 64) {
+        const oldest = itemCache.keys().next().value
+        if (oldest !== undefined)
+          itemCache.delete(oldest)
+      }
+      itemCache.set(validItemId, { value: detail, expiresAt: Date.now() + ITEM_CACHE_MS })
+      return detail
+    })().finally(() => {
+      inFlightItems.delete(validItemId)
+    })
+    inFlightItems.set(validItemId, request)
+    return request
   }
 
   async function updateItemStatus(input: { projectId: string, itemId: string, fieldId: string, optionId: string }): Promise<void> {
+    const validItemId = assertGraphQlId(input.itemId, 'project item ID')
     await graphql(updateStatusMutation, {
       projectId: assertGraphQlId(input.projectId, 'project ID'),
-      itemId: assertGraphQlId(input.itemId, 'project item ID'),
+      itemId: validItemId,
       fieldId: assertGraphQlId(input.fieldId, 'status field ID'),
       optionId: assertGraphQlId(input.optionId, 'status option ID'),
     })
+    itemCache.delete(validItemId)
+    connectionCache = undefined
   }
 
   return {

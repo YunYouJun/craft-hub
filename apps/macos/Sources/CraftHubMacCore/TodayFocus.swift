@@ -1,9 +1,11 @@
 import Foundation
 
 /// Ranked personal work and source coverage supplied by the runtime; native UI does not repeat ranking rules.
-public struct TodayFocusSnapshot: Decodable, Sendable {
-  public struct Source: Decodable, Identifiable, Sendable {
+public struct TodayFocusSnapshot: Codable, Sendable {
+  public struct Source: Codable, Identifiable, Sendable {
     public let key: String
+    public let integrationId: String?
+    public let domain: String?
     public let title: String
     public let sectionTitle: String?
     public let path: String
@@ -15,12 +17,33 @@ public struct TodayFocusSnapshot: Decodable, Sendable {
     public let accountLabel: String?
     public let browser: TodayWorkBrowser?
     public var id: String { key }
+    public init(
+      key: String, integrationId: String? = nil, domain: String? = nil, title: String, sectionTitle: String? = nil,
+      path: String, state: String, complete: Bool, cached: Bool, count: Int, icon: String? = nil,
+      accountLabel: String? = nil, browser: TodayWorkBrowser? = nil
+    ) {
+      self.key = key
+      self.integrationId = integrationId
+      self.domain = domain
+      self.title = title
+      self.sectionTitle = sectionTitle
+      self.path = path
+      self.state = state
+      self.complete = complete
+      self.cached = cached
+      self.count = count
+      self.icon = icon
+      self.accountLabel = accountLabel
+      self.browser = browser
+    }
   }
-  public struct Item: Decodable, Identifiable, Sendable {
+  public struct Item: Codable, Identifiable, Sendable {
     public let key: String
     public let title: String
+    public let url: String?
     public let sourceTitle: String
     public let sourceKey: String?
+    public let domain: String?
     public let path: String
     public let reasons: [String]
     public let status: String?
@@ -28,6 +51,24 @@ public struct TodayFocusSnapshot: Decodable, Sendable {
     public let project: String?
     public let actionTarget: WorkItemActionTarget?
     public var id: String { key }
+    public init(
+      key: String, title: String, url: String? = nil, sourceTitle: String, sourceKey: String? = nil,
+      domain: String? = nil, path: String, reasons: [String], status: String? = nil, statusCategory: String? = nil,
+      project: String? = nil, actionTarget: WorkItemActionTarget? = nil
+    ) {
+      self.key = key
+      self.title = title
+      self.url = url
+      self.sourceTitle = sourceTitle
+      self.sourceKey = sourceKey
+      self.domain = domain
+      self.path = path
+      self.reasons = reasons
+      self.status = status
+      self.statusCategory = statusCategory
+      self.project = project
+      self.actionTarget = actionTarget
+    }
   }
   public struct Candidate: Codable, Sendable {
     public let key: String
@@ -38,6 +79,19 @@ public struct TodayFocusSnapshot: Decodable, Sendable {
     public let priority: String?
     public let due: String?
     public let reasons: [String]
+    public init(
+      key: String, title: String, source: String, project: String? = nil, status: String? = nil,
+      priority: String? = nil, due: String? = nil, reasons: [String]
+    ) {
+      self.key = key
+      self.title = title
+      self.source = source
+      self.project = project
+      self.status = status
+      self.priority = priority
+      self.due = due
+      self.reasons = reasons
+    }
   }
   public let version: Int
   public let checkedAt: String
@@ -46,20 +100,130 @@ public struct TodayFocusSnapshot: Decodable, Sendable {
   public let sources: [Source]
   public let items: [Item]
   public let candidates: [Candidate]
+  public init(
+    version: Int, checkedAt: String, sourceCount: Int, total: Int, sources: [Source], items: [Item],
+    candidates: [Candidate]
+  ) {
+    self.version = version
+    self.checkedAt = checkedAt
+    self.sourceCount = sourceCount
+    self.total = total
+    self.sources = sources
+    self.items = items
+    self.candidates = candidates
+  }
 
   /// Describe loaded coverage explicitly instead of presenting a bounded page as the whole account.
   public var loadedSourceCount: Int { sources.filter { $0.state == "loaded" }.count }
   public var completeSourceCount: Int { sources.filter { $0.state == "loaded" && $0.complete }.count }
+
+  /// Filter sources, focus items, and AI candidates by an explicit domain view (`all`, `work`, or `personal`).
+  public func filtered(by domain: String) -> TodayFocusSnapshot {
+    guard domain == "work" || domain == "personal" else { return self }
+    let keptSources = sources.filter { $0.domain == domain }
+    let keptKeys = Set(keptSources.map(\.key))
+    let keptItems = items.filter { item in
+      if let itemDomain = item.domain { return itemDomain == domain }
+      return item.sourceKey.map { keptKeys.contains($0) } ?? false
+    }
+    let keptItemKeys = Set(keptItems.map(\.key))
+    let keptCandidates = candidates.filter { keptItemKeys.contains($0.key) }
+    return TodayFocusSnapshot(
+      version: version,
+      checkedAt: checkedAt,
+      sourceCount: keptSources.count,
+      total: keptSources.reduce(0) { $0 + $1.count },
+      sources: keptSources,
+      items: keptItems,
+      candidates: keptCandidates)
+  }
+
+  /// Mark every source and action target as cached and read-only before showing a disk-hydrated snapshot.
+  public func markingCachedReadOnly() -> TodayFocusSnapshot {
+    func readOnlyTarget(_ target: WorkItemActionTarget?) -> WorkItemActionTarget? {
+      guard let target else { return nil }
+      return WorkItemActionTarget(
+        integrationId: target.integrationId,
+        projectId: target.projectId,
+        item: target.item,
+        readOnly: true,
+        accountKey: target.accountKey,
+        connectionCacheKey: target.connectionCacheKey,
+        connectionInput: target.connectionInput)
+    }
+    let cachedSources = sources.map { source in
+      let cachedBrowser = source.browser.map { browser in
+        TodayWorkBrowser(
+          collections: browser.collections,
+          accountKey: browser.accountKey,
+          projectMode: browser.projectMode,
+          fetchedAt: browser.fetchedAt,
+          items: browser.items.map { item in
+            TodayWorkBrowser.Item(
+              key: item.key,
+              title: item.title,
+              collectionKey: item.collectionKey,
+              status: item.status,
+              type: item.type,
+              url: item.url,
+              due: item.due,
+              actionTarget: readOnlyTarget(item.actionTarget),
+              categories: item.categories)
+          })
+      }
+      return Source(
+        key: source.key,
+        integrationId: source.integrationId,
+        domain: source.domain,
+        title: source.title,
+        sectionTitle: source.sectionTitle,
+        path: source.path,
+        state: source.state,
+        complete: source.complete,
+        cached: true,
+        count: source.count,
+        icon: source.icon,
+        accountLabel: source.accountLabel,
+        browser: cachedBrowser)
+    }
+    let cachedItems = items.map { item in
+      Item(
+        key: item.key,
+        title: item.title,
+        url: item.url,
+        sourceTitle: item.sourceTitle,
+        sourceKey: item.sourceKey,
+        domain: item.domain,
+        path: item.path,
+        reasons: item.reasons,
+        status: item.status,
+        statusCategory: item.statusCategory,
+        project: item.project,
+        actionTarget: readOnlyTarget(item.actionTarget))
+    }
+    return TodayFocusSnapshot(
+      version: version,
+      checkedAt: checkedAt,
+      sourceCount: sourceCount,
+      total: total,
+      sources: cachedSources,
+      items: cachedItems,
+      candidates: candidates)
+  }
 }
 
 /// Read-only presentation of the same personal tasks and classifications used by the web client.
-public struct TodayWorkBrowser: Decodable, Equatable, Sendable {
-  public struct Collection: Decodable, Equatable, Identifiable, Sendable {
+public struct TodayWorkBrowser: Codable, Equatable, Sendable {
+  public struct Collection: Codable, Equatable, Identifiable, Sendable {
     public let key: String
     public let title: String
     public var id: String { key }
+    public init(key: String, title: String) {
+      self.key = key
+      self.title = title
+    }
   }
-  public struct Item: Decodable, Equatable, Identifiable, Sendable {
+  public struct Item: Codable, Equatable, Identifiable, Sendable {
     public let key: String
     public let title: String
     public let collectionKey: String?
@@ -70,12 +234,35 @@ public struct TodayWorkBrowser: Decodable, Equatable, Sendable {
     public let actionTarget: WorkItemActionTarget?
     public let categories: [String]
     public var id: String { key }
+    public init(
+      key: String, title: String, collectionKey: String? = nil, status: String? = nil, type: String? = nil,
+      url: String? = nil, due: String? = nil, actionTarget: WorkItemActionTarget? = nil, categories: [String] = []
+    ) {
+      self.key = key
+      self.title = title
+      self.collectionKey = collectionKey
+      self.status = status
+      self.type = type
+      self.url = url
+      self.due = due
+      self.actionTarget = actionTarget
+      self.categories = categories
+    }
   }
   public let collections: [Collection]
   public let accountKey: String?
   public let projectMode: Bool
   public let fetchedAt: String?
   public let items: [Item]
+  public init(
+    collections: [Collection], accountKey: String? = nil, projectMode: Bool, fetchedAt: String? = nil, items: [Item]
+  ) {
+    self.collections = collections
+    self.accountKey = accountKey
+    self.projectMode = projectMode
+    self.fetchedAt = fetchedAt
+    self.items = items
+  }
 }
 
 public struct TodayFocusAnalysis: Decodable, Sendable {
@@ -90,9 +277,10 @@ public struct TodayFocusAnalysis: Decodable, Sendable {
 
 extension RuntimeAPIClient {
   /// Read global, unconfirmed work-item sources through the shared projection.
-  public func todayFocus(locale: String) async throws -> TodayFocusSnapshot {
-    let snapshot: TodayFocusSnapshot = try await fetch(
-      path: "/api/workbench/today", query: [.init(name: "locale", value: locale)])
+  public func todayFocus(locale: String, cacheOnly: Bool = false) async throws -> TodayFocusSnapshot {
+    var query = [URLQueryItem(name: "locale", value: locale)]
+    if cacheOnly { query.append(.init(name: "cache", value: "only")) }
+    let snapshot: TodayFocusSnapshot = try await fetch(path: "/api/workbench/today", query: query)
     guard snapshot.version == 1 else { throw RuntimeAPIError.incompatibleVersion }
     return snapshot
   }

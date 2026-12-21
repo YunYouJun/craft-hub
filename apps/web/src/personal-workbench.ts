@@ -1,9 +1,9 @@
 import type { IntegrationEntity, ProjectRecord, WorkbenchLocale } from 'craft-hub'
 import type { HomeWorkSource } from 'craft-hub/personal-workbench'
 
-export { homeWorkGroups, homeWorkSources } from 'craft-hub/personal-workbench'
+export { homeWorkGroups, homeWorkSources, matchesWorkbenchDomainView, normalizeDomainPath, resolveIntegrationDomain, resolvePathDomain, resolveProjectDomain, toolMatchesWorkbenchDomainView } from 'craft-hub/personal-workbench'
 
-export type { HomeWorkGroup, HomeWorkSource } from 'craft-hub/personal-workbench'
+export type { ClassifiedWorkbenchDomain, HomeWorkGroup, HomeWorkSource, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView } from 'craft-hub/personal-workbench'
 export { personalActiveWork } from 'craft-hub/work-items'
 
 /** Prepare reviewable text without invoking an agent, inferring a project, or changing provider state. */

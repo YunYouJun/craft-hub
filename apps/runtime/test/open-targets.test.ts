@@ -24,8 +24,14 @@ describe('desktop open targets', () => {
 
   it.each([
     { application: 'raycast', name: 'Raycast' },
+    { application: 'paseo', name: 'Paseo' },
     { application: 'orca', name: 'Orca' },
+    { application: 'codex', name: 'Codex' },
+    { application: 'antigravity', name: 'Antigravity' },
+    { application: 'cursor', name: 'Cursor' },
+    { application: 'vscode', name: 'Visual Studio Code' },
     { application: 'ghostty', name: 'Ghostty' },
+    { application: 't3code', name: 'T3 Code' },
   ])('opens $name through a fixed macOS launcher without project context', async ({ application, name }) => {
     const child = new EventEmitter() as ChildProcess
     const launch = vi.fn(() => child)

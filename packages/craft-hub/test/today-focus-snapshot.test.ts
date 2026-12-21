@@ -28,7 +28,7 @@ async function fixture() {
     coverage: 'partial',
     nextCursor: 'next-private-cursor',
     items: [
-      { id: 'urgent', title: 'Review proposal', important: true, statusCategory: 'open', assignees: [{ id: 'me', label: 'Me' }] },
+      { id: 'urgent', title: 'Review proposal', url: 'https://example.com/tasks/urgent', important: true, statusCategory: 'open', assignees: [{ id: 'me', label: 'Me' }] },
       { id: 'done', title: 'Completed', statusCategory: 'done', assignees: [{ id: 'me', label: 'Me' }] },
       { id: 'other', title: 'Another account', assignees: [{ id: 'other', label: 'Other' }] },
     ],
@@ -75,7 +75,8 @@ it('shares web ranking and personal-account filtering while keeping source input
   expect(snapshot.items[0]).toMatchObject({ sourceKey: snapshot.sources[0]!.key, statusCategory: 'open' })
   expect(snapshot.sources[0]!.browser).toMatchObject({ projectMode: false, items: [{ title: 'Review proposal', categories: ['important'] }] })
   expect(snapshot.sources[0]!.browser!.items[0]!.key).toMatch(/^[a-f0-9]{64}$/)
-  expect(snapshot.items[0]!.actionTarget).toMatchObject({ integrationId: 'tasks', readOnly: false, item: { id: 'urgent', statusCategory: 'open' } })
+  expect(snapshot.items[0]!.actionTarget).toMatchObject({ integrationId: 'tasks', readOnly: false, item: { id: 'urgent', url: 'https://example.com/tasks/urgent', statusCategory: 'open' } })
+  expect(snapshot.items[0]!.url).toBe('https://example.com/tasks/urgent')
   expect(snapshot.items[0]!.actionTarget).toEqual(snapshot.sources[0]!.browser!.items[0]!.actionTarget)
   expect(snapshot.candidates[0]).not.toHaveProperty('actionTarget')
   expect(JSON.stringify(snapshot)).not.toMatch(/private-source-query|next-private-cursor|Another account|Completed/)
@@ -137,6 +138,10 @@ it('serves the same readonly projection over the public API and rejects invalid 
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ version: 1, items: [{ reasons: ['已标记重要'] }] })
     expect((await fetch(`${app.url}/api/workbench/today?locale=unsupported`)).status).toBe(400)
+    expect((await fetch(`${app.url}/api/workbench/today?cache=invalid`)).status).toBe(400)
+    const cachedOnly = await fetch(`${app.url}/api/workbench/today?locale=zh-CN&cache=only`)
+    expect(cachedOnly.status).toBe(200)
+    expect(await cachedOnly.json()).toMatchObject({ version: 1, total: 0, sources: [{ state: 'loaded', cached: true }] })
     expect(f.list).toHaveBeenCalledTimes(1)
     expect(f.write).not.toHaveBeenCalled()
   }
@@ -182,4 +187,43 @@ it('invalidates observers after attempted writes, never discovery or denied conf
   brokenObserver()
   await f.runtime.invokeIntegrationAction({ ...action, confirmed: true })
   expect(changed).toHaveBeenCalledTimes(2)
+})
+
+it('deduplicates connection checks across multiple views of the same integration', async () => {
+  const connectionStatus = vi.fn(async () => ({ connected: true }))
+  const list = vi.fn(async () => ({ currentUser: { id: 'me' }, items: [], coverage: 'complete' as const }))
+  const contribution: ResolvedIntegrationContribution = {
+    id: 'multi-view',
+    pluginId: 'fixture',
+    source: 'host:fixture',
+    provider: { id: 'tasks', requires: '^1.0.0' },
+    providerVersion: '1.0.0',
+    actions: [
+      { id: 'status', title: 'Status', operation: 'connection.status', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+      { id: 'list-a', title: 'List A', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+      { id: 'list-b', title: 'List B', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+    ],
+    views: [
+      { id: 'view-a', title: 'Tasks', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [
+        { id: 'status', type: 'connection-status', actionId: 'status' },
+        { id: 'items-a', title: 'A', type: 'entity-list', actionId: 'list-a' },
+      ] },
+      { id: 'view-b', title: 'Tasks', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [
+        { id: 'status', type: 'connection-status', actionId: 'status' },
+        { id: 'items-b', title: 'B', type: 'entity-list', actionId: 'list-b' },
+      ] },
+    ],
+  }
+  const invoke = vi.fn(async (options: { actionId: string }) => {
+    if (options.actionId === 'status')
+      return connectionStatus()
+    return list()
+  })
+  const snapshot = await todayFocusSnapshot(
+    { integrationContributions: async () => ({ integrations: [contribution], diagnostics: [] }), invokeIntegrationAction: invoke },
+    'en',
+  )
+  expect(snapshot.sources).toHaveLength(2)
+  expect(connectionStatus).toHaveBeenCalledTimes(1)
+  expect(list).toHaveBeenCalledTimes(2)
 })

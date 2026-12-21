@@ -21,6 +21,12 @@ final class RuntimeSidecar {
 
   @ObservationIgnored var onConnectionChange: ((RuntimeConnection?) -> Void)?
   @ObservationIgnored private var wakingFromSleep = false
+  @ObservationIgnored private var cachedNode: ResolvedNode?
+  private(set) var lastWakePreservedCache = false
+  private var isStartingState: Bool {
+    if case .starting = state { true } else { false }
+  }
+  var isWaking: Bool { wakingFromSleep && (state == .resolving || isStartingState) }
   private(set) var state: State = .resolving {
     didSet {
       switch state {
@@ -28,11 +34,16 @@ final class RuntimeSidecar {
         wakingFromSleep = false
         onConnectionChange?(connection)
       case .sleeping:
-        break
+        lastWakePreservedCache = false
       case .resolving, .starting:
-        if !wakingFromSleep { onConnectionChange?(nil) }
+        if !wakingFromSleep {
+          lastWakePreservedCache = false
+          onConnectionChange?(nil)
+        }
       case .missingNode, .failed:
         wakingFromSleep = false
+        lastWakePreservedCache = false
+        if case .missingNode = state { cachedNode = nil }
         onConnectionChange?(nil)
       }
     }
@@ -56,7 +67,10 @@ final class RuntimeSidecar {
 
   /// The user's explicit Node choice; it wins over the machine search while it stays compatible.
   var explicitNodePath: String? = NativeStorage.defaults.string(forKey: "nodeExecutablePath") {
-    didSet { NativeStorage.defaults.set(explicitNodePath, forKey: "nodeExecutablePath") }
+    didSet {
+      cachedNode = nil
+      NativeStorage.defaults.set(explicitNodePath, forKey: "nodeExecutablePath")
+    }
   }
 
   init(yunleAuth: (any NativeYunleAuthProvider)? = nil) {
@@ -64,7 +78,7 @@ final class RuntimeSidecar {
   }
 
   func start(resetRecovery: Bool = true) {
-    if !wakingFromSleep { wakingFromSleep = false }
+    let wasWaking = wakingFromSleep
     let previous = stop()
     let previousChannel = channelDrain
     let attempt = generation
@@ -77,8 +91,23 @@ final class RuntimeSidecar {
     nodeSelectionMessage = nil
     let explicit = ProcessInfo.processInfo.environment["CRAFT_HUB_NODE"] ?? explicitNodePath
     let privateStore = privateNode.store
+    let reusableNode =
+      wasWaking
+      ? cachedNode.flatMap { cached in
+        (explicit == nil || explicit == cached.path) && FileManager.default.isExecutableFile(atPath: cached.path)
+          ? cached : nil
+      } : nil
     Task {
       await previousChannel?.value
+      if let reusableNode {
+        if let previous, previous.isRunning {
+          await Task.detached(priority: .userInitiated) { previous.waitUntilExit() }.value
+        }
+        guard generation == attempt else { return }
+        PerformanceTrace.mark(.nodeResolved)
+        launch(reusableNode, attempt: attempt)
+        return
+      }
       // Never start a second writer against the same data directory while the old sidecar is still draining.
       let resolution = await Task.detached(priority: .userInitiated) {
         if let previous, previous.isRunning { previous.waitUntilExit() }
@@ -89,6 +118,7 @@ final class RuntimeSidecar {
         nodeSelectionMessage = L10n.text.nodeSelectionFailure(failure, fallback: resolution.node)
       }
       guard let node = resolution.node else {
+        cachedNode = nil
         state = .missingNode
         return
       }
@@ -205,6 +235,7 @@ final class RuntimeSidecar {
 
   private func fail(_ message: String, attempt: UUID) {
     guard generation == attempt else { return }
+    if case .ready = state {} else { cachedNode = nil }
     stop()
     state = .failed(message)
   }
@@ -252,6 +283,8 @@ final class RuntimeSidecar {
         Task { @MainActor in
           guard let self, self.generation == attempt else { return }
           self.startupTimeout?.cancel()
+          self.cachedNode = node
+          self.lastWakePreservedCache = self.wakingFromSleep
           self.state = .ready(connection, node)
           PerformanceTrace.mark(.runtimeReady)
         }

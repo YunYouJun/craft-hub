@@ -2,14 +2,14 @@
 /// <reference lib="dom" />
 import { afterEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
-import { installNativeHost, nativeCommandEvent, nativeSelectionEvent, nativeWorkbenchReady, reportNativeDraftDirty, reportNativeRoute, requestNativePanel } from './native-host'
+import { installNativeHost, isNativeHost, nativeCommandEvent, nativePrimaryPaths, nativeSelectionEvent, nativeWorkbenchReady, reportNativeDraftDirty, reportNativeRoute, requestNativePanel } from './native-host'
 import { createWorkbenchRouter } from './router'
 
 type TestWindow = Window & Record<string, unknown>
 
 afterEach(() => {
   const host = window as unknown as TestWindow
-  for (const key of ['__craftHubNativeHost', '__craftHubNavigate', '__craftHubCommand', '__craftHubSelect', 'webkit'])
+  for (const key of ['__craftHubNativeHost', '__craftHubNativePrimaryPaths', '__craftHubNavigate', '__craftHubCommand', '__craftHubSelect', 'webkit'])
     delete host[key]
   delete document.documentElement.dataset.nativeHost
 })
@@ -112,4 +112,28 @@ it('accepts project and capability selection but rejects execution and trust fie
   select([])
   window.removeEventListener(nativeSelectionEvent, listener)
   expect(events).toEqual([{ projectId: 'project', capabilityId: 'build' }])
+})
+
+it('exposes native host detection and validated direct primary paths', () => {
+  const host = window as unknown as TestWindow
+  expect(isNativeHost()).toBe(false)
+  expect(nativePrimaryPaths()).toEqual([])
+
+  host.__craftHubNativeHost = 'macos'
+  expect(isNativeHost()).toBe(true)
+  expect(nativePrimaryPaths()).toEqual([])
+
+  host.__craftHubNativePrimaryPaths = [
+    '/integrations/example/board',
+    '/activity',
+    '//evil.example/path',
+    'https://evil.example/path',
+    42,
+    'relative',
+  ]
+  expect(nativePrimaryPaths()).toEqual(['/integrations/example/board', '/activity'])
+
+  host.__craftHubNativeHost = 'invalid-host!'
+  expect(isNativeHost()).toBe(false)
+  expect(nativePrimaryPaths()).toEqual([])
 })

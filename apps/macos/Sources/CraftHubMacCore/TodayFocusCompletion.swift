@@ -43,7 +43,8 @@ extension TodayFocusSnapshot {
       let change = rows.count - browser.items.count
       delta += change
       return Source(
-        key: source.key, title: source.title, sectionTitle: source.sectionTitle, path: source.path,
+        key: source.key, integrationId: source.integrationId, domain: source.domain,
+        title: source.title, sectionTitle: source.sectionTitle, path: source.path,
         state: source.state, complete: source.complete, cached: source.cached, count: max(0, source.count + change),
         icon: source.icon, accountLabel: source.accountLabel,
         browser: TodayWorkBrowser(
@@ -66,7 +67,8 @@ extension TodayFocusSnapshot {
       guard receipt.active else { return nil }
       let cached = updatedSources.first { $0.key == row.sourceKey }?.cached ?? original.readOnly
       return Item(
-        key: row.key, title: receipt.title, sourceTitle: row.sourceTitle, sourceKey: row.sourceKey,
+        key: row.key, title: receipt.title, url: receipt.url ?? row.url, sourceTitle: row.sourceTitle,
+        sourceKey: row.sourceKey, domain: row.domain,
         path: row.path, reasons: row.reasons, status: receipt.statusLabel ?? receipt.status,
         statusCategory: receipt.statusCategory, project: row.project,
         actionTarget: replacement(original, cached: cached))

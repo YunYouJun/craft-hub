@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   var isPrimary: Bool { instance?.isPrimary == true }
   lazy var yunleAuth = NativeYunleAuthModel()
   lazy var sidecar = RuntimeSidecar(yunleAuth: yunleAuth.makeBridge())
-  lazy var model = WorkbenchModel()
+  lazy var model = WorkbenchModel(todayCache: TodayFocusSnapshotCache(directory: NativeStorage.directory))
   lazy var updater = NativeUpdater()
   lazy var defaultLinks = DefaultLinkModel()
   lazy var notifications = NativeNotifications()
@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var projectImportTask: Task<Void, Never>?
   private var residency = RuntimeResidencyMachine(
     webDisposeGrace: AppDelegate.residencyGrace("CRAFT_HUB_RESIDENCY_WEB_GRACE_SECONDS", default: 15, range: 1...600),
-    idleDrainGrace: AppDelegate.residencyGrace("CRAFT_HUB_RESIDENCY_IDLE_SECONDS", default: 90, range: 2...3600))
+    idleDrainGrace: AppDelegate.residencyGrace("CRAFT_HUB_RESIDENCY_IDLE_SECONDS", default: 900, range: 2...3600))
   private var webDisposeTask: Task<Void, Never>?
   private var idleDrainTask: Task<Void, Never>?
   private var drainTask: Task<Void, Never>?
@@ -233,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       panels.palette.connect(client)
       panels.capture.connect(client)
       shortcuts.connect(client)
-      model.connect(connection)
+      model.connect(connection, preserveCached: connection != nil && sidecar.lastWakePreservedCache)
       notifications.connect(client)
       if connection != nil {
         importPendingProjects()
@@ -266,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     updater.start()
     snapshotRefresh = Task { [weak self] in
       while !Task.isCancelled {
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        do { try await Task.sleep(for: .seconds(120)) } catch { return }
         guard let self else { return }
         // Keep background execution and event subscriptions alive, but do not wake external work sources for hidden UI.
         guard NSApp.windows.contains(where: { $0.isVisible }) else { continue }

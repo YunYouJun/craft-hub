@@ -150,7 +150,7 @@ struct SoftwareSourcesView: View {
         }
       }
     } else if model.loading {
-      ProgressView(text.copy("正在读取软件来源…", "Loading sources…")).frame(maxWidth: .infinity, maxHeight: .infinity)
+      NativeLoadingView(title: text.copy("正在读取软件来源…", "Loading sources…"))
     } else {
       ContentUnavailableView(text.copy("无法读取软件来源", "Could Not Load Sources"), systemImage: "exclamationmark.triangle")
         .nativePageContent(.emptyState).frame(maxHeight: .infinity)

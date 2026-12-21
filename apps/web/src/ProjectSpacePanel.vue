@@ -3,6 +3,7 @@ import type { CommandCapability, ProjectSpaceCategory, ProjectSpaceIssue, Projec
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from './api'
 import { Button as UiButton } from './components/ui/button'
+import { LoadingState } from './components/ui/loading'
 import { useI18n } from './i18n'
 import { Icon } from './icons'
 import { useWorkbenchStore } from './store'
@@ -99,7 +100,8 @@ onBeforeUnmount(cancel)
     </div>
     <p class="space-description">{{ t('projectSpaceDescription') }}</p>
     <p v-if="!store.hostEnvironment.capabilities.localProjectDirectories" class="space-notice">{{ t('projectSpaceUnavailable') }}</p>
-    <p v-if="loading" role="status" class="space-notice"><Icon name="loading" /> {{ t('projectSpaceScanning') }}</p>
+    <LoadingState v-if="loading && !snapshot" :label="t('projectSpaceScanning')" variant="section" />
+    <p v-else-if="loading" role="status" class="space-notice"><Icon name="loading" /> {{ t('projectSpaceScanning') }}</p>
     <p v-if="cancelled" role="status" class="space-notice">{{ t('projectSpaceCancelled') }}</p>
     <p v-if="error" role="alert" class="error-message">{{ error }}</p>
 

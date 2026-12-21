@@ -110,9 +110,9 @@ private func cachedBrowser(_ identity: WorkSourceBrowserIdentity, titles: [Strin
       let layer = try #require(secondHost.layer)
       let fade = try #require(layer.animation(forKey: "source-switch-fade") as? CABasicAnimation)
       #expect(fade.keyPath == "opacity")
-      #expect((fade.fromValue as? NSNumber)?.doubleValue == 0)
+      #expect((fade.fromValue as? NSNumber)?.doubleValue == 0.82)
       #expect((fade.toValue as? NSNumber)?.doubleValue == 1)
-      #expect(fade.duration == 0.16)
+      #expect(fade.duration == 0.10)
       #expect(layer.opacity == 1)
       #expect(firstHost.isHidden && !secondHost.isHidden)
 

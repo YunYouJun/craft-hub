@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import type { IntegrationEntity, PersonalWorkbenchHome } from 'craft-hub'
+import type { IntegrationEntity, PersonalWorkbenchHome, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import AgentProgressPanel from './AgentProgressPanel.vue'
 import { api } from './api'
+import { DialogShell } from './components/ui/dialog'
+import { Button as UiButton } from './components/ui/button'
 import { SkeletonList } from './components/ui/skeleton'
 import { formatDisplayPath } from './display-path'
 import { Icon } from './icons'
 import { useI18n } from './i18n'
 import MachineReadiness from './MachineReadiness.vue'
+import { matchesWorkbenchDomainView, resolveIntegrationDomain, resolveProjectDomain } from './personal-workbench'
 import { useWorkbenchStore } from './store'
 import PersonalTools from './PersonalTools.vue'
 import VisualIcon from './VisualIcon.vue'
@@ -18,6 +22,7 @@ import WorkItemsOverview from './WorkItemsOverview.vue'
 const props = defineProps<{ refreshKey?: number }>()
 const emit = defineEmits<{
   capture: []
+  openActivity: []
   openProject: [projectId: string]
   openWorkspace: [workspaceId: string]
   openIntegration: [integrationId: string, viewId: string, scope?: 'global']
@@ -32,8 +37,18 @@ const { locale, t } = useI18n()
 const zh = computed(() => locale.value === 'zh-CN')
 const copy = (chinese: string, english: string) => zh.value ? chinese : english
 const home = computed<PersonalWorkbenchHome>(() => store.settings?.settings['workbench.home'] ?? { tools: [] })
+const domainConfig = computed<WorkbenchDomainsConfig>(() => home.value.workDomains ?? { activeView: 'all' })
+const activeDomainView = computed<WorkbenchDomainView>(() => domainConfig.value.activeView ?? 'all')
 const saving = ref(false)
 const actionError = ref('')
+const domainRulesOpen = ref(false)
+const newPathPrefix = ref('')
+const newPathDomain = ref<WorkbenchDomain>('work')
+const domainOptions: ReadonlyArray<{ value: WorkbenchDomainView, zh: string, en: string }> = [
+  { value: 'all', zh: '全部', en: 'All' },
+  { value: 'work', zh: '工作', en: 'Work' },
+  { value: 'personal', zh: '个人', en: 'Personal' },
+]
 const visibleProjects = computed(() => {
   const scopeId = store.activeOwnerScopeId
   const ids = new Set([
@@ -42,10 +57,25 @@ const visibleProjects = computed(() => {
   ])
   return store.projects.filter(project => ids.has(project.id))
 })
+const domainFilteredProjects = computed(() => visibleProjects.value.filter(
+  project => matchesWorkbenchDomainView(resolveProjectDomain(project, domainConfig.value), activeDomainView.value),
+))
+const unclassifiedProjects = computed(() => visibleProjects.value.filter(
+  project => resolveProjectDomain(project, domainConfig.value) === 'unclassified',
+))
+const integrationEntriesForRules = computed(() => {
+  const seen = new Map<string, string>()
+  for (const contribution of store.integrationContributions) {
+    const view = contribution.views.find(candidate => candidate.scope !== 'project')
+    if (view && !seen.has(contribution.id))
+      seen.set(contribution.id, contribution.translations?.[locale.value]?.[view.title] ?? view.title)
+  }
+  return [...seen.entries()].map(([id, title]) => ({ id, title }))
+})
 const orderedProjects = computed(() => {
   const pins = home.value.pinnedProjectIds ?? []
   const priority = [...pins, ...store.recentProjectIds.filter(id => !pins.includes(id))]
-  return [...visibleProjects.value].sort((a, b) => {
+  return [...domainFilteredProjects.value].sort((a, b) => {
     const left = priority.indexOf(a.id)
     const right = priority.indexOf(b.id)
     return (left < 0 ? Infinity : left) - (right < 0 ? Infinity : right) || a.name.localeCompare(b.name)
@@ -53,6 +83,58 @@ const orderedProjects = computed(() => {
 })
 const showAllProjects = ref(false)
 const displayedProjects = computed(() => showAllProjects.value ? orderedProjects.value : orderedProjects.value.slice(0, 5))
+async function saveWorkDomains(nextDomains: WorkbenchDomainsConfig): Promise<void> {
+  if (saving.value || !store.settings)
+    return
+  saving.value = true
+  actionError.value = ''
+  try {
+    await store.applySettings(await api.updateSettings({
+      'workbench.home': { ...home.value, workDomains: nextDomains },
+    }, store.settings.revision))
+  }
+  catch {
+    actionError.value = copy('工作域设置未保存，请刷新后重试。', 'Domain settings were not saved. Reload settings and try again.')
+  }
+  finally {
+    saving.value = false
+  }
+}
+async function setActiveDomainView(view: WorkbenchDomainView): Promise<void> {
+  if (view === activeDomainView.value)
+    return
+  handoffOpen.value = false
+  handoffWork.value = undefined
+  await saveWorkDomains({ ...domainConfig.value, activeView: view })
+}
+async function assignIntegrationDomain(integrationId: string, domain: WorkbenchDomain | 'unclassified'): Promise<void> {
+  const nextIntegrations = { ...(domainConfig.value.integrations ?? {}) }
+  if (domain === 'unclassified')
+    delete nextIntegrations[integrationId]
+  else
+    nextIntegrations[integrationId] = domain
+  await saveWorkDomains({ ...domainConfig.value, integrations: nextIntegrations })
+}
+async function assignProjectDomain(projectId: string, domain: WorkbenchDomain | 'unclassified'): Promise<void> {
+  const nextProjects = { ...(domainConfig.value.projects ?? {}) }
+  if (domain === 'unclassified')
+    delete nextProjects[projectId]
+  else
+    nextProjects[projectId] = domain
+  await saveWorkDomains({ ...domainConfig.value, projects: nextProjects })
+}
+async function addPathPrefixRule(): Promise<void> {
+  const prefix = newPathPrefix.value.trim()
+  if (!prefix)
+    return
+  const nextPrefixes = [...(domainConfig.value.pathPrefixes ?? []).filter(rule => rule.prefix !== prefix), { prefix, domain: newPathDomain.value }]
+  newPathPrefix.value = ''
+  await saveWorkDomains({ ...domainConfig.value, pathPrefixes: nextPrefixes })
+}
+async function removePathPrefixRule(prefix: string): Promise<void> {
+  const nextPrefixes = (domainConfig.value.pathPrefixes ?? []).filter(rule => rule.prefix !== prefix)
+  await saveWorkDomains({ ...domainConfig.value, pathPrefixes: nextPrefixes })
+}
 async function togglePin(projectId: string): Promise<void> {
   if (saving.value || !store.settings)
     return
@@ -89,6 +171,10 @@ const scopeLabel = computed(() => store.activeOwnerScope?.name || (store.activeO
 const handoffOpen = ref(false)
 const handoffProjectId = ref('')
 const handoffWork = ref<{ source: HomeWorkSource, item: IntegrationEntity }>()
+watch(activeDomainView, () => {
+  handoffOpen.value = false
+  handoffWork.value = undefined
+})
 function prepareHandoff(projectId = '', work?: { source: HomeWorkSource, item: IntegrationEntity }): void {
   handoffProjectId.value = projectId
   handoffWork.value = work
@@ -104,8 +190,31 @@ function prepareHandoff(projectId = '', work?: { source: HomeWorkSource, item: I
           <h2>{{ copy('工作台', 'Workbench') }}</h2>
           <p>{{ todayLabel }} · {{ scopeLabel }}</p>
         </div>
+        <div class="home-domain-controls">
+          <div class="home-domain-switcher" role="tablist" :aria-label="copy('切换工作或个人视图', 'Switch work or personal view')" data-testid="workbench-domain-switcher">
+            <button
+              v-for="option in domainOptions"
+              :key="option.value"
+              type="button"
+              role="tab"
+              :aria-selected="activeDomainView === option.value"
+              :class="{ active: activeDomainView === option.value }"
+              :data-testid="`domain-view-${option.value}`"
+              :disabled="saving || !store.settings"
+              @click="setActiveDomainView(option.value)"
+            >
+              {{ copy(option.zh, option.en) }}
+            </button>
+          </div>
+          <UiButton variant="ghost" size="compact" data-testid="open-domain-rules" :disabled="!store.settings" @click="domainRulesOpen = true">
+            <Icon name="settings" />{{ copy('归类规则', 'Domain rules') }}
+          </UiButton>
+        </div>
       </header>
-      <div class="home-work-column"><WorkItemsOverview compact tabbed @capture="emit('capture')" :refresh-key="props.refreshKey" @prepare-handoff="work => prepareHandoff('', work)" @open-integration="(id, view, scope) => emit('openIntegration', id, view, scope)" @open-marketplace="emit('openMarketplace')" /></div>
+      <div class="home-work-column">
+        <WorkItemsOverview compact tabbed :domain-view="activeDomainView" :domain-config="domainConfig" @capture="emit('capture')" :refresh-key="props.refreshKey" @prepare-handoff="work => prepareHandoff('', work)" @open-integration="(id, view, scope) => emit('openIntegration', id, view, scope)" @open-marketplace="emit('openMarketplace')" @assign-integration-domain="assignIntegrationDomain" />
+        <AgentProgressPanel compact :domain-view="activeDomainView" :refresh-key="props.refreshKey" @open-activity="emit('openActivity')" @open-project="emit('openProject', $event)" @open-integration="(id, view) => emit('openIntegration', id, view, 'global')" />
+      </div>
 
       <aside class="home-support-column" :aria-label="copy('项目与工具', 'Projects and tools')">
         <MachineReadiness :refresh-key="props.refreshKey" />
@@ -120,10 +229,14 @@ function prepareHandoff(projectId = '', work?: { source: HomeWorkSource, item: I
             <button class="home-pin" :class="{ pinned: home.pinnedProjectIds?.includes(project.id) }" :disabled="saving || !store.settings" :aria-pressed="home.pinnedProjectIds?.includes(project.id) ?? false" :aria-label="`${home.pinnedProjectIds?.includes(project.id) ? copy('取消收藏', 'Unpin') : copy('收藏', 'Pin')} ${project.name}`" @click="togglePin(project.id)"><Icon :name="home.pinnedProjectIds?.includes(project.id) ? 'starFilled' : 'star'" /></button>
           </div></div>
           <button v-if="orderedProjects.length > 5" class="home-text-button home-show-projects" @click="showAllProjects = !showAllProjects">{{ showAllProjects ? copy('收起项目', 'Show fewer projects') : copy('查看全部项目', 'Show all projects') }}<Icon name="arrowDown" /></button>
+          <div v-if="activeDomainView !== 'all' && unclassifiedProjects.length" class="home-unclassified-hint" data-testid="unclassified-projects-hint">
+            <span>{{ copy(`${unclassifiedProjects.length} 个项目尚未归类`, `${unclassifiedProjects.length} unclassified projects`) }}</span>
+            <button class="home-text-button" @click="domainRulesOpen = true">{{ copy('去归类', 'Classify') }}</button>
+          </div>
           <div v-if="workspaces.length" class="home-workspaces"><span>{{ copy('工作区', 'Workspaces') }}</span><button v-for="workspace in workspaces" :key="workspace.id" @click="emit('openWorkspace', workspace.id)"><VisualIcon :icon="workspace.icon" fallback="workspace" />{{ workspace.name }}<Icon name="arrowRight" /></button></div>
           <p v-if="actionError" class="home-error" role="alert">{{ actionError }}</p>
         </section>
-        <PersonalTools compact @open-navigation="emit('openNavigation')" />
+        <PersonalTools compact :domain-view="activeDomainView" @open-navigation="emit('openNavigation')" />
       </aside>
 
       <section v-if="store.pluginWorkbenches.length || entries.length" class="home-integrations"><div class="home-section-heading"><h2>{{ copy('已接入的工作台', 'Connected workbenches') }}</h2><button class="home-text-button" @click="emit('openMarketplace')">{{ copy('管理插件', 'Manage plugins') }}<Icon name="arrowRight" /></button></div><div class="home-entry-grid">
@@ -135,11 +248,74 @@ function prepareHandoff(projectId = '', work?: { source: HomeWorkSource, item: I
   </WorkbenchViewFrame>
 
   <WorkHandoffDialog v-model:open="handoffOpen" :initial-project-id="handoffProjectId" :work="handoffWork" :projects="visibleProjects" />
+
+  <DialogShell v-model:open="domainRulesOpen" layout="panel" content-class="dialog-content domain-rules-dialog" data-testid="domain-rules-dialog">
+    <template #title>{{ copy('工作 / 个人归类规则', 'Work / personal domain rules') }}</template>
+    <template #description>{{ copy('显式归类待办来源、本机项目和目录前缀；规则保存在本机设置中。', 'Explicitly classify work sources, local projects, and path prefixes. Rules stay in local settings.') }}</template>
+    <div class="domain-rules-body">
+      <section v-if="integrationEntriesForRules.length" class="domain-rules-section">
+        <h3>{{ copy('任务来源', 'Work sources') }}</h3>
+        <div v-for="entry in integrationEntriesForRules" :key="entry.id" class="domain-rule-row">
+          <span class="domain-rule-label"><strong>{{ entry.title }}</strong><small>{{ entry.id }}</small></span>
+          <select :value="resolveIntegrationDomain(entry.id, domainConfig)" :disabled="saving" :aria-label="entry.title" @change="assignIntegrationDomain(entry.id, ($event.target as HTMLSelectElement).value as WorkbenchDomain | 'unclassified')">
+            <option value="unclassified">{{ copy('未归类', 'Unclassified') }}</option>
+            <option value="work">{{ copy('工作', 'Work') }}</option>
+            <option value="personal">{{ copy('个人', 'Personal') }}</option>
+          </select>
+        </div>
+      </section>
+      <section v-if="visibleProjects.length" class="domain-rules-section">
+        <h3>{{ copy('本机项目', 'Local projects') }}</h3>
+        <div v-for="project in visibleProjects" :key="project.id" class="domain-rule-row">
+          <span class="domain-rule-label"><strong>{{ project.name }}</strong><small>{{ formatDisplayPath(project.path) }}</small></span>
+          <select :value="resolveProjectDomain(project, domainConfig)" :disabled="saving" :aria-label="project.name" @change="assignProjectDomain(project.id, ($event.target as HTMLSelectElement).value as WorkbenchDomain | 'unclassified')">
+            <option value="unclassified">{{ copy('未归类', 'Unclassified') }}</option>
+            <option value="work">{{ copy('工作', 'Work') }}</option>
+            <option value="personal">{{ copy('个人', 'Personal') }}</option>
+          </select>
+        </div>
+      </section>
+      <section class="domain-rules-section">
+        <h3>{{ copy('目录前缀规则', 'Path prefix rules') }}</h3>
+        <div v-for="rule in (domainConfig.pathPrefixes ?? [])" :key="rule.prefix" class="domain-rule-row">
+          <span class="domain-rule-label"><strong>{{ rule.prefix }}</strong><small>{{ rule.domain === 'work' ? copy('工作', 'Work') : copy('个人', 'Personal') }}</small></span>
+          <UiButton variant="ghost" size="compact" :disabled="saving" @click="removePathPrefixRule(rule.prefix)">{{ copy('移除', 'Remove') }}</UiButton>
+        </div>
+        <form class="domain-prefix-form" @submit.prevent="addPathPrefixRule">
+          <input v-model="newPathPrefix" type="text" :placeholder="copy('例如 ~/repos/github.com', 'e.g. ~/repos/github.com')" :aria-label="copy('目录前缀', 'Path prefix')">
+          <select v-model="newPathDomain" :aria-label="copy('归类为', 'Classify as')">
+            <option value="work">{{ copy('工作', 'Work') }}</option>
+            <option value="personal">{{ copy('个人', 'Personal') }}</option>
+          </select>
+          <UiButton type="submit" size="compact" :disabled="saving || !newPathPrefix.trim()">{{ copy('添加', 'Add') }}</UiButton>
+        </form>
+      </section>
+    </div>
+    <template #footer>
+      <UiButton variant="primary" @click="domainRulesOpen = false">{{ copy('完成', 'Done') }}</UiButton>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
 .personal-home { display: grid; gap: 16px; min-width: 0; }
-.home-masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 2px; }
+.home-masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 2px; }
+.home-domain-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.home-domain-switcher { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface-subtle); }
+.home-domain-switcher button { min-height: 26px; padding: 0 11px; border: 0; border-radius: calc(var(--control-radius) - 2px); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.home-domain-switcher button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--control-shadow); }
+.home-domain-switcher button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.home-unclassified-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--surface-subtle); color: var(--muted); font-size: 12px; }
+.domain-rules-body { display: grid; gap: 18px; }
+.domain-rules-section { display: grid; gap: 8px; }
+.domain-rules-section h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.domain-rule-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border); }
+.domain-rule-label { display: grid; min-width: 0; flex: 1; }
+.domain-rule-label strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.domain-rule-label small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.domain-rule-row select, .domain-prefix-form select, .domain-prefix-form input { height: var(--control-height-compact); border: 1px solid var(--border); border-radius: var(--control-radius); padding: 0 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
+.domain-prefix-form { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.domain-prefix-form input { flex: 1 1 200px; min-width: 0; }
 .home-masthead-copy h2 { margin: 0; font-size: var(--page-title-size); font-weight: 650; line-height: var(--page-title-line-height); letter-spacing: -.02em; color: var(--text); }
 .home-masthead-copy p { margin: 3px 0 0; color: var(--muted); font-size: var(--font-size-control); line-height: var(--line-height-control); }
 .home-support-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; min-width: 0; }

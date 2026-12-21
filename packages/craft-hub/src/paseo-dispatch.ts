@@ -1,3 +1,4 @@
+import type { HandoffWorkItemRef } from './agent-progress'
 import type { HostEnvironment } from './host-environment'
 import type { ProjectRecord } from './types'
 import { execFile } from 'node:child_process'
@@ -7,6 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { handoffWorkItemRefSchema, resolvePaseoBinary } from './agent-progress'
 import { assertCommandWorkingDirectory } from './path-security'
 
 const execute = promisify(execFile)
@@ -49,6 +51,7 @@ export const paseoDispatchRequestSchema = z.object({
   branchName: gitBranchRefSchema.optional(),
   baseBranch: gitBranchRefSchema.optional(),
   openInDesktop: z.boolean().default(true),
+  workItem: handoffWorkItemRefSchema.optional(),
 }).strict()
 
 /** Result returned after launching an agent session via the local Paseo CLI. */
@@ -95,10 +98,11 @@ export interface PaseoDispatchOptions {
   paseoHome?: string
   runPaseo?: PaseoCommandRunner
   readConfigFile?: (path: string) => Promise<string>
+  onDispatched?: (event: { project: ProjectRecord, result: PaseoDispatchResult, workItem?: HandoffWorkItemRef }) => Promise<void>
 }
 
 const defaultPaseoRunner: PaseoCommandRunner = async (args, options) => {
-  const result = await execute('paseo', args, {
+  const result = await execute(resolvePaseoBinary(), args, {
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,
     timeout: options?.timeoutMs ?? 60_000,
@@ -292,7 +296,7 @@ export class PaseoDispatchService {
       }
     }
 
-    return paseoDispatchResultSchema.parse({
+    const receipt = paseoDispatchResultSchema.parse({
       ok: true,
       projectId: project.id,
       projectName: project.name,
@@ -303,5 +307,9 @@ export class PaseoDispatchService {
       ...(workspaceId ? { workspaceId } : {}),
       openedInDesktop,
     })
+    if (this.options.onDispatched) {
+      await this.options.onDispatched({ project, result: receipt, ...(request.workItem ? { workItem: request.workItem } : {}) }).catch(() => {})
+    }
+    return receipt
   }
 }

@@ -93,6 +93,7 @@ describe('personal workbench', () => {
     vi.spyOn(api, 'navigationPanels').mockResolvedValue([])
     vi.spyOn(api, 'workAssistantStatus').mockResolvedValue({ available: false })
     vi.spyOn(api, 'invokeIntegrationAction').mockResolvedValue({ items: [] })
+    vi.spyOn(api, 'agentProgress').mockResolvedValue({ version: 1, checkedAt: '2026-12-21T00:00:00.000Z', harnesses: [], sessions: [], receipts: [] })
     vi.spyOn(api, 'environmentSetup').mockResolvedValue({ version: 1, checkedAt: '2026-10-20T00:00:00.000Z', profileRevision: 'a'.repeat(64), platform: 'darwin', prerequisitesReady: false, steps: [] })
     vi.spyOn(api, 'reviewSetupProfile').mockResolvedValue({ snapshot: { version: 1, revision: 'a'.repeat(64), profile: null }, software: [], configurations: [] })
   })
@@ -583,5 +584,47 @@ describe('personal workbench', () => {
 
     expect(wrapper!.get('.home-project-open small').text()).toBe('~/Projects/app')
     expect(wrapper!.get('.home-project-open').attributes('title')).toBe('/Users/alice/Projects/app')
+  })
+
+  it('switches work and personal domain views and persists explicit classification rules', async () => {
+    const store = useWorkbenchStore()
+    store.projects = [
+      { id: 'proj-work', name: 'Work API', path: '/repos/work/api', trust: 'untrusted', addedAt: '2026-10-08T00:00:00.000Z' },
+      { id: 'proj-personal', name: 'Personal App', path: '/repos/personal/app', trust: 'untrusted', addedAt: '2026-10-08T00:00:00.000Z' },
+      { id: 'proj-unclassified', name: 'Mystery', path: '/repos/mystery', trust: 'untrusted', addedAt: '2026-10-08T00:00:00.000Z' },
+    ]
+    store.integrationContributions = [workProvider('work-src', 'Work Source'), workProvider('personal-src', 'Personal Source')]
+    const initialDomains = {
+      activeView: 'all' as const,
+      integrations: { 'work-src': 'work' as const, 'personal-src': 'personal' as const },
+      projects: { 'proj-work': 'work' as const, 'proj-personal': 'personal' as const },
+    }
+    store.settings = snapshot({
+      tools: [
+        { id: 'work-tool', title: 'Work Tool', url: 'https://work.example.com/', group: 'Tools', domain: 'work' },
+        { id: 'personal-tool', title: 'Personal Tool', url: 'https://personal.example.com/', group: 'Tools', domain: 'personal' },
+        { id: 'shared-tool', title: 'Shared Tool', url: 'https://shared.example.com/', group: 'Tools' },
+      ],
+      workDomains: initialDomains,
+    }, 'domains-v1')
+    vi.spyOn(api, 'agentProgress').mockResolvedValue({ version: 1, checkedAt: '2026-12-21T04:00:00.000Z', harnesses: [], sessions: [], receipts: [] })
+    const update = vi.spyOn(api, 'updateSettings').mockImplementation(async (patch) => {
+      const nextHome = JSON.parse(JSON.stringify(patch['workbench.home'])) as PersonalWorkbenchHome
+      return snapshot(nextHome, 'domains-v2')
+    })
+
+    await openHome()
+    expect(wrapper!.findAll('.home-project-open strong').map(el => el.text())).toEqual(['Mystery', 'Personal App', 'Work API'])
+
+    await wrapper!.get('[data-testid="domain-view-work"]').trigger('click')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith({
+      'workbench.home': expect.objectContaining({
+        workDomains: expect.objectContaining({ activeView: 'work' }),
+      }),
+    }, 'domains-v1')
+    expect(wrapper!.findAll('.home-project-open strong').map(el => el.text())).toEqual(['Work API'])
+    expect(wrapper!.find('[data-testid="unclassified-projects-hint"]').text()).toContain('1 unclassified projects')
+    expect(wrapper!.findAll('.home-tool strong').map(el => el.text())).toEqual(['Work Tool', 'Shared Tool'])
   })
 })

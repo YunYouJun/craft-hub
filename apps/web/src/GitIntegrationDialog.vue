@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { api, ApiRequestError } from './api'
 import { Button as UiButton } from './components/ui/button'
 import { DialogShell } from './components/ui/dialog'
+import { LoadingState } from './components/ui/loading'
 import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { useWorkbenchStore } from './store'
@@ -165,7 +166,7 @@ function displayCommand(step: GitIntegrationPlan['steps'][number]): string {
     <template #title>{{ result ? t('gitIntegrationCompleteTitle') : t('gitIntegrationTitle') }}</template>
     <template #description>{{ result ? t('gitIntegrationCompleteDescription', { source: result.sourceBranch, target: result.targetBranch }) : t('gitIntegrationDescription', { project: projectName }) }}</template>
 
-    <div v-if="loading" class="git-integration-loading"><Icon name="loading" /> {{ t('gitIntegrationChecking') }}</div>
+    <LoadingState v-if="loading" class="git-integration-loading" :label="t('gitIntegrationChecking')" variant="section" />
     <template v-else-if="result">
       <div class="git-integration-success">
         <Icon name="check" />

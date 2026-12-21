@@ -2,7 +2,7 @@ import CraftHubMacCore
 import Foundation
 
 /// Window-local presentation state; filtering never reads another page or invokes a provider action.
-@MainActor struct WorkItemsBrowserSelection {
+@MainActor struct WorkItemsBrowserSelection: Equatable {
   var query = ""
   var category = "all"
   var collection: String?
@@ -23,6 +23,7 @@ import Foundation
   struct Presentation {
     let matching: [TodayWorkBrowser.Item]
     let groups: [Group]
+    let groupCounts: [String: Int]
     let visibleGroups: [Group]
     let lists: [TodayWorkBrowser.Collection]
     let collectionCounts: [String: Int]
@@ -34,6 +35,7 @@ import Foundation
   func presentation(_ browser: TodayWorkBrowser) -> Presentation {
     let matching = matchingItems(browser)
     let groups = groups(browser, matching: matching)
+    let groupCounts = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.items.count) })
     let visible = visibleGroups(groups)
     let collectionCounts = matching.reduce(into: [String: Int]()) { counts, item in
       if let key = item.collectionKey { counts[key, default: 0] += 1 }
@@ -50,7 +52,7 @@ import Foundation
       }
     }
     return Presentation(
-      matching: matching, groups: groups, visibleGroups: visible, lists: lists,
+      matching: matching, groups: groups, groupCounts: groupCounts, visibleGroups: visible, lists: lists,
       collectionCounts: collectionCounts, categoryCounts: categoryCounts,
       total: groups.reduce(0) { $0 + $1.items.count }, shown: visible.reduce(0) { $0 + $1.items.count })
   }

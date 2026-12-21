@@ -8,14 +8,21 @@ final class WorkbenchWebSession {
   let webView: NativeWorkbenchWebView
   private let coordinator: Coordinator
 
+  /// Inject the native host marker and the direct primary routes that should not render a duplicate secondary sidebar.
+  static func nativeHostBootstrapScript() -> String {
+    let encodedPaths =
+      (try? JSONEncoder().encode(Destination.nativeDirectWebPaths)).flatMap { String(data: $0, encoding: .utf8) }
+      ?? "[]"
+    return "window.__craftHubNativeHost = 'macos'; window.__craftHubNativePrimaryPaths = \(encodedPaths);"
+  }
+
   init(url: URL, model: WorkbenchModel) {
     coordinator = Coordinator(model: model, origin: url)
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let scripts = configuration.userContentController
     scripts.addUserScript(
-      WKUserScript(
-        source: "window.__craftHubNativeHost = 'macos'", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      WKUserScript(source: Self.nativeHostBootstrapScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     scripts.addUserScript(
       WKUserScript(source: DesktopBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     scripts.addUserScript(

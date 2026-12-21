@@ -891,4 +891,71 @@ describe('integration workbench', () => {
     expect(invokeSpy).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('renders a compact status bar for a healthy connected source and falls back to the full card otherwise', async () => {
+    const store = useWorkbenchStore()
+    store.integrationContributions = [{
+      id: 'board',
+      pluginId: 'board',
+      source: 'host:board',
+      provider: { id: 'board', requires: '^1.0.0' },
+      providerVersion: '1.0.0',
+      actions: [
+        { id: 'status', title: 'Connection status', operation: 'connection.status', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+        { id: 'list', title: 'Items', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+      ],
+      views: [{
+        id: 'overview',
+        title: 'Board',
+        icon: 'builtin:hub',
+        placement: 'primary-sidebar',
+        scope: 'global',
+        blocks: [
+          { id: 'connection', type: 'connection-status', actionId: 'status' },
+          { id: 'items', type: 'entity-list', actionId: 'list' },
+        ],
+      }],
+    }]
+    let statusResponse: Record<string, unknown> = {
+      connected: true,
+      accountLabel: 'Alice (@alice)',
+      links: [
+        { title: 'Open Board', url: 'https://example.com/board' },
+        { title: 'Unsafe', url: 'javascript:alert(1)' },
+      ],
+    }
+    let resolveItems!: (value: IntegrationEntityPage) => void
+    const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockImplementation(async (_id, action) => {
+      if (action === 'status')
+        return statusResponse as any
+      return new Promise<IntegrationEntityPage>((resolve) => {
+        resolveItems = resolve
+      })
+    })
+    const wrapper = mount(IntegrationWorkbench, { props: { integrationId: 'board', viewId: 'overview' }, global: { plugins: [pinia] } })
+    try {
+      await flushPromises()
+      const connection = wrapper.get('[data-testid="integration-block-connection"]')
+      expect(connection.classes()).toContain('integration-block-compact')
+      expect(connection.get('.integration-connection-bar').text()).toContain('Alice (@alice)')
+      expect(connection.find('.integration-block-heading').exists()).toBe(false)
+      expect(connection.findAll('.integration-connection-bar-link').map(link => link.attributes('href'))).toEqual(['https://example.com/board'])
+
+      const loading = wrapper.get('[data-testid="integration-block-items"] [data-slot="loading-state"]')
+      expect(loading.classes()).toContain('ui-loading-state--section')
+      expect(loading.attributes('aria-busy')).toBe('true')
+
+      resolveItems({ items: [] })
+      await flushPromises()
+
+      statusResponse = { connected: false, message: 'Sign in required' }
+      await connection.get('button').trigger('click')
+      await flushPromises()
+      expect(connection.classes()).not.toContain('integration-block-compact')
+      expect(connection.find('.integration-block-heading').exists()).toBe(true)
+      expect(connection.text()).toContain('Sign in required')
+      expect(invoke).toHaveBeenCalled()
+    }
+    finally { wrapper.unmount() }
+  })
 })

@@ -2,7 +2,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { PersonalGitSyncResolution } from './personal-git-sync'
 import type { TodayFocusSnapshot } from './today-focus-snapshot'
-import type { CommandInputValues, ProjectAccentColor, ProjectCatalogSnapshot, ProjectDescriptionChange, WorkspaceManifest } from './types'
+import type { CommandInputValues, ProjectAccentColor, ProjectDescriptionChange, WorkspaceManifest } from './types'
 import type { UserConfigStatus } from './user-config'
 import type { ProjectChangeEvent } from './watcher'
 import { Buffer } from 'node:buffer'
@@ -16,6 +16,7 @@ import { z, ZodError } from 'zod'
 import { handleAccountRequest } from './accounts'
 import { AgentConnectionService } from './agent-connection'
 import { handleAgentConnectionRequest } from './agent-connection-http'
+import { AgentProgressError, agentProgressOpenRequestSchema, recordHandoffReceiptRequestSchema } from './agent-progress'
 import { applicationRevealRequestSchema } from './application-maintenance'
 import { CommandInputValidationError } from './command-inputs'
 import { CommandReviewError } from './command-review'
@@ -206,6 +207,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
   await runtime.accountSync.recover()
   const eventClients = new Set<ServerResponse>()
   const pendingMutations = new Set<Promise<void>>()
+  const inFlightTodaySnapshots = new Map<string, Promise<TodayFocusSnapshot>>()
   let shuttingDown = false
   const broadcastEvent = (name: string, event: unknown): void => {
     const message = `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`
@@ -229,10 +231,12 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
       .then(status => broadcastEvent('user-config-change', status))
       .catch(error => broadcastEvent('user-config-change', { error: error instanceof Error ? error.message : String(error) }))
   })
-  const watchProjects = async (): Promise<ProjectCatalogSnapshot> => {
+  let projectWatchStartup: Promise<void> | undefined
+  const watchProjects = async (): Promise<void> => {
+    if (shuttingDown)
+      return
     const snapshot = await runtime.projects.snapshot()
-    await Promise.allSettled(snapshot.projects.map(project => watcher.watch(project)))
-    return snapshot
+    await Promise.allSettled(snapshot.projects.map(project => shuttingDown ? Promise.resolve() : watcher.watch(project)))
   }
   let teamFollowStatus: Array<{ id: string, error?: string }> = []
   let refreshing = false
@@ -328,12 +332,32 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         const locale = url.searchParams.get('locale') ?? 'en'
         if (locale !== 'en' && locale !== 'zh-CN')
           return sendJson(response, 400, { error: 'Locale must be en or zh-CN' })
-        const snapshot = await todayFocusSnapshot(runtime, locale)
-        // An optional host cache must never turn a successful read into a failed business request.
-        try {
-          await options.onTodayFocusSnapshot?.(snapshot)
+        const cache = url.searchParams.get('cache')
+        if (cache !== null && cache !== 'only')
+          return sendJson(response, 400, { error: 'Cache mode must be only' })
+        const cacheOnly = cache === 'only'
+        let snapshot: TodayFocusSnapshot
+        if (cacheOnly) {
+          snapshot = await todayFocusSnapshot(runtime, locale, Date.now(), { cacheOnly: true })
         }
-        catch { /* The host reports its own cache errors without exposing paths or credentials here. */ }
+        else {
+          let pending = inFlightTodaySnapshots.get(locale)
+          if (!pending) {
+            pending = todayFocusSnapshot(runtime, locale).finally(() => {
+              if (inFlightTodaySnapshots.get(locale) === pending)
+                inFlightTodaySnapshots.delete(locale)
+            })
+            inFlightTodaySnapshots.set(locale, pending)
+          }
+          snapshot = await pending
+        }
+        // An optional host cache must never turn a successful read into a failed business request.
+        if (!cacheOnly) {
+          try {
+            await options.onTodayFocusSnapshot?.(snapshot)
+          }
+          catch { /* The host reports its own cache errors without exposing paths or credentials here. */ }
+        }
         return sendJson(response, 200, snapshot)
       }
 
@@ -367,6 +391,39 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         if (parts.length === 3 && parts[2] === 'focus')
           return sendJson(response, 200, await runtime.workAssistant.focus(input))
         return sendJson(response, 404, { error: 'Unknown work assistance operation' })
+      }
+
+      if (url.pathname === '/api/agent-progress' || url.pathname === '/api/agent-progress/open' || url.pathname === '/api/agent-progress/receipts') {
+        const declaredOrigin = options.publicOrigin ?? runtime.accountProvider?.publicOrigin
+        const origin = declaredOrigin ? new URL(declaredOrigin).origin : `http://${request.headers.host}`
+        if ((!declaredOrigin && !addressesThisSocket(request.headers.host ?? '', request))
+          || request.headers['sec-fetch-site'] === 'cross-site'
+          || (request.headers.origin && request.headers.origin !== origin)
+          || (request.method !== 'GET' && request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json')) {
+          return sendJson(response, 403, { error: 'Agent progress requires a same-origin JSON request' })
+        }
+        if (url.search)
+          return sendJson(response, 400, { error: 'Agent progress endpoints accept no query parameters' })
+        if (url.pathname === '/api/agent-progress') {
+          if (request.method !== 'GET')
+            return sendJson(response, 405, { error: 'Method not allowed' })
+          return sendJson(response, 200, await runtime.agentProgress.snapshot())
+        }
+        if (request.method !== 'POST')
+          return sendJson(response, 405, { error: 'Method not allowed' })
+        try {
+          if (url.pathname === '/api/agent-progress/open') {
+            const input = agentProgressOpenRequestSchema.parse(await jsonBody(request, 16 * 1024))
+            return sendJson(response, 200, await runtime.agentProgress.open(input))
+          }
+          const input = recordHandoffReceiptRequestSchema.parse(await jsonBody(request, 32 * 1024))
+          return sendJson(response, 201, await runtime.agentProgress.recordReceipt(input))
+        }
+        catch (error) {
+          if (error instanceof AgentProgressError)
+            return sendJson(response, error.statusCode, { error: error.message, ...(error.code ? { code: error.code } : {}) })
+          throw error
+        }
       }
 
       if (url.pathname === '/api/paseo/status' || url.pathname === '/api/paseo/dispatch') {
@@ -682,8 +739,12 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         }
       }
 
-      if (request.method === 'GET' && url.pathname === '/api/projects')
-        return sendJson(response, 200, await watchProjects())
+      if (request.method === 'GET' && url.pathname === '/api/projects') {
+        const snapshot = await runtime.projects.snapshot()
+        if (!shuttingDown)
+          void Promise.allSettled(snapshot.projects.map(project => watcher.watch(project)))
+        return sendJson(response, 200, snapshot)
+      }
 
       if (request.method === 'GET' && url.pathname === '/api/projects/owner-scopes') {
         const teamIds = (await runtime.ownerScopes.list()).filter(scope => scope.kind === 'team').map(scope => scope.id)
@@ -1250,7 +1311,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         if (typeof body.path !== 'string')
           return sendJson(response, 400, { error: 'path is required' })
         const project = await runtime.addProject(body.path)
-        await watcher.watch(project)
+        void watcher.watch(project).catch(() => {})
         return sendJson(response, 201, project)
       }
 
@@ -1815,8 +1876,12 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
       const cleanup = [
         disposeRuntime(),
       ]
-      if (!closeOptions.processExiting)
-        cleanup.push(watcher.close())
+      if (!closeOptions.processExiting) {
+        cleanup.push((async () => {
+          await watcher.close()
+          await projectWatchStartup
+        })())
+      }
       const results = await Promise.allSettled(cleanup)
       // Electron's network service can retain connections after its windows close.
       // Finish stateful cleanup before releasing sockets that would otherwise block exit.
@@ -1835,10 +1900,11 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
   try {
     if (process.env.CRAFT_HUB_DEVICE_CONFIG)
       stopDeliveryConnection = await startDeliveryConnection(runtime, process.env.CRAFT_HUB_DEVICE_CONFIG)
-    await watchProjects()
-    await runtime.settings.startWatching()
-    await runtime.userConfig.startWatching()
-    await runtime.documentSpaces.startWatching()
+    await Promise.all([
+      runtime.settings.startWatching(),
+      runtime.userConfig.startWatching(),
+      runtime.documentSpaces.startWatching(),
+    ])
     heartbeat = setInterval(() => {
       for (const client of eventClients)
         client.write(': keep-alive\n\n')
@@ -1847,6 +1913,8 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
       server.once('error', reject)
       server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
     })
+    if (!shuttingDown)
+      projectWatchStartup = watchProjects().catch(() => {})
     if (runtime.hostEnvironment.kind === 'local') {
       void refreshSoftwareSources().catch(() => {})
       softwareSourceTimer = setInterval(() => {

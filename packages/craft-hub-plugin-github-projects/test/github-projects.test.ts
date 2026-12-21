@@ -1,4 +1,5 @@
 import type { GhCommandRunner } from '../src/index'
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { createGitHubProjectsPlugin } from '../src/index'
 
@@ -217,6 +218,10 @@ describe('github-projects host plugin', () => {
     expect(await connected.integrationProviders![0]!.connectionStatus({})).toEqual({
       connected: true,
       accountLabel: 'Octo Cat (@octocat)',
+      session: {
+        cacheKey: createHash('sha256').update('octocat').digest('hex'),
+        cacheReads: true,
+      },
       links: [{ title: 'GitHub Projects', url: 'https://github.com/octocat?tab=projects' }],
     })
   })
@@ -225,6 +230,8 @@ describe('github-projects host plugin', () => {
     const userProject = sampleSnapshot.data.viewer.projectsV2.nodes[0]!
     const orgProject = sampleSnapshot.data.viewer.organizations.nodes[0]!.projectsV2.nodes[0]!
     const runGh = vi.fn<GhCommandRunner>(async (args) => {
+      if (args.includes('p0=PVT_user_1') && args.includes('p1=PVT_org_2'))
+        return jsonStdout({ data: { p0: userProject, p1: orgProject } })
       if (args.includes('projectId=PVT_user_1'))
         return jsonStdout({ data: { node: userProject } })
       if (args.includes('projectId=PVT_org_2'))
@@ -244,6 +251,8 @@ describe('github-projects host plugin', () => {
     const adapter = plugin.integrationProviders![0]!.workItems!
 
     const page = await adapter.list({ integrationId: 'github-projects', locale: 'en' }, {})
+    // Discover + 1 batched detail call for both projects.
+    expect(runGh).toHaveBeenCalledTimes(2)
     expect(page.currentUser).toEqual({ id: 'octocat', label: 'Octo Cat' })
     expect(page.coverage).toBe('partial')
     expect(page.collections).toEqual([
@@ -321,10 +330,23 @@ describe('github-projects host plugin', () => {
     expect(updated.statusLabel).toBe('In Progress')
     expect(updated.statusCategory).toBe('active')
 
+    // get + transitions shared 1 cached fetchProjectItem, then updateStatus ran mutation + fresh get.
+    const itemFetches = runGh.mock.calls.filter(call => call[0].includes('itemId=PVTI_1') && !call[0].join(' ').includes('updateProjectV2ItemFieldValue'))
+    expect(itemFetches).toHaveLength(2)
+
     const [mutationArgs] = runGh.mock.calls.find(call => call[0].join(' ').includes('updateProjectV2ItemFieldValue'))!
     expect(mutationArgs).toContain('projectId=PVT_user_1')
     expect(mutationArgs).toContain('itemId=PVTI_1')
     expect(mutationArgs).toContain('fieldId=F_status')
     expect(mutationArgs).toContain('optionId=opt_doing')
+  })
+
+  it('classifies deprecated statuses as cancelled so they do not rank in Today Focus', async () => {
+    const plugin = createGitHubProjectsPlugin({
+      runGh: async () => jsonStdout(sampleItemDetail('opt_deprecated', 'Deprecated')),
+    })
+    const adapter = plugin.integrationProviders![0]!.workItems!
+    const detail = await adapter.get!({ integrationId: 'github-projects' }, { itemId: 'PVTI_1' })
+    expect(detail.statusCategory).toBe('cancelled')
   })
 })

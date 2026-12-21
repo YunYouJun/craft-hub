@@ -45,6 +45,20 @@ struct WorkSourceBrowserHost: NSViewRepresentable {
   var workItemActions: WorkItemQuickActionsModel
   @ObservationIgnored var revision: String
   @ObservationIgnored var openSource: () -> Void
+  @ObservationIgnored private var cachedBrowser: TodayWorkBrowser?
+  @ObservationIgnored private var cachedSelection: WorkItemsBrowserSelection?
+  @ObservationIgnored private var cachedPresentation: WorkItemsBrowserSelection.Presentation?
+
+  func presentation(for selection: WorkItemsBrowserSelection) -> WorkItemsBrowserSelection.Presentation {
+    if let cachedPresentation, cachedBrowser == browser, cachedSelection == selection {
+      return cachedPresentation
+    }
+    let computed = selection.presentation(browser)
+    cachedBrowser = browser
+    cachedSelection = selection
+    cachedPresentation = computed
+    return computed
+  }
 
   init(
     identity: WorkSourceBrowserIdentity, state: WorkSourceBrowserSelectionState, revision: String,
@@ -85,7 +99,8 @@ private struct WorkSourceBrowserPageView: View {
     @Bindable var state = model.state
     WorkItemsBrowserView(
       browser: model.browser, openSource: { model.openSource() },
-      sourceIcon: model.sourceIcon, workItemActions: model.workItemActions, selection: $state.selection)
+      sourceIcon: model.sourceIcon, workItemActions: model.workItemActions, selection: $state.selection,
+      precomputedPresentation: model.presentation(for: state.selection))
   }
 }
 
@@ -163,9 +178,9 @@ private struct WorkSourceBrowserPageView: View {
       } else if switchingSource {
         // Animate the retained page's composite without animating or rebuilding its table rows.
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
+        fade.fromValue = 0.82
         fade.toValue = 1
-        fade.duration = 0.16
+        fade.duration = 0.10
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         host.layer?.add(fade, forKey: Self.transitionKey)
       }

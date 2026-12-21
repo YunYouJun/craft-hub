@@ -511,6 +511,8 @@ export class PluginManager {
   private operationTail: Promise<void> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
   private readonly documentPackageRequests = new Map<string, Promise<{ packagePath: string, manifest: PluginManifestV1 }>>()
+  private readonly localPluginStats = new Map<string, { mtimeMs: number, size: number }>()
+  private readonly iconDataUrlCache = new Map<string, { mtimeMs: number, size: number, dataUrl?: string }>()
   private shadowedUserSources: MarketplaceSource[] = []
   private state: MarketplaceState
 
@@ -1037,6 +1039,29 @@ export class PluginManager {
       })))
   }
 
+  private async cachedPackageIconDataUrl(packagePath: string, icon: string): Promise<string | undefined> {
+    if (!icon || icon.startsWith('builtin:') || icon.startsWith('data:') || icon.startsWith('https://'))
+      return undefined
+    const key = `${packagePath}\0${icon}`
+    const iconPath = resolve(packagePath, icon)
+    const metadata = await stat(iconPath).catch(() => undefined)
+    if (!metadata || !metadata.isFile()) {
+      this.iconDataUrlCache.delete(key)
+      return undefined
+    }
+    const cached = this.iconDataUrlCache.get(key)
+    if (cached && cached.mtimeMs === metadata.mtimeMs && cached.size === metadata.size)
+      return cached.dataUrl
+    const dataUrl = await readPackageIconDataUrl(packagePath, icon)
+    if (this.iconDataUrlCache.size >= 256) {
+      const oldest = this.iconDataUrlCache.keys().next().value
+      if (oldest !== undefined)
+        this.iconDataUrlCache.delete(oldest)
+    }
+    this.iconDataUrlCache.set(key, { mtimeMs: metadata.mtimeMs, size: metadata.size, dataUrl })
+    return dataUrl
+  }
+
   /** Return active declarative integrations without executing plugin code. */
   async integrationContributions(): Promise<InstalledIntegrationContribution[]> {
     await this.initialize()
@@ -1047,7 +1072,7 @@ export class PluginManager {
         ...structuredClone(integration),
         views: await Promise.all(integration.views.map(async view => ({
           ...structuredClone(view),
-          icon: await readPackageIconDataUrl(plugin.packagePath, view.icon) ?? view.icon,
+          icon: await this.cachedPackageIconDataUrl(plugin.packagePath, view.icon) ?? view.icon,
         }))),
         pluginId: plugin.package,
         source: `plugin:${plugin.package}@${plugin.version}`,
@@ -1077,7 +1102,7 @@ export class PluginManager {
       .filter(plugin => this.pluginActive(plugin))
       .flatMap(plugin => plugin.manifest.contributes.workbenches.map(async workbench => ({
         ...localizeWorkbench(workbench, locale),
-        icon: workbench.icon && (await readPackageIconDataUrl(plugin.packagePath, workbench.icon) ?? workbench.icon),
+        icon: workbench.icon && (await this.cachedPackageIconDataUrl(plugin.packagePath, workbench.icon) ?? workbench.icon),
         pluginId: plugin.package,
         pluginName: plugin.manifest.localizations?.[locale]?.displayName ?? plugin.manifest.displayName,
         pluginVersion: plugin.version,
@@ -1300,9 +1325,16 @@ export class PluginManager {
     let changed = forcePersist
     for (const linked of targets) {
       try {
+        const packageJsonPath = join(resolve(linked.packagePath), 'package.json')
+        const packageStat = await stat(packageJsonPath).catch(() => undefined)
+        const cachedStat = this.localPluginStats.get(linked.packagePath)
+        if (!forcePersist && !linked.error && packageStat && cachedStat && cachedStat.mtimeMs === packageStat.mtimeMs && cachedStat.size === packageStat.size)
+          continue
         const refreshed = await this.readLocalPlugin(linked.packagePath)
         if (refreshed.package !== linked.package)
           throw new Error(`Local plugin package identity changed from ${linked.package} to ${refreshed.package}`)
+        if (packageStat)
+          this.localPluginStats.set(linked.packagePath, { mtimeMs: packageStat.mtimeMs, size: packageStat.size })
         const next = {
           ...refreshed,
           linkedAt: linked.linkedAt,
@@ -1319,6 +1351,7 @@ export class PluginManager {
         }
       }
       catch (error) {
+        this.localPluginStats.delete(linked.packagePath)
         const localPathExists = await stat(resolve(linked.packagePath)).then(() => true, statError => (statError as NodeJS.ErrnoException).code === 'ENOENT' ? false : Promise.reject(statError))
         if (!localPathExists) {
           this.state.linked = this.state.linked.filter(plugin => plugin !== linked)

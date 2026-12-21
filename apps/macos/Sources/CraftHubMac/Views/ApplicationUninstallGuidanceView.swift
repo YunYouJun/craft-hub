@@ -24,7 +24,9 @@ struct ApplicationUninstallGuidanceView: View {
         .font(.callout).foregroundStyle(.secondary)
         if let error = model.error { NativeErrorView(message: error) }
         if let notice = model.notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
-        if model.loading { ProgressView(text.copy("正在读取本机应用…", "Reading Local Applications…")) }
+        if model.loading {
+          NativeLoadingView(title: text.copy("正在读取本机应用…", "Reading Local Applications…"), style: .section)
+        }
         if let snapshot = model.snapshot {
           if !snapshot.supported {
             Text(text.copy("本机应用探测需要 macOS。", "Local application inspection requires macOS."))
@@ -59,7 +61,9 @@ struct ApplicationUninstallGuidanceView: View {
               )
               .font(.callout).foregroundStyle(.secondary)
             }
-            if model.inspecting { ProgressView(text.copy("正在查找卸载入口…", "Looking for Uninstall Entry Points…")) }
+            if model.inspecting {
+              NativeLoadingView(title: text.copy("正在查找卸载入口…", "Looking for Uninstall Entry Points…"), style: .section)
+            }
             if let guidance = model.guidance { detail(guidance) }
           }
         }

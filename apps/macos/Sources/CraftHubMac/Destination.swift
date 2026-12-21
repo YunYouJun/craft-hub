@@ -17,12 +17,13 @@ enum ToolsPage: String {
 
 /// A primary workbench destination shown in the native sidebar, mapped to a web route.
 enum Destination: String, CaseIterable, Identifiable {
-  case overview, tasks, board, projects, spaces, tools, software, environment, workbenches, marketplace, diagnostics
+  case overview, tasks, board, activity, projects, spaces, tools, software, environment, workbenches, marketplace,
+    diagnostics
 
   var id: String { rawValue }
 
   static let primary: [Destination] = [
-    .overview, .tasks, .board, .projects, .spaces, .tools, .software, .environment, .workbenches,
+    .overview, .tasks, .board, .activity, .projects, .spaces, .tools, .software, .environment, .workbenches,
   ]
   static let manage: [Destination] = [.marketplace, .diagnostics]
 
@@ -31,6 +32,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case .overview: "/overview"
     case .tasks: "/integrations/yunlefun-todo/tasks"
     case .board: "/integrations/github-projects/board"
+    case .activity: "/activity"
     case .projects: "/"
     case .spaces: "/spaces"
     case .tools: "/tools"
@@ -47,6 +49,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case .overview: "house"
     case .tasks: "checklist"
     case .board: "rectangle.split.3x1"
+    case .activity: "bolt.horizontal.circle"
     case .projects: "folder"
     case .spaces: "doc.text"
     case .tools: "wrench.and.screwdriver"
@@ -64,12 +67,18 @@ enum Destination: String, CaseIterable, Identifiable {
     [.overview, .projects, .tools, .software, .marketplace, .diagnostics].contains(self)
   }
 
+  /// Web destinations promoted directly into the native sidebar; they have no secondary section sidebar of their own.
+  static var nativeDirectWebPaths: [String] {
+    primary.filter { !$0.isNative && $0 != .environment && $0 != .workbenches && $0 != .spaces }.map(\.path)
+  }
+
   /// The destination a web route belongs to, so the sidebar follows in-page navigation.
   static func matching(path: String) -> Destination? {
     if path == "/" { return .projects }
     if path == "/navigation" { return .tools }
     if path.split(separator: "?").first == Substring(tasks.path) { return .tasks }
     if path.split(separator: "?").first == Substring(board.path) { return .board }
+    if path.split(separator: "?").first == Substring(activity.path) { return .activity }
     if path.hasPrefix("/integrations/") { return .workbenches }
     return
       allCases
@@ -108,6 +117,7 @@ struct L10n {
     switch destination {
     case .tasks: chinese ? "待办" : "Tasks"
     case .board: chinese ? "看板" : "Board"
+    case .activity: chinese ? "任务进度" : "Activity"
     case .overview: chinese ? "首页" : "Home"
     case .projects: chinese ? "项目" : "Projects"
     case .spaces: chinese ? "文档空间" : "Document Spaces"

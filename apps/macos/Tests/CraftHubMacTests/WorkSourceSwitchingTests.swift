@@ -240,4 +240,38 @@ private func switchingSnapshot(
       #expect(results.numberOfRows == expectedCollectionItems + 1)
     }
   }
+
+  @Test func preferredSourceSkipsDisconnectedFirstSourceAndPreservesManualSelection() {
+    let browser = TodayWorkBrowser(collections: [], projectMode: false, items: [])
+    let disconnected = TodayFocusSnapshot.Source(
+      key: "a", title: "Tasks", path: "/integrations/a/tasks", state: "disconnected", complete: false, cached: false,
+      count: 0)
+    let cached = TodayFocusSnapshot.Source(
+      key: "b", title: "Board", path: "/integrations/b/board", state: "loaded", complete: true, cached: true,
+      count: 5, browser: browser)
+    let live = TodayFocusSnapshot.Source(
+      key: "c", title: "Issues", path: "/integrations/c/issues", state: "loaded", complete: true, cached: false,
+      count: 23, browser: browser)
+
+    #expect(WorkSourcePresentation.preferredSource(in: [disconnected, cached, live], selectedKey: nil)?.key == "c")
+    #expect(WorkSourcePresentation.preferredSource(in: [disconnected, cached], selectedKey: nil)?.key == "b")
+    #expect(WorkSourcePresentation.preferredSource(in: [disconnected, cached, live], selectedKey: "a")?.key == "a")
+    #expect(WorkSourcePresentation.bestAvailableSource(in: [disconnected, cached, live], excluding: "a")?.key == "c")
+  }
+
+  @Test func resolveDisplayTitlesDisambiguatesDuplicateSourcesWithSectionAndAccount() {
+    let s1 = TodayFocusSnapshot.Source(
+      key: "1", title: "Tracker", sectionTitle: "Stories", path: "/integrations/t/s", state: "loaded",
+      complete: true, cached: false, count: 0, accountLabel: "alice")
+    let s2 = TodayFocusSnapshot.Source(
+      key: "2", title: "Tracker", sectionTitle: "Bugs", path: "/integrations/t/b", state: "loaded",
+      complete: true, cached: false, count: 0, accountLabel: "alice")
+    let s3 = TodayFocusSnapshot.Source(
+      key: "3", title: "Unique", sectionTitle: "List", path: "/integrations/u/l", state: "loaded",
+      complete: true, cached: false, count: 1)
+    let titles = WorkSourcePresentation.resolveDisplayTitles([s1, s2, s3])
+    #expect(titles["1"] == "Tracker · Stories")
+    #expect(titles["2"] == "Tracker · Bugs")
+    #expect(titles["3"] == "Unique")
+  }
 }

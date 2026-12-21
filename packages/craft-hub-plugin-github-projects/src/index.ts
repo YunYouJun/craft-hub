@@ -1,5 +1,6 @@
 import type { CraftHubPlugin, IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, IntegrationEntityQuery, IntegrationProviderContext, IntegrationStatusTransitionPage } from 'craft-hub'
 import type { GhCommandRunner, GhProject, GhProjectFieldValue, GhProjectItem, GhViewer } from './client'
+import { createHash } from 'node:crypto'
 import { createGitHubProjectsClient } from './client'
 
 export type { GhCommandRunner }
@@ -18,7 +19,7 @@ function mapStatusCategory(label: string | undefined, contentState: string | nul
   const normalized = (label ?? '').trim().toLowerCase()
   if (['done', 'completed', 'shipped', 'released'].includes(normalized))
     return 'done'
-  if (['cancelled', 'canceled', 'won\'t fix', 'wontfix', 'dropped'].includes(normalized))
+  if (['cancelled', 'canceled', 'won\'t fix', 'wontfix', 'dropped', 'deprecated', 'archived', 'obsolete'].includes(normalized))
     return 'cancelled'
   if (['in review', 'review', 'reviewing'].includes(normalized))
     return 'review'
@@ -216,6 +217,10 @@ export function createGitHubProjectsPlugin(options: { runGh?: GhCommandRunner } 
         return {
           connected: true,
           accountLabel: result.viewer.name ? `${result.viewer.name} (@${result.viewer.login})` : `@${result.viewer.login}`,
+          session: {
+            cacheKey: createHash('sha256').update(result.viewer.login).digest('hex'),
+            cacheReads: true,
+          },
           links: [{ title: 'GitHub Projects', url: `https://github.com/${encodeURIComponent(result.viewer.login)}?tab=projects` }],
         }
       case 'missing-cli':

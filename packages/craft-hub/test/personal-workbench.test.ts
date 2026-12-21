@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultPersonalWorkbenchHome, isRaycastCommandUrl, personalWorkbenchToolLaunchForUrl, personalWorkbenchToolSchema } from '../src/personal-workbench'
+import { createDefaultPersonalWorkbenchHome, isRaycastCommandUrl, matchesWorkbenchDomainView, personalWorkbenchToolLaunchForUrl, personalWorkbenchToolSchema, resolveIntegrationDomain, resolvePathDomain, resolveProjectDomain, toolMatchesWorkbenchDomainView } from '../src/personal-workbench'
 
 const tool = { id: 'launcher', title: 'Launcher', url: 'https://example.com/', group: 'Tools' }
 
@@ -51,6 +51,60 @@ describe('personal workbench launch contracts', () => {
 
   it.each(['https://ghostty.org', 'https://ghostty.org/'])('infers the fixed Ghostty launcher for its official homepage %s', (url) => {
     expect(personalWorkbenchToolLaunchForUrl(url)).toEqual({ application: 'ghostty' })
+  })
+
+  it.each([
+    ['https://paseo.sh', 'paseo'],
+    ['https://paseo.sh/', 'paseo'],
+    ['https://www.onorca.dev', 'orca'],
+    ['https://www.onorca.dev/', 'orca'],
+    ['https://antigravity.google/', 'antigravity'],
+    ['https://cursor.com/', 'cursor'],
+    ['https://code.visualstudio.com/', 'vscode'],
+    ['https://t3.codes/', 't3code'],
+  ])('infers canonical launcher for %s -> %s', (url, application) => {
+    expect(personalWorkbenchToolLaunchForUrl(url)).toEqual({ application })
+  })
+
+  it('validates expanded known application presets and rejects unknown or extra options', () => {
+    for (const application of ['paseo', 'orca', 'codex', 'antigravity', 'cursor', 'vscode', 'ghostty', 't3code', 'raycast'] as const)
+      expect(personalWorkbenchToolSchema.parse({ ...tool, launch: { application } }).launch).toEqual({ application })
+    expect(personalWorkbenchToolSchema.safeParse({ ...tool, launch: { application: 'paseo', commandUrl: 'paseo://open' } }).success).toBe(false)
+    expect(personalWorkbenchToolSchema.safeParse({ ...tool, domain: 'work' }).success).toBe(true)
+    expect(personalWorkbenchToolSchema.safeParse({ ...tool, domain: 'other' }).success).toBe(false)
+  })
+
+  it('resolves work and personal domains by explicit ID before longest boundary-aligned path prefix', () => {
+    const config = {
+      activeView: 'work' as const,
+      integrations: { 'github-projects': 'personal' as const, 'team-issues': 'work' as const },
+      projects: { 'override-personal': 'personal' as const },
+      pathPrefixes: [
+        { prefix: '~/repos', domain: 'personal' as const },
+        { prefix: '~/repos/work', domain: 'work' as const },
+      ],
+    }
+    expect(resolveIntegrationDomain('github-projects', config)).toBe('personal')
+    expect(resolveIntegrationDomain('team-issues', config)).toBe('work')
+    expect(resolveIntegrationDomain('unknown-source', config)).toBe('unclassified')
+
+    expect(resolveProjectDomain({ id: 'override-personal', path: '/Users/alice/repos/work/app' }, config, '/Users/alice')).toBe('personal')
+    expect(resolveProjectDomain({ id: 'work-svc', path: '/Users/alice/repos/work/svc' }, config, '/Users/alice')).toBe('work')
+    expect(resolveProjectDomain({ id: 'not-work', path: '/Users/alice/repos/workshop' }, config, '/Users/alice')).toBe('personal')
+    expect(resolveProjectDomain({ id: 'other', path: '/tmp/sandbox' }, config, '/Users/alice')).toBe('unclassified')
+
+    const matched = resolvePathDomain('~/repos/work/svc/packages/api', [
+      { id: 'repo-root', name: 'Work Root', path: '/Users/alice/repos/work' },
+      { id: 'work-svc', name: 'Work Service', path: '/Users/alice/repos/work/svc' },
+    ], config, '/Users/alice')
+    expect(matched).toEqual({ domain: 'work', project: { id: 'work-svc', name: 'Work Service' } })
+
+    expect(matchesWorkbenchDomainView('unclassified', 'all')).toBe(true)
+    expect(matchesWorkbenchDomainView('unclassified', 'work')).toBe(false)
+    expect(matchesWorkbenchDomainView('unclassified', 'work', { includeUnclassified: true })).toBe(true)
+    expect(toolMatchesWorkbenchDomainView({ domain: undefined }, 'work')).toBe(true)
+    expect(toolMatchesWorkbenchDomainView({ domain: 'all' }, 'personal')).toBe(true)
+    expect(toolMatchesWorkbenchDomainView({ domain: 'work' }, 'personal')).toBe(false)
   })
 
   it.each([

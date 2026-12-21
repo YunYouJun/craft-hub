@@ -86,7 +86,14 @@ struct ProjectDetailsView: View {
   private func projectHeader(_ snapshot: ProjectDetails) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Label(snapshot.project.name, systemImage: "folder").font(.title2)
+        if let domain = RepositoryHost.domain(inCheckoutPath: snapshot.project.path) {
+          HStack(spacing: 8) {
+            RepositoryHostIcon(domain: domain, size: 22, fallback: .symbol("folder"))
+            Text(snapshot.project.name).font(.title2)
+          }
+        } else {
+          Label(snapshot.project.name, systemImage: "folder").font(.title2)
+        }
         Spacer()
         Text(
           snapshot.project.trust == "trusted"
