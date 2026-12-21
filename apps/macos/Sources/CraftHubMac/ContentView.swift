@@ -47,6 +47,12 @@ struct ContentView: View {
         }
       }
       .listStyle(.sidebar)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        SidebarAccountBar { pane in
+          model.settings.requestedPane = pane
+          model.run("settings")
+        }
+      }
       .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 280)
       .dropDestination(for: URL.self) { urls, _ in
         guard urls.contains(where: \.isFileURL) else { return false }

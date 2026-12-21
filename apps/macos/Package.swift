@@ -23,6 +23,7 @@ let package = Package(
         .product(name: "SwiftTerm", package: "SwiftTerm"),
         .product(name: "YunleAuth", package: "ylf"),
         .product(name: "YunleAuthBrowser", package: "ylf"),
+        .product(name: "YunleAccountUI", package: "ylf"),
       ],
       resources: [
         .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"), .copy("Resources/RepositoryIcons"),
