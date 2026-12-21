@@ -99,7 +99,7 @@ describe('agent progress service', () => {
       codexHome: '/Users/alice/.codex',
       exists: path => path.endsWith('.app') || path.endsWith('/bin/paseo') || path.endsWith('/bin/orca') || path.endsWith('/agy'),
       execCommand,
-      readDir: async path => path === '/Users/alice/.codex/sessions'
+      readDir: async path => path === join('/Users/alice/.codex', 'sessions')
         ? [{ name: 'rollout-2026-12-21.jsonl', isDirectory: () => false, isFile: () => true }]
         : [],
       stat: async () => ({ mtimeMs: now - 60_000 }),
