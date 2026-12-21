@@ -16,6 +16,7 @@ import IntegrationEntityStatus from './IntegrationEntityStatus.vue'
 import IntegrationStatusTransitionControl from './IntegrationStatusTransitionControl.vue'
 import IntegrationWorkItemDetail from './IntegrationWorkItemDetail.vue'
 import { useWorkbenchStore } from './store'
+import { useWorkItemTagFilter } from './work-item-tag-filter'
 import VisualIcon from './VisualIcon.vue'
 import WorkHandoffDialog from './WorkHandoffDialog.vue'
 
@@ -165,6 +166,8 @@ const statusSelection = ref<string>(props.statusFilter ?? 'all')
 const projectSelection = ref<string>('all')
 const viewMode = ref<'list' | 'board'>(props.defaultViewMode ?? 'list')
 const statusFilterId = useId()
+const tagFilterId = useId()
+const { tagSelection, tagOptions, matchesTag } = useWorkItemTagFilter(() => props.items)
 const projectFilterId = useId()
 const assigneeFilterId = useId()
 const identityHintId = useId()
@@ -294,11 +297,14 @@ const statusOptions = computed(() => {
     ...[...counts].map(([value, entry]) => ({ value, label: `${entry.label} (${entry.count})` })),
   ]
 })
+function unassignedItem(item: IntegrationEntity): boolean {
+  return !item.assignees?.length && item.personalMembership?.relation !== 'owned'
+}
 const assigneeOptions = computed(() => {
   const accounts = new Map<string, { label: string, count: number }>()
   let unassigned = 0
   for (const item of props.items) {
-    if (!item.assignees?.length)
+    if (unassignedItem(item))
       unassigned++
     for (const id of new Set(item.assignees?.map(account => account.id) ?? [])) {
       const account = item.assignees!.find(account => account.id === id)!
@@ -324,7 +330,7 @@ const projectEntries = computed(() => {
   }
   return [...map.entries()].map(([id, title]) => ({ id, title }))
 })
-const hasProjectFilter = computed(() => !props.configurationActionId && projectEntries.value.length > 0 && props.items.some(item => item.project))
+const hasProjectFilter = computed(() => !props.configurationActionId && projectEntries.value.length > 0 && (props.items.some(item => item.project) || props.collections?.some(list => list.shared)))
 const projectOptions = computed(() => [
   { value: 'all', label: copy('全部项目', 'All projects') },
   ...projectEntries.value.map(entry => ({ value: entry.id, label: entry.title })),
@@ -337,7 +343,9 @@ const canToggleBoard = computed(() => !props.configurationActionId && (props.def
 const visibleItems = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase()
   return props.items.filter((item) => {
-    if (hasProjectFilter.value && projectSelection.value !== 'all' && item.project?.id !== projectSelection.value)
+    if (!matchesTag(item))
+      return false
+    if (hasProjectFilter.value && projectSelection.value !== 'all' && (item.project?.id ?? item.sourceRef?.containerId) !== projectSelection.value)
       return false
     if (props.statusFilter && statusSelection.value === 'active' && !isActiveWorkItem(item))
       return false
@@ -353,7 +361,7 @@ const visibleItems = computed(() => {
         return false
       if (assigneeSelection.value !== 'current-user' && accountId && !item.assignees?.some(account => account.id === accountId))
         return false
-      if (assigneeSelection.value === 'unassigned' && item.assignees?.length)
+      if (assigneeSelection.value === 'unassigned' && !unassignedItem(item))
         return false
     }
     return !keyword || searchableValues(item).some(value => value.toLocaleLowerCase().includes(keyword))
@@ -449,7 +457,7 @@ function entityKey(item: IntegrationEntity): string {
 
 const collapsedKeys = ref(new Set<string>())
 // A new search or filter should reveal its matches, even inside a collapsed branch.
-watch([query, statusSelection, assigneeSelection], () => collapsedKeys.value = new Set())
+watch([query, statusSelection, assigneeSelection, tagSelection], () => collapsedKeys.value = new Set())
 function toggleBranch(key: string): void {
   const next = new Set(collapsedKeys.value)
   if (next.has(key))
@@ -543,6 +551,10 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
         <Icon name="search" />
         <Input v-model="query" type="search" :placeholder="t('integrationFilterItems')" :aria-label="t('integrationFilterItems')" />
       </label>
+      <div v-if="tagOptions.length > 1" class="integration-project-filter">
+        <label :for="tagFilterId">{{ copy('标签', 'Tag') }}</label>
+        <FormSelect :id="tagFilterId" v-model="tagSelection" :options="tagOptions" />
+      </div>
       <div v-if="hasProjectFilter" class="integration-project-filter">
         <label :for="projectFilterId">{{ copy('项目', 'Project') }}</label>
         <FormSelect :id="projectFilterId" v-model="projectSelection" :options="projectOptions" data-testid="project-filter" />

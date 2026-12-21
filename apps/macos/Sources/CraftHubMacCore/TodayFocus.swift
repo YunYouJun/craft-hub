@@ -223,9 +223,15 @@ public struct TodayWorkBrowser: Codable, Equatable, Sendable {
       self.title = title
     }
   }
+  public struct Assignee: Codable, Equatable, Sendable {
+    public let key: String
+    public let label: String
+  }
   public struct Item: Codable, Equatable, Identifiable, Sendable {
     public let key: String
     public let title: String
+    public let tags: [String]?
+    public let assignees: [Assignee]?
     public let collectionKey: String?
     public let status: String?
     public let type: String?
@@ -236,10 +242,13 @@ public struct TodayWorkBrowser: Codable, Equatable, Sendable {
     public var id: String { key }
     public init(
       key: String, title: String, collectionKey: String? = nil, status: String? = nil, type: String? = nil,
-      url: String? = nil, due: String? = nil, actionTarget: WorkItemActionTarget? = nil, categories: [String] = []
+      tags: [String]? = nil, assignees: [Assignee]? = nil, url: String? = nil, due: String? = nil,
+      actionTarget: WorkItemActionTarget? = nil, categories: [String] = []
     ) {
       self.key = key
       self.title = title
+      self.tags = tags
+      self.assignees = assignees
       self.collectionKey = collectionKey
       self.status = status
       self.type = type

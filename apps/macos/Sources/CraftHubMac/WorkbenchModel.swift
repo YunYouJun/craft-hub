@@ -187,6 +187,14 @@ final class WorkbenchModel {
     resourceBridge.connect(preferencesClient)
     connectionBrowser.connect(preferencesClient)
     workItemActions.connect(preferencesClient)
+    workItemActions.handoff = { [weak self] source in
+      guard let self, canLeaveWebOperation(), projectCommand.canChangeContext,
+        let data = try? JSONEncoder().encode(source)
+      else { return }
+      workItemActions.close()
+      let reference = String(decoding: data, as: UTF8.self)
+      requestWebContent("window.dispatchEvent(new CustomEvent('craft-hub-work-handoff', { detail: \(reference) }))")
+    }
     workItemActions.completed = { [weak self] _ in
       guard let self else { return }
       await self.today.refreshWorkItems()

@@ -41,6 +41,7 @@ export const workItemFieldsSchema = z.object({
   reminderDate: workItemDueDateSchema.optional(),
   updatedAt: instantSchema.optional(),
   important: z.boolean().optional(),
+  tags: z.array(identitySchema).optional(),
   project: classificationSchema.optional(),
   type: classificationSchema.optional(),
 }).passthrough().superRefine((item, context) => {
@@ -55,7 +56,7 @@ export const workItemFieldsSchema = z.object({
 
 /** Provider-declared coverage and snapshot time, independent of opaque pagination cursors. */
 export const workItemPageFieldsSchema = z.object({
-  collections: z.array(z.object({ id: identitySchema, title: z.string().min(1).max(512) }).strict()).optional(),
+  collections: z.array(z.object({ id: identitySchema, shared: z.boolean().optional(), title: z.string().min(1).max(512) }).strict()).optional(),
   coverage: z.enum(['complete', 'partial']).optional(),
   fetchedAt: instantSchema.optional(),
   nextCursor: z.string().min(1).max(8192).optional(),
@@ -116,6 +117,15 @@ export function isActiveWorkItem(item: IntegrationEntity): boolean {
 
 /** Return unfinished personal work only when the authorized account and membership agree. */
 export function personalActiveWork(page: IntegrationEntityPage): IntegrationEntity[] {
+  return activeItems(page, new Set())
+}
+
+/** Include explicit shared collections in the source browser only, keeping personal focus separate. */
+export function browsableActiveWork(page: IntegrationEntityPage): IntegrationEntity[] {
+  return activeItems(page, new Set(page.collections?.filter(list => list.shared).map(list => list.id)))
+}
+
+function activeItems(page: IntegrationEntityPage, shared: Set<string>): IntegrationEntity[] {
   const userId = page.currentUser?.id
   if (!userId)
     return []
@@ -123,7 +133,7 @@ export function personalActiveWork(page: IntegrationEntityPage): IntegrationEnti
   return page.items.filter((item) => {
     if (!isActiveWorkItem(item))
       return false
-    if (!isPersonalWorkItem(item, page.currentUser))
+    if (!isPersonalWorkItem(item, page.currentUser) && !(item.sourceRef?.accountId === userId && shared.has(item.sourceRef.containerId)))
       return false
     const key = workItemIdentityKey(item)
     if (seen.has(key))

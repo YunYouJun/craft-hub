@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { FormSelectOption } from './index'
 import { computed } from 'vue'
 import Select from './Select.vue'
 import SelectContent from './SelectContent.vue'
@@ -7,12 +8,6 @@ import SelectItem from './SelectItem.vue'
 import SelectOptionContent from './SelectOptionContent.vue'
 import SelectTrigger from './SelectTrigger.vue'
 import SelectValue from './SelectValue.vue'
-
-export interface FormSelectOption {
-  value: string
-  label?: string
-  icon?: string
-}
 
 const props = withDefaults(defineProps<{
   modelValue?: string

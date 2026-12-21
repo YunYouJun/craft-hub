@@ -223,6 +223,8 @@ export interface IntegrationEntity {
   /** Display copy and semantic state; status remains the provider's native value for writes. */
   statusLabel?: string
   statusCategory?: 'open' | 'planning' | 'active' | 'testing' | 'review' | 'releasing' | 'resolved' | 'done' | 'closed' | 'cancelled' | 'unknown'
+  /** Source labels available for local filtering. */
+  tags?: string[]
   /** Exact provider account identifiers; multi-assignee items include every current handler. */
   assignees?: Array<{ id: string, label?: string, url?: string, urlLabel?: string }>
   /** Provider-normalized presentation; native priority values remain in metadata. */
@@ -253,7 +255,7 @@ export interface IntegrationEntityPage {
   cache?: { reason: 'preview' | 'offline' | 'authorization', readOnly: true }
   items: IntegrationEntity[]
   /** Available source containers, including empty lists; IDs match sourceRef.containerId. */
-  collections?: Array<{ id: string, title: string }>
+  collections?: Array<{ id: string, title: string, shared?: boolean }>
   /** Identity of the account authorized with this provider, never inferred from the host user. */
   currentUser?: { id: string, label?: string }
   nextCursor?: string

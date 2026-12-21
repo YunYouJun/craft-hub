@@ -21,13 +21,14 @@ const WorkspaceDashboard = lazyComponent(() => import('./WorkspaceDashboard.vue'
 const WelcomePanel = lazyComponent(() => import('./WelcomePanel.vue'))
 const CommandPalette = lazyComponent(() => import('./CommandPalette.vue'))
 const SettingsDialog = lazyComponent(() => import('./SettingsDialog.vue'))
+const WorkHandoffDialog = lazyComponent(() => import('./WorkHandoffDialog.vue'))
 const QuickCaptureDialog = lazyComponent(() => import('./QuickCaptureDialog.vue'))
 const ProjectAgentActionDialog = lazyComponent(() => import('./ProjectAgentActionDialog.vue'))
 const DesktopNavigationDialog = lazyComponent(() => import('./DesktopNavigationDialog.vue'))
 </script>
 
 <script setup lang="ts">
-import type { WorkbenchDiagnosticTarget } from 'craft-hub'
+import type { IntegrationEntity, WorkbenchDiagnosticTarget } from 'craft-hub'
 import type { WorkbenchNavigationGroup } from './workbench-navigation'
 import type { CaptureSeed, NativeCommand } from './native-host'
 import type { DesktopMenuAction } from './shortcuts'
@@ -35,7 +36,9 @@ import { TransitionPresets, useLocalStorage, useMediaQuery, useTransition } from
 import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, SplitterPanel } from 'reka-ui'
 import { useRoute, useRouter } from 'vue-router'
-import { subscribeToProjectChanges } from './api'
+import { workItemSourceKey, workItemSourceRefSchema } from 'craft-hub/work-items'
+import { homeWorkSources } from './personal-workbench'
+import { api, subscribeToProjectChanges } from './api'
 import CapabilityList from './CapabilityList.vue'
 import { celebration } from './celebration'
 import { Button as UiButton } from './components/ui/button'
@@ -217,6 +220,33 @@ watch(spacesOpen, (open) => {
     spacesFocusMode.value = false
 })
 const copy = (zh: string, en: string) => locale.value === 'zh-CN' ? zh : en
+const nativeWork = ref<{ item: IntegrationEntity, source: ReturnType<typeof homeWorkSources>[number] }>()
+let handoffRequest = 0
+async function prepareNativeWork(event: Event) {
+  const ref = workItemSourceRefSchema.safeParse((event as CustomEvent).detail).data
+  if (!isNativeHost() || !ref)
+    return
+  toolbarRefreshError.value = ''
+  const request = ++handoffRequest
+  try {
+    if (!store.integrationContributions.length)
+      await store.loadIntegrations()
+    const contribution = store.integrationContributions.find(entry => entry.id === ref.instanceId && entry.provider.id === ref.providerId)
+    const source = contribution && homeWorkSources([contribution], locale.value)[0]
+    const get = contribution?.actions.find(action => action.operation === 'work-items.get' && action.effect === 'remote-read' && action.effectiveConfirmation === 'never')
+    if (!source || !get)
+      throw new Error()
+    const item = await api.invokeIntegrationAction<IntegrationEntity>(source.integrationId, get.id, { sourceRef: ref, itemId: ref.itemId, locale: locale.value })
+    if (!item.sourceRef || workItemSourceKey(item.sourceRef) !== workItemSourceKey(ref))
+      throw new Error()
+    if (request === handoffRequest)
+      nativeWork.value = { source, item }
+  }
+  catch {
+    if (request === handoffRequest)
+      toolbarRefreshError.value = copy('无法读取待办，请确认账号和清单权限后重试。', 'Could not load task. Check your account and list access.')
+  }
+}
 const nativeHostActive = computed(() => isNativeHost())
 const nativeDirectPaths = computed(() => new Set(nativePrimaryPaths()))
 const currentRouteDirectNative = computed(() => nativeHostActive.value && nativeDirectPaths.value.has(route.path))
@@ -690,6 +720,7 @@ async function focusCodexApplication(): Promise<void> {
 onBeforeMount(async () => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener(nativeCommandEvent, runNativeCommand)
+  window.addEventListener('craft-hub-work-handoff', prepareNativeWork)
   window.addEventListener(nativeSelectionEvent, runNativeSelection)
   window.addEventListener('focus', refreshWhenVisible)
   document.addEventListener('visibilitychange', refreshWhenVisible)
@@ -784,6 +815,8 @@ onBeforeUnmount(() => {
     clearTimeout(visibilityRefreshTimer)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener(nativeCommandEvent, runNativeCommand)
+  handoffRequest++
+  window.removeEventListener('craft-hub-work-handoff', prepareNativeWork)
   window.removeEventListener(nativeSelectionEvent, runNativeSelection)
   window.removeEventListener('focus', refreshWhenVisible)
   document.removeEventListener('visibilitychange', refreshWhenVisible)
@@ -807,6 +840,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <WorkHandoffDialog v-if="nativeWork" :open="true" :work="nativeWork" @update:open="value => { if (!value) nativeWork = undefined }" />
   <QuickCaptureDialog v-if="quickCaptureMounted" v-model:open="quickCaptureOpen" :seed="quickCaptureSeed" @saved="handleQuickCaptureSaved" @connect="openTodoConnection" />
   <div class="app-shell" :style="{ '--workbench-activity-width': `${activityRailWidth}px` }" :class="{ 'desktop-sidebar-hidden': desktopSidebarHidden, 'mobile-navigation-open': mobileNavigationOpen, 'has-app-notices': toolbarRefreshError || store.runtimeSchemaMismatch || (store.projectsLoadState === 'error' && store.projects.length) }">
     <WorkbenchToolbar

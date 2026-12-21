@@ -452,6 +452,43 @@ describe('app startup', () => {
     wrapper.unmount()
   })
 
+  it('rechecks a native task identity before opening the existing project and Agent handoff', async () => {
+    stubStartupData()
+    vi.stubGlobal('__craftHubNativeHost', 'macos')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { wrapper } = await mountApp(pinia, '/overview')
+    await flushPromises()
+    const sourceRef = { providerId: 'todo', instanceId: 'todo', accountId: 'me', containerId: 'shared:list', kind: 'task', itemId: '1' }
+    const item = { id: '1', title: 'Shared review', sourceRef }
+    vi.spyOn(api, 'workItemProjects').mockResolvedValue({ version: 1, revision: 'a'.repeat(64), associations: [] })
+    Object.assign(useWorkbenchStore().settings!.settings, { 'workbench.home': { tools: [] } })
+    const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockResolvedValue({ items: [] })
+    useWorkbenchStore().integrationContributions = [{
+      id: 'todo',
+      pluginId: 'todo',
+      source: 'host:todo',
+      provider: { id: 'todo', requires: '^1.0.0' },
+      providerVersion: '1.0.0',
+      actions: [
+        { id: 'list', title: 'Tasks', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+        { id: 'get', title: 'Details', operation: 'work-items.get', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+      ],
+      views: [{ id: 'work', title: 'Work', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [{ id: 'items', type: 'entity-list', actionId: 'list' }] }],
+    }]
+    await flushPromises()
+    invoke.mockResolvedValueOnce({ ...item, sourceRef: { ...sourceRef, accountId: 'another' } })
+    window.dispatchEvent(new CustomEvent('craft-hub-work-handoff', { detail: sourceRef }))
+    await flushPromises()
+    expect(document.querySelector('.home-handoff-dialog')).toBeNull()
+    invoke.mockResolvedValueOnce(item)
+    window.dispatchEvent(new CustomEvent('craft-hub-work-handoff', { detail: sourceRef }))
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('todo', 'get', expect.objectContaining({ sourceRef }))
+    expect(document.querySelector('.home-handoff-dialog')?.textContent).toContain('Shared review')
+    wrapper.unmount()
+  })
+
   it('opens the native palette when its shortcut is pressed inside embedded web content', async () => {
     stubStartupData()
     const postMessage = vi.fn()

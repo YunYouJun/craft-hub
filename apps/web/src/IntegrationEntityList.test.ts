@@ -20,6 +20,31 @@ describe('integration entity list', () => {
     delete window.craftHubDesktop
   })
 
+  it('combines shared list, tag and assignee filters', async () => {
+    const ref = { providerId: 'todo', instanceId: 'todo', accountId: 'me', kind: 'task', containerId: 'shared:a' }
+    const wrapper = mount(IntegrationEntityList, { props: {
+      collections: [{ id: 'shared:a', title: 'Shared A', shared: true }, { id: 'shared:b', title: 'Shared B', shared: true }],
+      assigneeFilter: 'all',
+      currentUser: { id: 'me' },
+      items: ['One', 'Two', 'Three', 'Four'].map((title, index) => ({
+        title,
+        id: title,
+        sourceRef: { ...ref, itemId: title, containerId: index === 3 ? 'shared:b' : 'shared:a' },
+        tags: index === 1 ? ['Other'] : ['AI'],
+        assignees: index === 2 ? [] : [{ id: 'bob' }],
+      })),
+    } })
+    for (const value of ['shared:a', 'tag:AI', 'account:bob']) {
+      const selector = wrapper.findAllComponents(FormSelect).find(component => component.props('options')?.some((option: { value: string }) => option.value === value))
+      selector!.vm.$emit('update:modelValue', value)
+      await wrapper.vm.$nextTick()
+    }
+    const rows = wrapper.findAll('[role="listitem"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('One')
+    wrapper.unmount()
+  })
+
   it('renders configuration artwork with a fallback and preserves filtering and source actions', async () => {
     const openIntegrationSource = vi.fn(async () => {})
     window.craftHubDesktop = { openIntegrationSource }
@@ -509,7 +534,7 @@ describe('integration entity list', () => {
       { id: 'doing', name: 'In Progress' },
       { id: 'done', name: 'Done' },
     ])
-    const items = [
+    const items: import('craft-hub').IntegrationEntity[] = [
       {
         id: '1',
         title: 'Build board',

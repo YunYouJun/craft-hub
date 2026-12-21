@@ -28,6 +28,8 @@ export function workHandoffText(options: {
       lines.push(`${label('来源账号', 'Source account')}: ${item.sourceRef.accountId}`, `${label('来源容器', 'Source container')}: ${item.sourceRef.containerId}`, `${label('事项类型', 'Item kind')}: ${item.sourceRef.kind}`)
       lines.push(`${label('完整来源身份', 'Complete source identity')}: ${JSON.stringify(item.sourceRef)}`)
     }
+    if (item.tags?.length)
+      lines.push(item.tags.map(tag => `#${tag}`).join(' '))
     if (item.dueDate)
       lines.push(`${label('截止时间', 'Due date')}: ${item.dueDate.dateTime} (${item.dueDate.timeZone})`)
     if (item.statusLabel || item.status)

@@ -25,7 +25,7 @@ function contactUrl(value: string | undefined): string | undefined {
 </script>
 
 <template>
-  <div v-if="assignees.length || entity.metadata?.due" class="integration-metadata">
+  <div v-if="assignees.length || entity.tags?.length || entity.metadata?.due" class="integration-metadata">
     <span v-if="assignees.length" class="integration-assignees" :aria-label="t('integrationAssigneeFilter')">
       <span class="app-icon i-lucide-user-round" aria-hidden="true" />
       <component
@@ -34,6 +34,7 @@ function contactUrl(value: string | undefined): string | undefined {
         :title="contactUrl(account.url) ? account.urlLabel ?? t('integrationOpenAssignee', { user: account.label || account.id }) : account.label || account.id"
       >{{ account.label || account.id }}</component>
     </span>
+    <span v-for="tag in entity.tags" :key="tag">#{{ tag }}</span>
     <span v-if="entity.metadata?.due" class="integration-due">{{ t('integrationDueDate') }} {{ entity.metadata.due }}</span>
   </div>
 </template>

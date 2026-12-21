@@ -2,7 +2,7 @@ import type { IntegrationEntityPage } from './integrations'
 import type { WorkItemActionContext, WorkItemActionTarget } from './work-item-action-target'
 import { createHash } from 'node:crypto'
 import { workItemActionTarget } from './work-item-action-target'
-import { isWorkItemDueToday, isWorkItemOverdue, personalActiveWork, workItemIdentityKey } from './work-items'
+import { browsableActiveWork, isWorkItemDueToday, isWorkItemOverdue, workItemIdentityKey } from './work-items'
 
 /** Task browser projection; action targets retain provider identity without authorizing operations. */
 export interface TodayWorkBrowser {
@@ -13,6 +13,8 @@ export interface TodayWorkBrowser {
   items: {
     key: string
     title: string
+    tags?: string[]
+    assignees?: { key: string, label: string }[]
     collectionKey?: string
     status?: string
     type?: string
@@ -23,9 +25,9 @@ export interface TodayWorkBrowser {
   }[]
 }
 
-/** Project only personal unfinished tasks, sharing classification rules with the browser UI. */
+/** Project personal and explicitly shared unfinished tasks, sharing classification rules with the browser UI. */
 export function todayWorkBrowser(page: IntegrationEntityPage, now: number, context?: WorkItemActionContext): TodayWorkBrowser {
-  const items = personalActiveWork(page)
+  const items = browsableActiveWork(page)
   const projectMode = page.items.some(item => item.project)
   const key = (value: string): string => createHash('sha256').update(value).digest('hex')
   const collections = projectMode
@@ -39,6 +41,8 @@ export function todayWorkBrowser(page: IntegrationEntityPage, now: number, conte
     items: items.map(item => ({
       key: key(workItemIdentityKey(item)),
       title: item.title,
+      ...(item.tags && { tags: item.tags }),
+      ...(item.assignees && { assignees: item.assignees.map(person => ({ key: key(person.id), label: person.label || person.id })) }),
       ...((projectMode ? item.project?.id : item.sourceRef?.containerId) ? { collectionKey: key((projectMode ? item.project?.id : item.sourceRef?.containerId)!) } : {}),
       ...(item.statusLabel || item.status ? { status: item.statusLabel ?? item.status } : {}),
       ...(item.type ? { type: item.type.title } : {}),

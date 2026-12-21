@@ -57,6 +57,7 @@ struct WorkItemsBrowserView: View {
     VStack(spacing: 0) {
       VStack(spacing: 10) {
         search
+        facets
         HStack {
           categoryPicker(presentation)
           Spacer(minLength: 4)
@@ -100,6 +101,7 @@ struct WorkItemsBrowserView: View {
   private func compactControls(_ presentation: WorkItemsBrowserSelection.Presentation) -> some View {
     VStack(spacing: 10) {
       search
+      facets
       HStack(spacing: 12) {
         categoryPicker(presentation)
         Picker(text.copy("列表", "List"), selection: collectionSelection) {
@@ -110,6 +112,27 @@ struct WorkItemsBrowserView: View {
         displayOptions
       }
     }.padding(.horizontal, NativePageLayout.horizontalInset).padding(.vertical, 12)
+  }
+
+  @ViewBuilder private var facets: some View {
+    let tags = Set(browser.items.flatMap { $0.tags ?? [] }).sorted()
+    let people = Dictionary(
+      browser.items.flatMap { $0.assignees ?? [] }.map { ($0.key, $0.label) }, uniquingKeysWith: { first, _ in first })
+    if !tags.isEmpty || !selection.tag.isEmpty {
+      Picker(text.copy("标签", "Tag"), selection: filterBinding(\.tag)) {
+        Text(text.copy("全部标签", "All tags")).tag("")
+        ForEach(tags, id: \.self) { Text("#" + $0).tag($0) }
+      }
+    }
+    if browser.items.contains(where: { $0.assignees != nil }) || !selection.assignee.isEmpty {
+      Picker(text.copy("负责人", "Assignee"), selection: filterBinding(\.assignee)) {
+        Text(text.copy("全部", "All")).tag("")
+        Text(text.copy("未指派", "Unassigned")).tag("unassigned")
+        ForEach(people.keys.sorted(), id: \.self) { key in
+          Text((people[key] ?? "") + (key == browser.accountKey ? text.copy("（我）", " (me)") : "")).tag(key)
+        }
+      }
+    }
   }
 
   private var search: some View {
@@ -312,6 +335,14 @@ struct WorkItemRowView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(titleInfo.displayTitle).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
           .alignmentGuide(WorkItemRowLayout.titleAlignment) { WorkItemRowLayout.firstLineCenter(in: $0) }
+        if let people = item.assignees {
+          Text(people.isEmpty ? text.copy("未指派", "Unassigned") : people.map(\.label).joined(separator: ", ")).font(
+            .caption
+          ).foregroundStyle(.secondary).lineLimit(1)
+        }
+        if let tags = item.tags, !tags.isEmpty {
+          Text(tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
         if hasMetadata {
           HStack(spacing: 7) {
             if item.actionTarget == nil, let status = item.status {

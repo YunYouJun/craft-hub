@@ -163,7 +163,8 @@ struct WorkItemsOverviewView: View {
           .overlay(alignment: .leading) {
             if let source, source.state == "loaded" {
               HStack(spacing: 8) {
-                Text(text.copy("已载入 \(source.count) 条", "\(source.count) loaded"))
+                let count = source.browser?.items.count ?? source.count
+                Text(text.copy("已载入 \(count) 条", "\(count) loaded"))
                 Text("·")
                 Text(
                   source.complete

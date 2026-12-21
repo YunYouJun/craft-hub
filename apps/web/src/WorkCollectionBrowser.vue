@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { IntegrationEntity, IntegrationEntityPage, PersonalWorkbenchHome } from 'craft-hub'
 import type { IconName } from './icons'
-import { personalActiveWork, workItemIdentityKey } from 'craft-hub/work-items'
+import { browsableActiveWork, workItemIdentityKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { api } from './api'
 import { Button as UiButton } from './components/ui/button'
@@ -12,6 +12,7 @@ import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { useWorkbenchStore } from './store'
 import { isWorkItemDueToday, isWorkItemOverdue, workItemTypeIcon } from './work-item-presentation'
+import { useWorkItemTagFilter } from './work-item-tag-filter'
 
 const props = defineProps<{ page: IntegrationEntityPage, compact?: boolean, wide?: boolean }>()
 const { locale } = useI18n()
@@ -36,7 +37,18 @@ const collapsed = ref(new Set<string>())
 const now = ref(Date.now())
 const clock = setInterval(() => { now.value = Date.now() }, 60_000)
 onUnmounted(() => clearInterval(clock))
-const items = computed(() => personalActiveWork(props.page))
+const items = computed(() => browsableActiveWork(props.page))
+const { tagSelection: tag, tagOptions: tags, matchesTag } = useWorkItemTagFilter(() => items.value)
+const person = ref('all')
+const people = computed(() => {
+  const labels = new Map(items.value.flatMap(item => item.assignees?.map(user => [user.id, user.label || user.id] as const) ?? []))
+  return [
+    { value: 'all', label: copy('全部负责人', 'All assignees') },
+    { value: 'none', label: copy('未指派', 'Unassigned') },
+    ...[...labels].map(([id, label]) => ({ value: `user:${id}`, label: id === props.page.currentUser?.id ? copy('我', 'Me') : label })),
+  ]
+})
+watch(people, options => { if (!options.some(option => option.value === person.value)) person.value = 'all' })
 const projectMode = computed(() => props.page.items.some(item => item.project))
 const collections = computed(() => projectMode.value
   ? [...new Map(items.value.flatMap(item => item.project ? [[item.project.id, item.project] as const] : [])).values()]
@@ -80,7 +92,9 @@ const categoryItems = computed(() => projectMode.value
   ? items.value.filter(item => typeId.value === 'all' || typeId.value === (item.type ? JSON.stringify([item.type.id]) : 'unknown'))
   : smartCategoryItems.value[filter.value])
 const matchingItems = computed(() => categoryItems.value.filter(item =>
-  !search.value || matches(item.title) || matches(titles.value.get(containerId(item) ?? '') ?? '') || (projectMode.value && (matches(item.type?.title ?? '') || matches(item.statusLabel ?? item.status ?? ''))),
+  matchesTag(item)
+  && (person.value === 'all' || (person.value === 'none' ? item.assignees?.length === 0 : item.assignees?.some(user => user.id === person.value.slice(5))))
+  && (!search.value || matches(item.title) || matches(titles.value.get(containerId(item) ?? '') ?? '') || (projectMode.value && (matches(item.type?.title ?? '') || matches(item.statusLabel ?? item.status ?? '')))),
 ))
 const listCounts = computed(() => {
   const result = new Map<string, number>()
@@ -146,16 +160,16 @@ const groups = computed(() => {
   ]
 })
 // The compact preview only samples the unfiltered overview; a chosen category, list or search shows every match.
-const narrowed = computed(() => Boolean(search.value || collectionId.value || (projectMode.value ? typeId.value !== 'all' || statusId.value !== 'all' : filter.value !== 'all')))
+const narrowed = computed(() => Boolean(tag.value !== 'all' || person.value !== 'all' || search.value || collectionId.value || (projectMode.value ? typeId.value !== 'all' || statusId.value !== 'all' : filter.value !== 'all')))
 const preview = computed(() => props.compact && !expanded.value && !narrowed.value)
 const visibleGroups = computed(() => (preview.value ? groups.value.slice(0, 3) : groups.value).map(group => ({
   ...group,
   visibleItems: preview.value ? group.items.slice(0, preferences.value.groupByList ? 2 : 5) : group.items,
 })))
 const previewCount = computed(() => visibleGroups.value.reduce((count, group) => count + group.visibleItems.length, 0))
-watch([filter, collectionId, typeId, statusId, query, () => preferences.value.groupByList], () => { expanded.value = false; collapsed.value.clear() })
+watch([tag, person, filter, collectionId, typeId, statusId, query, () => preferences.value.groupByList], () => { expanded.value = false; collapsed.value.clear() })
 watch([collectionId, typeId], () => { statusId.value = 'all' })
-watch(() => props.page.currentUser?.id, () => { clearProjectFilters(); filter.value = 'all'; allLists.value = false })
+watch(() => props.page.currentUser?.id, () => { clearProjectFilters(); tag.value = 'all'; person.value = 'all'; filter.value = 'all'; allLists.value = false })
 watch(typeFilters, () => {
   if (!typeFilters.value.some(type => type.value === typeId.value))
     typeId.value = 'all'
@@ -210,6 +224,8 @@ async function save(patch: Partial<Preferences>): Promise<void> {
         <p class="daily-caption" role="status">{{ saving ? copy('正在保存…', 'Saving…') : store.settings ? copy('显示偏好保存在本机，适用于首页的待办列表。', 'Display preferences are saved on this device for home task lists.') : copy('设置尚未载入，请刷新页面后重试。', 'Settings are unavailable. Reload the page to try again.') }}</p>
         <p v-if="saveError" class="collection-error daily-caption" role="alert">{{ saveError }}</p>
       </div>
+      <FormSelect v-if="tags.length > 1" v-model="tag" :options="tags" :aria-label="copy('标签', 'Tag')" />
+      <FormSelect v-if="collections.some(list => 'shared' in list && list.shared)" v-model="person" :options="people" :aria-label="copy('负责人', 'Assignee')" />
       <div class="collection-search"><Icon name="search" /><Input v-model="query" type="search" :aria-label="projectMode ? copy('搜索项目和待办', 'Search projects and tasks') : copy('搜索列表和待办', 'Search lists and tasks')" :placeholder="projectMode ? copy('搜索项目和待办', 'Search projects and tasks') : copy('搜索列表和待办', 'Search lists and tasks')" /></div>
       <div class="collection-grid" role="group" :aria-label="projectMode ? copy('项目', 'Projects') : copy('原有列表', 'Original lists')">
         <button type="button" class="collection-choice" :aria-pressed="!collectionId" @click="collectionId = undefined"><Icon :name="projectMode ? 'workspace' : 'collection'" /><span>{{ projectMode ? copy('所有项目', 'All projects') : copy('所有列表', 'All lists') }}</span><span class="collection-count">{{ matchingItems.length }}</span></button>

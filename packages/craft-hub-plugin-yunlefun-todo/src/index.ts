@@ -1,5 +1,5 @@
 import type { CraftHubPlugin, IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, IntegrationEntityQuery, IntegrationProviderContext } from 'craft-hub'
-import type { ActiveTask, TodoCredential, TodoMutation, TodoRecord } from './client'
+import type { ActiveTask, SharedSnapshot, TodoCredential, TodoMutation, TodoRecord } from './client'
 import type { TodoCredentialVault } from './vault'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -99,6 +99,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   let captcha: { data: string, token: string } | undefined
   let notice: 'captcha' | 'code' | 'expired' | undefined
   let cursor = '0'
+  let snapshots = new Map<string, SharedSnapshot>()
   let records = new Map<string, TodoRecord>()
   let queue = Promise.resolve()
   const disconnectNonce = randomBytes(16).toString('hex')
@@ -114,6 +115,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
   function resetSyncState(): void {
     cursor = '0'
     records.clear()
+    snapshots.clear()
   }
 
   async function syncHostAccount(): Promise<void> {
@@ -526,12 +528,15 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     return copy(context, '收件箱', 'Inbox')
   }
 
-  function entity(context: IntegrationProviderContext, record: ActiveTask): IntegrationEntity {
+  function entity(context: IntegrationProviderContext, record: ActiveTask, shared?: SharedSnapshot): IntegrationEntity {
     const { value } = record
     const accountId = currentAccount()!.uid
-    const containerId = value.listId ?? inbox
+    const containerId = shared ? `shared:${shared.list.id}` : value.listId ?? inbox
+    const tags = z.array(z.string()).safeParse(value.tags).data ?? []
+    const owner = shared && typeof value.assigneeUid === 'string' ? value.assigneeUid : undefined
+    const label = owner ? shared?.members.find(member => member.uid === owner)?.displayName || owner : copy(context, '未指派', 'Unassigned')
     const list = records.get(containerId)
-    const listTitle = list?.value?.title ?? (containerId === inbox ? inboxTitle(context) : copy(context, '清单', 'List'))
+    const listTitle = shared?.list.title ?? list?.value?.title ?? (containerId === inbox ? inboxTitle(context) : copy(context, '清单', 'List'))
     const due = dateTime.safeParse(value.dueDateTime).data
     const reminder = value.isReminderOn === true ? dateTime.safeParse(value.reminderDateTime).data : undefined
     const body = z.object({ contentType: z.string(), content: z.string() }).safeParse(value.body).data
@@ -541,11 +546,18 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       id: record.id,
       title: value.title,
       sourceRef: { providerId: id, instanceId: context.integrationId ?? id, accountId, containerId, kind: 'task', itemId: record.id },
-      personalMembership: { accountId, relation: 'owned' },
+      personalMembership: { accountId, relation: !shared ? 'owned' : owner === accountId ? 'assigned' : 'unknown' },
+      ...(shared && { assignees: owner ? [{ id: owner, label }] : [] }),
+      ...(tags.length && { tags }),
+      details: [
+        { label: copy(context, '清单', 'List'), value: listTitle },
+        ...(shared ? [{ label: copy(context, '负责人', 'Assignee'), value: label }] : []),
+        ...(tags.length ? [{ label: copy(context, '标签', 'Tags'), value: tags.map(tag => `#${tag}`).join(' ') }] : []),
+      ],
       status: value.status,
       statusCategory: value.status === 'completed' ? 'done' : value.status === 'inProgress' ? 'active' : 'open',
       statusLabel: copy(context, zhStatus, enStatus),
-      statusUpdateAvailable: true,
+      statusUpdateAvailable: !shared,
       updatedAt: record.updatedAt,
       important,
       metadata: { listTitle, todoVersion: record.version, updatedAt: record.updatedAt },
@@ -556,12 +568,48 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
     }
   }
 
+  function sharedItems(context: IntegrationProviderContext, snapshot: SharedSnapshot): IntegrationEntity[] {
+    return snapshot.tasks.flatMap(({ value, deletedAt, ...record }) =>
+      value && !deletedAt ? [entity(context, { ...record, kind: 'task', deletedAt: null, value }, snapshot)] : [])
+  }
+
+  async function readShared(token: string): Promise<{ partial: boolean, results: SharedSnapshot[] }> {
+    const previous = snapshots
+    snapshots = new Map()
+    let partial = false
+    const { lists } = await client.sharedLists(token)
+    const next = new Map<string, SharedSnapshot>()
+    let index = 0
+    async function worker(): Promise<void> {
+      while (index < lists.length) {
+        const header = lists[index++]!
+        const cached = previous.get(header.id)
+        try {
+          const snapshot = cached?.list.listRevision === header.listRevision && cached.list.membershipInstanceId === header.membershipInstanceId
+            ? cached
+            : await client.snapshot(token, header.id)
+          if (snapshot.list.membershipInstanceId !== header.membershipInstanceId)
+            throw new TodoRequestError(403)
+          next.set(header.id, snapshot)
+        }
+        catch (error) {
+          if (!(error instanceof TodoRequestError))
+            throw error
+          partial = true
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, lists.length) }, worker))
+    snapshots = next
+    return { partial, results: lists.flatMap(list => next.get(list.id) ?? []) }
+  }
+
   async function list(context: IntegrationProviderContext, query: IntegrationEntityQuery): Promise<IntegrationEntityPage> {
     const account = currentAccount()
     if (query.captureAccountKey !== undefined && (!account || query.captureAccountKey !== accountKey(account.uid)))
       throw new Error('The source account changed. Refresh before continuing.')
     await pull()
-    const collections = [{ id: inbox, title: inboxTitle(context) }]
+    const collections: NonNullable<IntegrationEntityPage['collections']> = [{ id: inbox, title: inboxTitle(context) }]
     const items: IntegrationEntity[] = []
     for (const record of records.values()) {
       if (record.kind === 'list' && record.value)
@@ -569,14 +617,44 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       if (record.kind === 'task' && record.value)
         items.push(entity(context, record))
     }
+    let partial = false
+    if (query.captureAccountKey === undefined) {
+      try {
+        const shared = await authorized(readShared)
+        partial = shared.partial
+        for (const snapshot of shared.results) {
+          collections.push({ id: `shared:${snapshot.list.id}`, title: copy(context, '共享 · ', 'Shared · ') + snapshot.list.title, shared: true })
+          items.push(...sharedItems(context, snapshot))
+        }
+      }
+      catch (error) {
+        if (!(error instanceof TodoRequestError) || error.status === 401)
+          throw error
+        partial = true
+      }
+    }
     const active = currentAccount()!
-    return { collections, items, currentUser: { id: active.uid, label: active.label }, coverage: 'complete' as const, fetchedAt: new Date().toISOString() }
+    return { collections, items, currentUser: { id: active.uid, label: active.label }, coverage: partial ? 'partial' : 'complete', fetchedAt: new Date().toISOString() }
+  }
+
+  async function detail(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<IntegrationEntity> {
+    const ref = sourceRef.safeParse(input.sourceRef).data
+    if (!ref?.containerId.startsWith('shared:'))
+      return entity(context, await getTask(context, input))
+    const listId = recordId.safeParse(ref.containerId.slice(7)).data
+    if (!listId || ref.accountId !== currentAccount()?.uid || ref.instanceId !== (context.integrationId ?? id))
+      throw new Error(changed)
+    const snapshot = await authorized(token => client.snapshot(token, listId))
+    const item = sharedItems(context, snapshot).find(item => item.id === ref.itemId)
+    if (!item)
+      throw new Error(changed)
+    return item
   }
 
   async function getTask(context: IntegrationProviderContext, input: Record<string, unknown>): Promise<ActiveTask> {
     const ref = sourceRef.safeParse(input.sourceRef).data
     const account = currentAccount()
-    if (!ref || !account || ref.accountId !== account.uid || ref.instanceId !== (context.integrationId ?? id))
+    if (!ref || ref.containerId.startsWith('shared:') || !account || ref.accountId !== account.uid || ref.instanceId !== (context.integrationId ?? id))
       throw new Error('The source account changed. Refresh before continuing.')
     await pull()
     const task = records.get(ref.itemId)
@@ -658,7 +736,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
       workItems: {
         list: (context, query) => run(context, () => list(context, query)),
         search: (context, query) => run(context, () => list(context, query)),
-        get: (context, input) => run(context, async () => entity(context, await getTask(context, input))),
+        get: (context, input) => run(context, () => detail(context, input)),
         create: (context, input) => run(context, () => create(context, input)),
         updateStatus: (context, input) => run(context, () => updateStatus(context, input)),
       },
@@ -674,7 +752,7 @@ export function createYunlefunTodoPlugin(options: { dataDir: string, vault?: Tod
         { id: 'create', title: 'Create task', operation: 'work-items.create', effect: 'remote-write', confirmation: 'always' },
         { id: 'status', title: 'Complete or reopen task', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always' },
       ],
-      views: [{ id: 'tasks', title: 'YunLeFun To-Do', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [{ id: 'connection', type: 'connection-status', actionId: 'connection' }, { id: 'tasks', title: 'Tasks', type: 'entity-list', actionId: 'tasks', statusFilter: 'active' }] }],
+      views: [{ id: 'tasks', title: 'YunLeFun To-Do', icon: 'builtin:list', placement: 'primary-sidebar', scope: 'global', blocks: [{ id: 'connection', type: 'connection-status', actionId: 'connection' }, { id: 'tasks', title: 'Tasks', type: 'entity-list', actionId: 'tasks', statusFilter: 'active', assigneeFilter: 'all' }] }],
       translations: { 'zh-CN': {
         'YunLeFun To-Do': '云乐坊待办',
         'Connection': '账号连接',

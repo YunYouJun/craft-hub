@@ -40,6 +40,7 @@ import Observation
   private(set) var selectedID = ""
   private(set) var fields: [String: String] = [:]
   @ObservationIgnored var completed: ((IntegrationPresentation.Entity) async -> Void)?
+  @ObservationIgnored var handoff: ((WorkItemSourceReference) -> Void)?
   @ObservationIgnored private var client: RuntimeAPIClient?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var revision = 0

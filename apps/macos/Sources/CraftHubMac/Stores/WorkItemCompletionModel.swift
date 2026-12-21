@@ -8,7 +8,9 @@ extension WorkItemActionTarget {
   var personalCompletion: Bool {
     item.sourceRef?.kind == "todo" && item.metadata?["personalCompletion"] == .bool(true)
   }
-  var showsCompletion: Bool { isCloudTodo || (personalCompletion && item.active) }
+  var showsCompletion: Bool {
+    (isCloudTodo && item.statusUpdateAvailable != false) || (personalCompletion && item.active)
+  }
   var canCompleteInline: Bool {
     showsCompletion && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
       && !(item.status ?? "").isEmpty

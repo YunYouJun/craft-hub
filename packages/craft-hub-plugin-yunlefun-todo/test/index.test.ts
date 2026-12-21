@@ -32,7 +32,7 @@ const task = {
 }
 
 function fixture() {
-  const remote = vi.fn<typeof fetch>()
+  const remote = vi.fn<typeof fetch>(async () => Response.json({ lists: [] }))
   let stored: Parameters<NonNullable<Parameters<typeof createYunlefunTodoPlugin>[0]['vault']>['save']>[0] | undefined
   const vault = {
     load: vi.fn(async () => stored),
@@ -146,7 +146,7 @@ it('paginates without narrowing cursors, applies tombstones and discards the old
   await expect(provider.workItems!.list(context, { captureAccountKey: account.session!.cacheKey })).rejects.toThrow('account changed')
   remote.mockResolvedValueOnce(serverPage())
   expect(await provider.workItems!.list(context, {})).toMatchObject({ currentUser: { id: 'owner-2' }, collections: [{ id: 'inbox' }], items: [] })
-  expect(String(remote.mock.lastCall?.[0])).toContain('cursor=0')
+  expect(String(remote.mock.calls.findLast(([url]) => String(url).includes('/todos/sync'))?.[0])).toContain('cursor=0')
 })
 
 it('retries a 401 with a refreshed credential and retries the same capture across a host restart', async () => {
@@ -213,7 +213,7 @@ it('does not try to open the vault or send requests on a hosted runtime', async 
 })
 
 it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isolates account cache, and avoids local OTP vault', async () => {
-  const remote = vi.fn<typeof fetch>()
+  const remote = vi.fn<typeof fetch>(async () => Response.json({ lists: [] }))
   const vault = {
     load: vi.fn(),
     save: vi.fn(),
@@ -420,4 +420,48 @@ it('uses native hostAuth when supplied, retries 401 once via forceRefresh, isola
   expect(afterDisconnect).toMatchObject({ connected: false, forms: [] })
   expect(vault.load).not.toHaveBeenCalled()
   expect(vault.save).not.toHaveBeenCalled()
+})
+
+it('keeps shared lists read-only, scopes identities, refreshes membership and isolates capture', async () => {
+  const { login, provider, remote, serverPage, context } = fixture()
+  const account = await login()
+  const work = provider.workItems!
+  const list = { id: listId, title: 'Team', membershipInstanceId: 'membership', listRevision: '1' }
+  const snapshot = {
+    list,
+    members: [{ uid: 'owner-1', displayName: 'Alice' }, { uid: 'bob', displayName: 'Bob' }],
+    tasks: [
+      { ...task, value: { ...task.value, tags: ['AI', 'Mac'], assigneeUid: 'bob' } },
+      { ...task, id: captureId, value: { ...task.value, assigneeUid: 'owner-1' } },
+      { ...task, id: listId, value: null, deletedAt: updatedAt },
+    ],
+  }
+  remote.mockResolvedValueOnce(serverPage('1', [task])).mockResolvedValueOnce(Response.json({ lists: [list] })).mockResolvedValueOnce(Response.json(snapshot))
+  const page = await work.list(context, {})
+  expect(page.coverage).toBe('complete')
+  expect(page.items).toHaveLength(3)
+  expect(page.items[1]).toMatchObject({
+    tags: ['AI', 'Mac'],
+    assignees: [{ id: 'bob', label: 'Bob' }],
+    statusUpdateAvailable: false,
+    sourceRef: { containerId: `shared:${listId}`, itemId: taskId },
+    personalMembership: { relation: 'unknown' },
+  })
+  expect(page.items[2]?.personalMembership?.relation).toBe('assigned')
+  const sourceRef = page.items[1]!.sourceRef!
+  const count = remote.mock.calls.length
+  await expect(work.updateStatus!(context, { sourceRef, statusCategory: 'done', todoVersion: 1 })).rejects.toThrow()
+  await expect(work.get!(context, { sourceRef: { ...sourceRef, accountId: 'bob' } })).rejects.toThrow()
+  expect(remote.mock.calls).toHaveLength(count)
+  remote.mockResolvedValueOnce(Response.json(snapshot))
+  expect(await work.get!(context, { sourceRef })).toEqual(page.items[1])
+  remote.mockResolvedValueOnce(serverPage('1')).mockResolvedValueOnce(Response.json({ lists: [list] }))
+  expect((await work.list(context, {})).items).toHaveLength(3)
+  expect(remote.mock.calls.filter(([url]) => String(url).endsWith('/snapshot'))).toHaveLength(2)
+  remote.mockResolvedValueOnce(serverPage('1'))
+  expect((await work.list(context, { captureAccountKey: account.session!.cacheKey })).collections).toHaveLength(1)
+  remote.mockResolvedValueOnce(serverPage('1')).mockResolvedValueOnce(Response.json({ lists: [{ ...list, membershipInstanceId: 'new' }] })).mockResolvedValueOnce(Response.json({}, { status: 403 }))
+  expect(await work.list(context, {})).toMatchObject({ coverage: 'partial', items: [page.items[0]] })
+  remote.mockResolvedValueOnce(serverPage('1')).mockResolvedValueOnce(Response.json({ lists: [] }))
+  expect(await work.list(context, {})).toMatchObject({ coverage: 'complete', items: [page.items[0]] })
 })

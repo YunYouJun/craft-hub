@@ -4,6 +4,8 @@ import Foundation
 /// Window-local presentation state; filtering never reads another page or invokes a provider action.
 @MainActor struct WorkItemsBrowserSelection: Equatable {
   var query = ""
+  var tag = ""
+  var assignee = ""
   var category = "all"
   var collection: String?
   var expanded = false
@@ -58,13 +60,18 @@ import Foundation
   }
 
   var narrowed: Bool {
-    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || category != "all" || collection != nil
+    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !tag.isEmpty || !assignee.isEmpty
+      || category != "all" || collection != nil
   }
   func matchingItems(_ browser: TodayWorkBrowser) -> [TodayWorkBrowser.Item] {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let titles = Dictionary(browser.collections.map { ($0.key, $0.title) }, uniquingKeysWith: { first, _ in first })
     return browser.items.filter { item in
-      (category == "all" || item.categories.contains(category))
+      (tag.isEmpty || item.tags?.contains(tag) == true)
+        && (assignee.isEmpty
+          || (assignee == "unassigned"
+            ? item.assignees?.isEmpty == true : item.assignees?.contains { $0.key == assignee } == true))
+        && (category == "all" || item.categories.contains(category))
         && (query.isEmpty
           || [item.title, item.status ?? "", item.type ?? "", titles[item.collectionKey ?? ""] ?? ""]
             .contains { $0.localizedStandardContains(query) })

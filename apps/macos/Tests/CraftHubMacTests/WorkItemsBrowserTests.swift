@@ -55,3 +55,25 @@ private func browserFixture() throws -> TodayWorkBrowser {
         .utf8))
   #expect(snapshot.sources.first?.browser == nil)
 }
+
+@MainActor @Test func sharedTaskFiltersIntersectTagsAndStableAssigneeKeys() throws {
+  let browser = try JSONDecoder().decode(
+    TodayWorkBrowser.self,
+    from: Data(
+      """
+      {"projectMode":false,"collections":[],"items":[
+        {"key":"a","title":"First","categories":[],"tags":["Mac","AI"],"assignees":[{"key":"a","label":"Lee"}]},
+        {"key":"b","title":"Second","categories":[],"tags":["Mac"],"assignees":[{"key":"b","label":"Lee"}]},
+        {"key":"c","title":"Third","categories":[],"tags":["AI"],"assignees":[]},
+        {"key":"d","title":"Personal","categories":[],"tags":["AI"]}
+      ]}
+      """.utf8))
+  var selection = WorkItemsBrowserSelection()
+  selection.tag = "AI"
+  selection.assignee = "a"
+  #expect(selection.matchingItems(browser).map(\.key) == ["a"])
+  selection.assignee = "b"
+  #expect(selection.matchingItems(browser).isEmpty)
+  selection.assignee = "unassigned"
+  #expect(selection.matchingItems(browser).map(\.key) == ["c"])
+}

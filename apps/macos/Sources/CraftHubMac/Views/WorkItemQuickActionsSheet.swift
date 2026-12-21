@@ -33,7 +33,16 @@ struct WorkItemQuickActionsSheet: View {
         }
         ScrollView {
           if model.mode == .detail, let item = model.item {
-            WorkItemDetailView(item: item, loading: model.loading).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 14) {
+              WorkItemDetailView(item: item, loading: model.loading).frame(maxWidth: .infinity, alignment: .leading)
+              if !model.stale, !model.loading, model.target?.isCloudTodo == true, let source = item.sourceRef,
+                let handoff = model.handoff
+              {
+                Button(text.copy("关联项目与交接给 Agent…", "Link Project and Prepare Agent Handoff…")) {
+                  handoff(source)
+                }.disabled(model.pending)
+              }
+            }
           } else {
             WorkItemStatusView(model: model).frame(maxWidth: .infinity, alignment: .leading)
           }
