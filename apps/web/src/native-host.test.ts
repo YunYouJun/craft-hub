@@ -47,10 +47,11 @@ it('hides web chrome, follows native navigation and reports routes to the host',
   const command = host.__craftHubCommand as (name: string) => void
   command('palette')
   command('settings')
+  command('configuration')
   // Unknown commands do not reach the workbench.
   command('run-project')
   window.removeEventListener(nativeCommandEvent, record)
-  expect(commands).toEqual(['palette', 'settings'])
+  expect(commands).toEqual(['palette', 'settings', 'configuration'])
 })
 
 it('ignores a host marker that is not a plain identifier', () => {
@@ -72,6 +73,7 @@ it('reports the shared page section only to a macOS host', () => {
 })
 
 it('opens native panels only with a macOS bridge and reports application readiness', () => {
+  expect(requestNativePanel('settings')).toBe(false)
   expect(requestNativePanel('capture')).toBe(false)
   const host = window as unknown as TestWindow
   host.__craftHubNativeHost = 'macos'
@@ -80,6 +82,8 @@ it('opens native panels only with a macOS bridge and reports application readine
   host.webkit = { messageHandlers: { craftHubNative: { postMessage } } }
   expect(requestNativePanel('palette', 'commands')).toBe(true)
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'palette', mode: 'commands' })
+  expect(requestNativePanel('settings')).toBe(true)
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'settings' })
   expect(requestNativePanel('capture')).toBe(true)
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'capture' })
   nativeWorkbenchReady()

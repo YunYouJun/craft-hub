@@ -8,7 +8,7 @@ import SwiftUI
 struct CraftHubApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @Environment(\.openWindow) private var openWindow
-  @Environment(\.openSettings) private var openSettings
+  @FocusedValue(\.findSettings) private var findSettings
   private var model: WorkbenchModel { delegate.model }
   private var text: L10n { L10n.text }
 
@@ -17,6 +17,7 @@ struct CraftHubApp: App {
     WindowGroup("Craft Hub", id: "main", for: String.self) { _ in
       if delegate.isPrimary {
         WorkbenchRootView(delegate: delegate)
+          .environment(delegate.yunleAuth)
       } else {
         LaunchGateView(delegate: delegate)
       }
@@ -31,7 +32,7 @@ struct CraftHubApp: App {
       // before a root view appears, so the first navigation request can create that window.
       delegate.connectNavigation(
         showMainWindow: { openWindow(id: "main", value: "main") },
-        showSettings: { openSettings() })
+        showSettings: { openWindow(id: "settings") })
     }
     .commands {
       if delegate.isPrimary { NativeUpdateCommands(updater: delegate.updater) }
@@ -45,7 +46,9 @@ struct CraftHubApp: App {
           Button(text.settings) { model.run("settings") }.keyboardShortcut(",")
         }
         CommandGroup(after: .sidebar) {
-          Button(text.copy("查找…", "Find…")) { model.find() }.keyboardShortcut("f")
+          Button(text.copy("查找…", "Find…")) {
+            if let findSettings { findSettings() } else { model.find() }
+          }.keyboardShortcut("f")
           Button(text.commandPalette) { model.run("palette") }.keyboardShortcut(delegate.shortcuts.palette)
           Button(text.copy("快速记录", "Quick Capture")) { model.run("capture") }.keyboardShortcut(
             .space, modifiers: [.command, .shift])
@@ -63,9 +66,15 @@ struct CraftHubApp: App {
         }
       }
     }
-    Settings {
+    // A singleton window keeps the split-view title and navigation controls in one toolbar.
+    Window(text.copy("设置", "Settings"), id: "settings") {
       if delegate.isPrimary { NativeSettingsView(delegate: delegate) }
     }
+    .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
+    .defaultSize(width: 800, height: 570)
+    .windowToolbarStyle(.unified)
+    .windowResizability(.contentMinSize)
     Window(text.copy("软件更新", "Software Updates"), id: "software-updates") {
       if delegate.isPrimary { NativeUpdateSettings(updater: delegate.updater) }
     }

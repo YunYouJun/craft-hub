@@ -16,7 +16,7 @@ export function reportNativeRoute(path: string, section?: WorkbenchSection, targ
 }
 
 /** Ask the macOS host for an independent panel; ordinary browsers keep their web dialogs. */
-export function requestNativePanel(type: 'palette' | 'capture', mode?: string, target: Window = window): boolean {
+export function requestNativePanel(type: 'palette' | 'capture' | 'settings', mode?: string, target: Window = window): boolean {
   const host = target as NativeHostWindow
   const handler = host.webkit?.messageHandlers?.craftHubNative
   if (host.__craftHubNativeHost !== 'macos' || !handler)
@@ -41,9 +41,10 @@ export function reportNativeDraftDirty(dirty: boolean, target: Window = window):
 }
 
 /** Commands a native host may send; each maps to an action the web UI already offers through its own chrome. */
-export type NativeCommand = 'palette' | 'settings'
+const commands = ['palette', 'settings', 'configuration', 'history', 'transfer', 'help'] as const
+export type NativeCommand = typeof commands[number]
 
-const nativeCommands = new Set<string>(['palette', 'settings'] satisfies NativeCommand[])
+const nativeCommands = new Set<string>(commands)
 
 interface NativeHostWindow extends Window {
   __craftHubNativeHost?: unknown

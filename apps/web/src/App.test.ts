@@ -422,6 +422,28 @@ describe('app startup', () => {
     wrapper.unmount()
   })
 
+  it('opens native settings from the workbench without bouncing advanced requests back to macOS', async () => {
+    stubStartupData()
+    const postMessage = vi.fn()
+    vi.stubGlobal('__craftHubNativeHost', 'macos')
+    vi.stubGlobal('webkit', { messageHandlers: { craftHubNative: { postMessage } } })
+    window.craftHubDesktop = { platform: 'darwin' }
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { wrapper } = await mountApp(pinia, '/overview')
+    await flushPromises()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true }))
+    await flushPromises()
+    expect(postMessage).toHaveBeenCalledWith({ type: 'settings' })
+    expect(document.body.querySelector('.settings-dialog')).toBeNull()
+    postMessage.mockClear()
+    window.dispatchEvent(new CustomEvent('craft-hub:native-command', { detail: 'help' }))
+    await flushPromises()
+    expect(document.body.querySelector('.settings-dialog [role="tab"][data-state="active"]')?.textContent).toContain('Help')
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'settings' })
+    wrapper.unmount()
+  })
+
   it('routes desktop shortcuts and protects editing and open dialogs from navigation commands', async () => {
     stubStartupData()
     let menuAction: Parameters<NonNullable<NonNullable<Window['craftHubDesktop']>['onMenuAction']>>[0] | undefined

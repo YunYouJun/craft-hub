@@ -48,6 +48,13 @@ final class NativePreferences {
     }
   }
 
+  func apply(_ snapshot: RuntimePreferences) {
+    cancel()
+    theme = snapshot.theme
+    language = snapshot.language
+    persist()
+  }
+
   func setTheme(_ value: RuntimePreferences.Theme) {
     cancel()
     theme = value

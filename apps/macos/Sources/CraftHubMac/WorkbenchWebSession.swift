@@ -137,6 +137,7 @@ final class WorkbenchWebSession {
       case "ready": model.webBecameReady()
       case "draft-dirty":
         if let dirty = body["dirty"] as? Bool { model.setWebDraftDirty(dirty) }
+      case "settings": model.run("settings")
       case "palette": model.presentPanel?("palette", body["mode"] as? String)
       case "capture": model.presentPanel?("capture", nil)
       default: break

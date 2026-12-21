@@ -159,13 +159,16 @@ function runNativeSelection(event: Event): void {
 /** A native host's toolbar and menus reach the same palette and settings as the web chrome they replace. */
 function runNativeCommand(event: Event): void {
   const command = (event as CustomEvent<NativeCommand>).detail
-  if (command === 'palette' && !hasOpenOverlay(true))
-    showPalette('all')
-  else if (command === 'settings')
-    openSettings()
+  if (command === 'palette') {
+    if (!hasOpenOverlay(true))
+      showPalette('all')
+    return
+  }
+  openWebSettings(command === 'settings' ? 'general' : command)
 }
 const settingsOpen = ref(false)
-const settingsInitialTab = ref<'general' | 'help'>('general')
+type WebSettingsTab = 'general' | 'configuration' | 'history' | 'transfer' | 'help'
+const settingsInitialTab = ref<WebSettingsTab>('general')
 const paletteMounted = useOpenedOnce(() => paletteOpen.value)
 const settingsMounted = useOpenedOnce(() => settingsOpen.value)
 const quickCaptureMounted = useOpenedOnce(() => quickCaptureOpen.value)
@@ -409,6 +412,13 @@ async function openMarketplaceSourceImport(catalogUrl: string): Promise<void> {
 }
 
 function openSettings(tab: 'general' | 'help' = 'general'): void {
+  if (tab === 'general' && requestNativePanel('settings'))
+    return
+  openWebSettings(tab)
+}
+
+// Explicit commands from the native settings window must not route back to the host.
+function openWebSettings(tab: WebSettingsTab): void {
   settingsInitialTab.value = tab
   settingsOpen.value = true
 }
