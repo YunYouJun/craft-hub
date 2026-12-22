@@ -98,7 +98,8 @@ private actor TodayFixture {
   #expect(workbench.today.snapshot?.items.map(\.key) == loaded.items.map(\.key))
   #expect(await fixture.calls.count == 2)
   await fixture.pauseNextRead()
-  workbench.invalidate([.integrations])
+  workbench.invalidate(Set(RuntimeChange.allCases), streamSync: true)
+  #expect(workbench.today.snapshot?.checkedAt == loaded.checkedAt)
   let refresh = Task { await workbench.today.load() }
   for _ in 0..<100 {
     if await fixture.pendingRead != nil { break }
@@ -259,7 +260,7 @@ private actor TodayFixture {
   let dir = FileManager.default.temporaryDirectory
     .appendingPathComponent("craft-hub-today-model-\(UUID())", isDirectory: true)
   defer { try? FileManager.default.removeItem(at: dir) }
-  let cache = TodayFocusSnapshotCache(directory: dir)
+  let cache = TodayFocusSnapshotCache(directory: dir, namespace: "test", uid: "one")
   let seed = TodayFocusSnapshot(
     version: 1, checkedAt: "2026-10-21T00:00:00Z", sourceCount: 1, total: 1,
     sources: [
@@ -271,7 +272,13 @@ private actor TodayFixture {
   cache.save(seed, locale: "en")
 
   let fixture = TodayFixture()
-  let model = TodayFocusModel(locale: { "en" }, cache: cache)
+  let other = TodayFocusSnapshotCache(directory: dir, namespace: "test", uid: "two")
+  #expect(other.load(locale: "en") == nil)
+  #expect(TodayFocusSnapshotCache(directory: dir, namespace: "test").load(locale: "en") == nil)
+  let model = TodayFocusModel(locale: { "en" })
+  model.reconcileAccount(cache: cache, initial: true)
+  model.connect(nil)  // Runtime resolving
+  model.connect(nil)  // Runtime starting
   #expect(model.snapshot?.sources.first?.key == "cached-source")
   #expect(model.snapshot?.sources.first?.cached == true)
 
@@ -281,7 +288,175 @@ private actor TodayFixture {
   #expect(model.snapshot?.sources.first?.key == "source")
   #expect(cache.load(locale: "en")?.sources.first?.key == "source")
 
-  model.invalidate()
+  // A runtime restart is not an account change. Keep the last read-only view and both locales.
+  cache.save(seed, locale: "zh-CN")
+  model.connect(nil)
+  #expect(model.snapshot?.sources.first?.key == "source")
+  #expect(cache.load(locale: "zh-CN") != nil)
+  model.reconcileAccount(cache: other, initial: false)
   #expect(model.snapshot == nil)
   #expect(cache.load(locale: "en") == nil)
+}
+
+@MainActor @Test func coldHomeShowsLocalPreviewBeforeSlowLiveReadAndKeepsRowsOnReload() async throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let cache = TodayFocusSnapshotCache(directory: dir, namespace: "preview", uid: "one")
+  let live = TodayFixture()
+  let preview = TodayFixture()
+  let model = TodayFocusModel(locale: { "en" })
+  model.reconcileAccount(cache: cache, initial: true)
+  model.connect(
+    RuntimeAPIClient(connection: try todayConnection()) { request in
+      if request.url?.query?.contains("cache=only") == true {
+        let (data, response) = await preview.response(request)
+        return (
+          Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "Review", with: "Preview").utf8), response
+        )
+      }
+      return await live.response(request)
+    })
+  await live.pauseNextRead()
+  let load = Task { await model.load() }
+  for _ in 0..<100 {
+    if model.snapshot != nil, await live.pendingRead != nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(model.snapshot?.items.first?.title == "Preview")
+  #expect(model.snapshot?.sources.allSatisfy(\.cached) == true)
+  #expect(cache.load(locale: "en") == nil)
+  await live.releaseRead()
+  await load.value
+  #expect(model.snapshot?.items.first?.title == "Review")
+
+  await live.pauseNextRead()
+  let reload = Task { await model.load(force: true) }
+  for _ in 0..<100 {
+    if await live.pendingRead != nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(model.snapshot?.items.first?.title == "Review")
+  await live.releaseRead()
+  await reload.value
+  #expect(await preview.calls.count == 1)
+}
+
+@MainActor @Test func homeFinishesLoadingBeforeAssistantStatusReturns() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel(locale: { "en" })
+  let gate = AsyncStream<Void>.makeStream()
+  model.connect(
+    RuntimeAPIClient(connection: try todayConnection()) { request in
+      if request.url?.path == "/api/work-assistant" {
+        for await _ in gate.stream { break }
+      }
+      return await fixture.response(request)
+    })
+  let load = Task { await model.load() }
+  for _ in 0..<100 {
+    if model.snapshot != nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(model.snapshot != nil)
+  #expect(!model.loading)
+  #expect(!model.assistantAvailable)
+  gate.continuation.finish()
+  await load.value
+  #expect(model.assistantAvailable)
+}
+
+@MainActor @Test func startupPluginRefreshNeverRemovesVisibleHomeWhileLiveReadIsPending() async throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let cache = TodayFocusSnapshotCache(directory: dir, namespace: "startup", uid: "one")
+  let fixture = TodayFixture()
+  let workbench = WorkbenchModel()
+  workbench.selection = .overview
+  let today = workbench.today
+  today.reconcileAccount(cache: cache, initial: true)
+  let client = RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) })
+  today.connect(client)
+  await today.load()
+  today.connect(nil)
+  today.connect(client)
+  let cached = try #require(today.snapshot)
+  let locale = NativePreferences.shared.language.rawValue
+  await fixture.pauseNextRead()
+  workbench.invalidate(Set(RuntimeChange.allCases), streamSync: true)
+  for _ in 0..<100 {
+    if await fixture.pendingRead != nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(today.loading)
+  for changes: Set<RuntimeChange> in [[.pluginUpdate], [.plugins, .pluginUpdate], [.settings, .integrations]] {
+    workbench.invalidate(changes)
+    #expect(today.snapshot?.checkedAt == cached.checkedAt)
+    #expect(today.snapshot?.sources.allSatisfy(\.cached) == true)
+    #expect(cache.load(locale: locale)?.checkedAt == cached.checkedAt)
+  }
+  await fixture.releaseRead()
+  await today.load()
+  #expect(today.snapshot != nil && today.snapshot?.checkedAt != cached.checkedAt)
+  let count = await fixture.calls.count
+  workbench.invalidate([.pluginUpdate])
+  await today.load()
+  #expect(await fixture.calls.count == count)
+  workbench.invalidate([.userConfig])
+  #expect(today.snapshot == nil)
+  today.connect(nil)
+}
+
+@MainActor @Test func languageRefreshKeepsRowsReadOnlyUntilReplacementArrives() async throws {
+  let fixture = TodayFixture()
+  var language = "en"
+  let today = TodayFocusModel(locale: { language })
+  today.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  await today.load()
+  let visible = try #require(today.snapshot?.checkedAt)
+  language = "zh-CN"
+  await fixture.pauseNextRead()
+  let refresh = Task { await today.load() }
+  for _ in 0..<100 {
+    if await fixture.pendingRead != nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(today.snapshot?.checkedAt == visible)
+  #expect(today.snapshot?.sources.allSatisfy(\.cached) == true)
+  await fixture.releaseRead()
+  await refresh.value
+  #expect(await fixture.requestedLocales == ["en", "zh-CN"])
+  #expect(today.snapshot != nil && today.snapshot?.checkedAt != visible)
+}
+
+@MainActor @Test func hiddenHomeDefersBackgroundChangesUntilReopened() async throws {
+  let fixture = TodayFixture()
+  let workbench = WorkbenchModel()
+  workbench.selection = .projects
+  workbench.today.connect(
+    RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  workbench.invalidate(Set(RuntimeChange.allCases), streamSync: true)
+  for _ in 0..<5 { workbench.invalidate([.integrations]) }
+  for _ in 0..<20 { await Task.yield() }
+  #expect(await fixture.calls.isEmpty)
+  workbench.selection = .overview
+  await workbench.loadTodayIfPresented()
+  workbench.invalidate([.pluginCatalog, .pluginUpdate])
+  await workbench.loadTodayIfPresented()
+  #expect(await fixture.requestedLocales.count == 1)
+  #expect(workbench.today.snapshot != nil)
+}
+
+@MainActor @Test func homeUsesInlineAssistantAvailabilityWithoutAnExtraRequest() async throws {
+  let fixture = TodayFixture()
+  let today = TodayFocusModel(locale: { "en" })
+  today.connect(
+    RuntimeAPIClient(connection: try todayConnection()) { request in
+      let (data, response) = await fixture.response(request)
+      let body = String(decoding: data, as: UTF8.self)
+        .replacingOccurrences(of: #""version":1"#, with: #""version":1,"assistantAvailable":false"#)
+      return (Data(body.utf8), response)
+    })
+  await today.load()
+  #expect(await fixture.calls == ["GET /api/workbench/today"])
+  #expect(!today.assistantAvailable)
 }

@@ -23,7 +23,8 @@ final class TodayFocusModel {
   @ObservationIgnored private var completionSnapshot: TodayFocusSnapshot?
   @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private let currentLocale: @MainActor () -> String
-  @ObservationIgnored private let cache: TodayFocusSnapshotCache?
+  @ObservationIgnored private var needsStartupPreview = false
+  @ObservationIgnored private var cache: TodayFocusSnapshotCache?
   private var locale: String { currentLocale() }
 
   init(
@@ -39,7 +40,22 @@ final class TodayFocusModel {
     }
   }
 
+  func reconcileAccount(cache: TodayFocusSnapshotCache, initial: Bool) {
+    invalidate(clearDiskCache: !initial)
+    self.cache = cache
+    if initial {
+      snapshot = cache.load(locale: locale, now: now())
+      needsStartupPreview = snapshot == nil
+      if snapshot != nil { PerformanceTrace.mark(.homeCacheLoaded) }
+    }
+  }
+
   func connect(_ client: RuntimeAPIClient?, preserveCached: Bool = false) {
+    // Resolving and starting both announce nil before the first connection.
+    if self.client == nil, loadedLocale == nil {
+      self.client = client
+      return
+    }
     if preserveCached, let client, snapshot != nil {
       generation = UUID()
       invalidationGeneration = UUID()
@@ -56,10 +72,11 @@ final class TodayFocusModel {
       error = nil
       return
     }
-    invalidate(clearDiskCache: client == nil)
+    // A sidecar restart changes transport, not the account or its data permissions.
+    invalidate(clearDiskCache: false)
     self.client = client
     assistantAvailable = false
-    if client != nil, snapshot == nil, let cache {
+    if let cache {
       snapshot = cache.load(locale: locale, now: now())
     }
   }
@@ -81,6 +98,7 @@ final class TodayFocusModel {
   }
 
   func invalidate(clearDiskCache: Bool = true) {
+    needsStartupPreview = false
     completionSnapshot = nil
     generation = UUID()
     invalidationGeneration = UUID()
@@ -104,9 +122,13 @@ final class TodayFocusModel {
   func load(force: Bool = false) async {
     guard !Task.isCancelled else { return }
     let language = locale
-    // A recreated home view joins its current read. A language change must not wait for or reuse the old locale.
-    if force || loadedLocale.map({ $0 != language }) == true || loadingLocale.map({ $0 != language }) == true {
-      invalidate()
+    // An old-language response cannot commit. Keep visible rows read-only until translated data arrives.
+    if loadedLocale.map({ $0 != language }) == true || loadingLocale.map({ $0 != language }) == true {
+      let fallback = cache?.load(locale: language, now: now()) ?? snapshot?.markingCachedReadOnly()
+      invalidate(clearDiskCache: false)
+      snapshot = fallback
+    } else if force {
+      markWorkItemsStale()
     }
     let invalidation = invalidationGeneration
     while invalidation == invalidationGeneration, language == locale, !Task.isCancelled {
@@ -129,8 +151,23 @@ final class TodayFocusModel {
         loading = true
         loadingLocale = language
         loadingRevision = revision
+        let preview = needsStartupPreview && snapshot == nil
+        needsStartupPreview = false
         pending = Task {
+          // A missing native snapshot can still have account-scoped pages in the runtime.
+          // Never wait for the preview or let it replace an authoritative response.
+          let previewTask =
+            preview
+            ? Task {
+              guard let value = try? await client.todayFocus(locale: language, cacheOnly: true),
+                !Task.isCancelled, attempt == generation, revision == workItemsRevision,
+                locale == language, snapshot == nil,
+                !value.items.isEmpty || value.sources.contains(where: { $0.browser?.items.isEmpty == false })
+              else { return }
+              snapshot = value.markingCachedReadOnly()
+            } : nil
           defer {
+            previewTask?.cancel()
             if attempt == generation {
               loading = false
               loadingLocale = nil
@@ -139,19 +176,31 @@ final class TodayFocusModel {
             }
           }
           do {
-            async let assistant = client.assistantStatus()
             let value = try await client.todayFocus(locale: language)
-            let availability = (try? await assistant)?.available ?? false
             guard attempt == generation, revision == workItemsRevision, !Task.isCancelled, locale == language else {
               return
             }
+            previewTask?.cancel()
             snapshot = value
-            assistantAvailable = availability
+            PerformanceTrace.mark(.homeLiveLoaded)
+            loading = false
             analysis = nil
             error = nil
             loadedAt = now()
             loadedLocale = language
             cache?.save(value, locale: language)
+            // Older sidecars omit the flag. Only probe them if analysis could be offered.
+            if let available = value.assistantAvailable {
+              assistantAvailable = available
+              return
+            }
+            assistantAvailable = false
+            guard !value.candidates.isEmpty else { return }
+            let availability = (try? await client.assistantStatus())?.available ?? false
+            guard attempt == generation, revision == workItemsRevision, !Task.isCancelled, locale == language else {
+              return
+            }
+            assistantAvailable = availability
           } catch {
             if attempt == generation, revision == workItemsRevision { self.error = error.localizedDescription }
           }
@@ -164,7 +213,16 @@ final class TodayFocusModel {
   }
 
   /// Keep the browser's filters and selection while refreshing a confirmed item receipt.
-  func markWorkItemsStale() {
+  func markWorkItemsStale(readOnly: Bool = false) {
+    if readOnly {
+      // Keep the same rows mounted, but don't allow actions against superseded declarations.
+      snapshot = snapshot?.markingCachedReadOnly()
+      completionSnapshot = nil
+      assistantAvailable = false
+      analysisTask?.cancel()
+      analysis = nil
+      analyzing = false
+    }
     loadedAt = nil
     workItemsRevision += 1
   }

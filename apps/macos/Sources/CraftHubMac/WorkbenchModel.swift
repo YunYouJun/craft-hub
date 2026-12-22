@@ -85,9 +85,9 @@ final class WorkbenchModel {
   private static let lastDestinationKey = "lastDestination"
   private static let toolsPageKey = "toolsPage"
 
-  init(defaults: UserDefaults = NativeStorage.defaults, todayCache: TodayFocusSnapshotCache? = nil) {
+  init(defaults: UserDefaults = NativeStorage.defaults) {
     self.defaults = defaults
-    today = TodayFocusModel(cache: todayCache)
+    today = TodayFocusModel()
     projectTerminal = ProjectTerminalModel(defaults: defaults)
     selection = defaults.string(forKey: Self.lastDestinationKey).flatMap(Destination.init(rawValue:)) ?? .overview
     toolsPage = defaults.string(forKey: Self.toolsPageKey).flatMap(ToolsPage.init(rawValue:)) ?? .favorites
@@ -215,7 +215,14 @@ final class WorkbenchModel {
     observation.connect(connection)
     if connection != nil {
       Task { await projects.load() }
-      Task { await today.load() }
+      // Normally the initial subscription starts the read. A stalled event stream must
+      // not prevent Home from reaching the independent HTTP endpoint.
+      let current = connectionGeneration
+      Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(350))
+        guard let self, current == connectionGeneration, observation.state != .connected else { return }
+        await loadTodayIfPresented()
+      }
     }
     if connection != nil, let selection, !selection.isNative, pendingSelection == nil, !desktopLinksPending {
       let path = routeDestination == selection ? route : selection.path
@@ -228,7 +235,13 @@ final class WorkbenchModel {
     if let link = pendingApplicationMaintenance { openApplicationMaintenance(link) }
   }
 
-  func invalidate(_ changes: Set<RuntimeChange>) {
+  /// Menu items can use the local snapshot. The Home view joins or starts the live read on entry.
+  func loadTodayIfPresented() async {
+    guard selection == .overview, presentsNativeContent else { return }
+    await today.load()
+  }
+
+  func invalidate(_ changes: Set<RuntimeChange>, streamSync: Bool = false) {
     if !changes.isDisjoint(with: [.settings, .plugins, .pluginUpdate, .userConfig, .projects]) {
       workItemActions.invalidate()
     }
@@ -242,13 +255,15 @@ final class WorkbenchModel {
     if pluginNavigation.invalidate(changes) {
       Task { await loadPluginNavigation(locale: L10n.text.chinese ? "zh-CN" : "en") }
     }
-    if !changes.isDisjoint(with: [.settings, .plugins, .pluginUpdate, .userConfig, .integrations]) {
-      if changes.isSubset(of: [.integrations, .configurationSync]) {
-        today.markWorkItemsStale()
-      } else {
+    // plugin-update only reports that the automatic check finished. Actual mutations
+    // emit plugin-change independently. Catalog-only refreshes do not change work sources.
+    if !changes.isDisjoint(with: [.settings, .plugins, .userConfig, .integrations]) {
+      if !streamSync && changes.contains(.userConfig) {
         today.invalidate()
+      } else {
+        today.markWorkItemsStale(readOnly: !changes.isDisjoint(with: [.settings, .plugins]))
       }
-      Task { await today.load() }
+      Task { await loadTodayIfPresented() }
     }
     Task { await projects.load() }
     guard let machine else { return }

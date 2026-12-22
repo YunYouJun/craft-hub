@@ -220,7 +220,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
   const stopRunEvents = runtime.onRunsChanged(summary => broadcastEvent('run-change', summary))
   const stopAgentTaskEvents = runtime.agentTasks.onChanged(task => broadcastEvent('agent-task-change', task))
   const stopSettingsEvents = runtime.settings.onChanged(snapshot => broadcastEvent('settings-change', snapshot))
-  const stopPluginEvents = runtime.pluginManager.onChanged(() => broadcastEvent('plugin-change', { changedAt: new Date().toISOString() }))
+  const stopPluginEvents = runtime.pluginManager.onChanged(scope => broadcastEvent('plugin-change', { scope, changedAt: new Date().toISOString() }))
   const stopDocumentSpaceEvents = runtime.documentSpaces.onChanged(event => broadcastEvent('document-space-change', event))
   const localConfigStatus = async (): Promise<UserConfigStatus> => {
     await Promise.allSettled([runtime.ownerScopes.list(), runtime.workspaces.list()])
@@ -358,7 +358,9 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
           }
           catch { /* The host reports its own cache errors without exposing paths or credentials here. */ }
         }
-        return sendJson(response, 200, snapshot)
+        // Availability is a local provider flag. Never run an analysis or send provider details here.
+        const assistantAvailable = !cacheOnly && runtime.hostEnvironment.kind === 'local' && runtime.workAssistant.status().available
+        return sendJson(response, 200, { ...snapshot, assistantAvailable })
       }
 
       if (parts[0] === 'api' && parts[1] === 'work-assistant') {

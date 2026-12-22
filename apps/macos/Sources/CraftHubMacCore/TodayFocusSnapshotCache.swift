@@ -7,13 +7,19 @@ public final class TodayFocusSnapshotCache: Sendable {
   private static let allowedLocales: Set<String> = ["en", "zh-CN"]
   private let directory: URL
 
-  public init(directory: URL) {
+  private let scope: String
+
+  public init(directory: URL, namespace: String? = nil, uid: String? = nil) {
+    scope =
+      namespace.map {
+        ProfileLockLocation.digest($0 + "\0" + (uid.map { "user:" + $0 } ?? "guest")) + "-"
+      } ?? ""
     self.directory = directory
   }
 
   private func fileURL(locale: String) -> URL? {
     guard Self.allowedLocales.contains(locale) else { return nil }
-    return directory.appendingPathComponent("today-focus-snapshot-\(locale).json")
+    return directory.appendingPathComponent("today-focus-snapshot-\(scope)\(locale).json")
   }
 
   /// Return the last sanitized snapshot marked cached and read-only, or nil if missing, expired, or invalid.

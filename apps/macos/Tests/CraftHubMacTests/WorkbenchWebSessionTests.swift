@@ -171,3 +171,21 @@ import WebKit
   section.layoutSubtreeIfNeeded()
   #expect(section.fittingSize.width > 0 && section.fittingSize.height > 0)
 }
+
+@MainActor @Test func homeRendersActionsBeforeRuntimeOrAccountRestoration() {
+  let model = WorkbenchModel()
+  var actions: [String] = []
+  let home = TodayFocusView(
+    today: model.today, connectionGeneration: model.connectionGeneration,
+    capture: { actions.append("capture") }, palette: { actions.append("palette") },
+    recentProjects: [], openProject: { _ in }, navigate: { _ in }, showWorkbench: {},
+    workItemActions: model.workItemActions)
+  let host = NSHostingView(rootView: home)
+  host.frame = NSRect(x: 0, y: 0, width: 620, height: 540)
+  host.layoutSubtreeIfNeeded()
+  #expect(host.fittingSize.width <= 620)
+  #expect(model.today.snapshot == nil)
+  home.capture()
+  home.palette()
+  #expect(actions == ["capture", "palette"])
+}

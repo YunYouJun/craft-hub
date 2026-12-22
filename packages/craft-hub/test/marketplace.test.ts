@@ -908,7 +908,11 @@ describe('plugin marketplace contracts', () => {
     const manager = new PluginManager(dataDir, [source()], new FixtureInstaller(), fetcher as typeof fetch)
     await expect(manager.addSource({ name: 'Local', catalogUrl: 'http://market.example/catalog.json' })).rejects.toThrow(/HTTPS/)
     const added = await manager.addSource({ name: 'Private', catalogUrl: 'https://market.example/catalog.json' })
+    const changes: string[] = []
+    manager.onChanged(scope => changes.push(scope))
+    await manager.refreshSource(added.id)
     await manager.removeSource(added.id)
+    expect(changes).toEqual(['catalog', 'plugins'])
     await expect(manager.removeSource('test')).rejects.toThrow(/cannot be removed/)
   })
 

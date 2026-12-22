@@ -45,10 +45,20 @@ private func observationConnection(_ port: Int = 49218) throws -> RuntimeConnect
   defer { delivery.release() }
   let observation = RuntimeObservation(observe: source.observe, waitForDelivery: delivery.wait)
   var batches: [Set<RuntimeChange>] = []
-  observation.onInvalidation = { batches.append($0) }
+  var syncCount = 0
+  observation.onInvalidation = { changes, sync in
+    if sync {
+      #expect(changes == Set(RuntimeChange.allCases))
+      syncCount += 1
+    } else {
+      batches.append(changes)
+    }
+  }
   observation.connect(try observationConnection())
   try await eventually { source.handlers.count == 1 }
   await source.handlers[0](.connected)
+  #expect(syncCount == 1)
+  await source.handlers[0](.changed(.userConfig))
   try await eventually { delivery.waiters.count == 1 }
   observation.connect(try observationConnection(49219))
   try await eventually { source.handlers.count == 2 }
@@ -61,14 +71,17 @@ private func observationConnection(_ port: Int = 49218) throws -> RuntimeConnect
   #expect(batches.isEmpty)
   delivery.release()
   try await eventually { batches.count == 1 }
-  #expect(batches == [Set(RuntimeChange.allCases)])
+  #expect(syncCount == 2)
+  #expect(batches == [[.softwareSources]])
   await source.handlers[1](.disconnected)
   #expect(observation.state == .reconnecting)
   await source.handlers[1](.connected)
+  #expect(syncCount == 3)
+  await source.handlers[1](.changed(.userConfig))
   try await eventually { delivery.waiters.count == 1 }
   delivery.release()
   try await eventually { batches.count == 2 }
-  #expect(batches[1] == Set(RuntimeChange.allCases))
+  #expect(batches[1] == [.userConfig])
   observation.connect(nil)
   await source.handlers[1](.connected)
   #expect(observation.state == .stopped)

@@ -148,7 +148,7 @@ import Observation
     loadedRevision = -1
   }
   func invalidate(_ changes: Set<RuntimeChange>) {
-    if !changes.isDisjoint(with: [.plugins, .pluginUpdate, .configurationSync, .userConfig]) {
+    if !changes.isDisjoint(with: [.plugins, .pluginCatalog, .pluginUpdate, .configurationSync, .userConfig]) {
       revision += 1
       if changeReview != nil {
         message = L10n.text.copy("插件目录已变化，请重新审阅操作。", "The plugin catalog changed. Review the action again.")

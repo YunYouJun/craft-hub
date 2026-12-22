@@ -7,7 +7,7 @@ import Observation
 final class RuntimeObservation {
   enum State { case stopped, connecting, connected, reconnecting }
   private(set) var state: State = .stopped
-  @ObservationIgnored var onInvalidation: (Set<RuntimeChange>) -> Void = { _ in }
+  @ObservationIgnored var onInvalidation: (Set<RuntimeChange>, _ streamSync: Bool) -> Void = { _, _ in }
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var subscription: Task<Void, Never>?
   @ObservationIgnored private var delivery: Task<Void, Never>?
@@ -46,7 +46,10 @@ final class RuntimeObservation {
     switch event {
     case .connected:
       state = .connected
-      pending.formUnion(RuntimeChange.allCases)
+      // Every subscription needs a fresh read, but a reconnect is not a user-config change.
+      // Deliver explicit events separately even if they arrived just before disconnect.
+      onInvalidation(Set(RuntimeChange.allCases), true)
+      return
     case .disconnected:
       state = .reconnecting
       return
@@ -61,7 +64,7 @@ final class RuntimeObservation {
       let changes = pending
       pending.removeAll()
       delivery = nil
-      onInvalidation(changes)
+      onInvalidation(changes, false)
     }
   }
 

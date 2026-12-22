@@ -116,3 +116,14 @@ private actor EventLog {
   #expect(await log.requests.count == 1)
   #expect(await log.events == [.connected])
 }
+
+@Test func onlyExplicitCatalogRefreshesSkipPluginInvalidation() throws {
+  var decoder = RuntimeEventDecoder()
+  var changes: [RuntimeChange] = []
+  for payload in [#"{"scope":"catalog"}"#, #"{"scope":"plugins"}"#, "{}"] {
+    for byte in "event: plugin-change\ndata: \(payload)\n\n".utf8 {
+      if let change = try decoder.append(byte) { changes.append(change) }
+    }
+  }
+  #expect(changes == [.pluginCatalog, .plugins, .plugins])
+}

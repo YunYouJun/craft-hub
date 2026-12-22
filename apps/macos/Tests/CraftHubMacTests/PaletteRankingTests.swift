@@ -137,3 +137,15 @@ private func paletteClient(_ server: PaletteServer) throws -> RuntimeAPIClient {
   #expect(model.catalog.isEmpty)
   #expect(model.results.isEmpty)
 }
+
+@MainActor @Test func paletteOpenedFromColdHomeFillsCommandsWhenRuntimeConnects() async throws {
+  let model = CommandPaletteModel()
+  model.opened()
+  #expect(model.results.contains { $0.id == "capture" })
+  model.query = "build"
+  model.connect(try paletteClient(PaletteServer()))
+  try await settlePalette(model)
+  #expect(model.query == "build")
+  #expect(model.results.contains { $0.id == "p:b" })
+  #expect(model.error == nil)
+}

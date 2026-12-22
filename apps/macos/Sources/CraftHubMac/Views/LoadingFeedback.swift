@@ -155,3 +155,20 @@ struct SoftwareCatalogSkeleton: View {
     }
   }
 }
+
+struct TodayFocusSkeleton: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      ForEach([0.72, 0.55, 0.64], id: \.self) { fraction in
+        HStack(spacing: 10) {
+          Circle().stroke(.quaternary, lineWidth: 1.5).frame(width: 15, height: 15)
+          GeometryReader { proxy in
+            SkeletonLine(width: proxy.size.width * fraction)
+          }.frame(height: 12)
+        }
+      }
+    }
+    .padding(.vertical, 12)
+    .nativePageContent()
+  }
+}

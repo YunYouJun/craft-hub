@@ -105,8 +105,11 @@ struct ContentView: View {
   }
 
   @ViewBuilder private var detail: some View {
+    let home = model.presentsNativeContent && model.selection == .overview
     switch sidecar.state {
-    case .ready(_, let node):
+    // Keep Home mounted across startup so the first snapshot and user selection survive the handshake.
+    case .ready,
+      .resolving where home, .starting where home, .sleeping where home && model.hasCachedNativeContent:
       VStack(spacing: 0) {
         if !model.cloud.approvals.isEmpty {
           Button(
@@ -147,7 +150,9 @@ struct ContentView: View {
           if model.presentsNativeContent {
             if model.selection == .overview {
               TodayFocusView(
-                today: model.today, capture: { model.run("capture") }, navigate: model.navigateToWebPath,
+                today: model.today, connectionGeneration: model.connectionGeneration, capture: { model.run("capture") },
+                palette: { model.run("palette") }, recentProjects: Array(model.recentProjects.prefix(3)),
+                openProject: { model.selectProject($0, capability: nil) }, navigate: model.navigateToWebPath,
                 showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions
               )
               .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
@@ -187,7 +192,7 @@ struct ContentView: View {
                   try await restart()
                 }
               ).onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if model.selection == .diagnostics {
+            } else if model.selection == .diagnostics, case .ready(_, let node) = sidecar.state {
               DiagnosticsView(
                 model: model.diagnostics, projects: model.projects, findRequest: model.findRequest, node: node,
                 openTarget: model.openDiagnostic
@@ -269,11 +274,7 @@ struct ContentView: View {
           .foregroundStyle(.secondary)
       }
       .padding(8)
-      if model.selection == .overview {
-        TodayFocusView(
-          today: model.today, capture: { model.run("capture") }, navigate: model.navigateToWebPath,
-          showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions)
-      } else if model.selection == .projects {
+      if model.selection == .projects {
         ProjectsView(
           projects: model.projects, findRequest: model.findRequest,
           openProject: { model.selectProject($0, capability: nil) },

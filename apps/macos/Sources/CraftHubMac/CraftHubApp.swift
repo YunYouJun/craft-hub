@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     L10n.text.copy(zh, en)
   }
   lazy var sidecar = RuntimeSidecar(yunleAuth: yunleAuth.todoBridge())
-  lazy var model = WorkbenchModel(todayCache: TodayFocusSnapshotCache(directory: NativeStorage.directory))
+  lazy var model = WorkbenchModel()
   lazy var updater = NativeUpdater()
   lazy var defaultLinks = DefaultLinkModel()
   lazy var notifications = NativeNotifications()
@@ -181,14 +181,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     yunleAuth.ensurePresentationWindow = { [weak self] in self?.showMainWindow() }
     yunleAuth.onAuthStateChanged = { [weak self] isInitialRestore, currentUID in
       guard let self else { return }
-      self.model.today.invalidate()
+      let cache = TodayFocusSnapshotCache(
+        directory: NativeStorage.directory, namespace: self.yunleAuth.config.storageNamespace, uid: currentUID)
+      self.model.today.reconcileAccount(cache: cache, initial: isInitialRestore)
       self.model.workItemActions.invalidateAccountState()
       if isInitialRestore {
         self.panels.capture.reconcileRestoredAccount(uid: currentUID)
       } else {
         self.panels.capture.invalidateAccountState()
       }
-      Task { await self.model.today.load(force: true) }
+      Task { await self.model.loadTodayIfPresented() }
       Task { if self.panels.capture.isOpen { await self.panels.capture.load() } }
     }
     yunleAuth.start()
@@ -216,9 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.selectProject(project, capability: nil)
     }
     model.importProjects = { [weak self] urls in self?.acceptProjectURLs(urls) }
-    model.observation.onInvalidation = { [weak self] changes in
+    model.observation.onInvalidation = { [weak self] changes, streamSync in
       guard let self else { return }
-      model.invalidate(changes)
+      model.invalidate(changes, streamSync: streamSync)
       if changes.contains(.runs) { notifications.refresh() }
       if !changes.isDisjoint(with: [
         .projects, .projectCatalog, .plugins, .pluginUpdate, .userConfig, .configurationSync, .settings,
@@ -283,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let self else { return }
         // Keep background execution and event subscriptions alive, but do not wake external work sources for hidden UI.
         guard NSApp.windows.contains(where: { $0.isVisible }) else { continue }
-        await model.today.load()
+        await model.loadTodayIfPresented()
       }
     }
     deliverInstanceRequests()

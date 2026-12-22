@@ -502,6 +502,8 @@ export function resolveNpmInvocation(env: NodeJS.ProcessEnv = process.env): NpmI
   throw new Error('Cannot locate npm. Install Node.js with npm included, then restart Craft Hub.')
 }
 
+type PluginChangeScope = 'plugins' | 'catalog'
+
 /** User-level marketplace and declarative plugin lifecycle manager. */
 export class PluginManager {
   readonly capabilityProvider: CapabilityProvider
@@ -509,7 +511,7 @@ export class PluginManager {
   private readonly catalogTrust: MarketplaceCatalogTrust
   private initialized = false
   private operationTail: Promise<void> = Promise.resolve()
-  private readonly listeners = new Set<() => void>()
+  private readonly listeners = new Set<(scope: PluginChangeScope) => void>()
   private readonly documentPackageRequests = new Map<string, Promise<{ packagePath: string, manifest: PluginManifestV1 }>>()
   private readonly localPluginStats = new Map<string, { mtimeMs: number, size: number }>()
   private readonly iconDataUrlCache = new Map<string, { mtimeMs: number, size: number, dataUrl?: string }>()
@@ -648,7 +650,7 @@ export class PluginManager {
   }
 
   /** Subscribe to installed-plugin or marketplace-source changes. */
-  onChanged(listener: () => void): () => void {
+  onChanged(listener: (scope: PluginChangeScope) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
@@ -753,12 +755,12 @@ export class PluginManager {
       return structuredClone(source)
     try {
       const { catalog, verification } = await fetchCatalog(this.fetcher, secureHttpsUrl(source.catalogUrl, 'Marketplace catalog'), this.catalogTrust)
-      await this.mutate(() => Object.assign(source, { catalog, verification, lastRefreshedAt: new Date().toISOString(), error: undefined }))
+      await this.mutate(() => Object.assign(source, { catalog, verification, lastRefreshedAt: new Date().toISOString(), error: undefined }), 'catalog')
     }
     catch (error) {
       await this.mutate(() => {
         source.error = error instanceof Error ? error.message : String(error)
-      })
+      }, 'catalog')
     }
     return structuredClone(source)
   }
@@ -1369,12 +1371,12 @@ export class PluginManager {
       await this.mutate(() => {})
   }
 
-  private async mutate(operation: () => void): Promise<void> {
+  private async mutate(operation: () => void, scope: PluginChangeScope = 'plugins'): Promise<void> {
     const next = this.operationTail.then(async () => {
       operation()
       await this.persistState()
       for (const listener of this.listeners)
-        listener()
+        listener(scope)
     })
     this.operationTail = next.catch(() => {})
     return next

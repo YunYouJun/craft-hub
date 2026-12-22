@@ -8,6 +8,7 @@ public enum RuntimeChange: String, CaseIterable, Sendable {
   case agentTasks = "agent-task-change"
   case settings = "settings-change"
   case plugins = "plugin-change"
+  case pluginCatalog = "plugin-catalog-change"
   case integrations = "integration-change"
   case userConfig = "user-config-change"
   case configurationSync = "configuration-sync"
@@ -143,9 +144,10 @@ struct RuntimeEventDecoder {
         payload.removeAll(keepingCapacity: true)
       }
       guard !payload.isEmpty, let change = RuntimeChange(rawValue: name) else { return nil }
-      guard (try? JSONSerialization.jsonObject(with: payload)) is [String: Any] else {
+      guard let data = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else {
         throw RuntimeAPIError.invalidResponse
       }
+      if change == .plugins, data["scope"] as? String == "catalog" { return .pluginCatalog }
       return change
     }
     guard let text = String(data: line, encoding: .utf8) else { throw RuntimeAPIError.invalidResponse }

@@ -4,7 +4,11 @@ import SwiftUI
 
 struct TodayFocusView: View {
   let today: TodayFocusModel
+  let connectionGeneration: UUID
   let capture: () -> Void
+  let palette: () -> Void
+  let recentProjects: [PaletteProject]
+  let openProject: (String) -> Void
   let navigate: (String) -> Void
   let showWorkbench: () -> Void
   let workItemActions: WorkItemQuickActionsModel
@@ -35,8 +39,10 @@ struct TodayFocusView: View {
 
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
+        homeActions
+          .onAppear { PerformanceTrace.mark(.homeActionsAppeared) }
         focusHeader(hasFocusContent: hasFocusContent)
-        if let error = today.error { NativeErrorView(message: error).padding(.bottom, 12) }
+        if displayedSnapshot != nil, let error = today.error { NativeErrorView(message: error).padding(.bottom, 12) }
         if let snapshot = displayedSnapshot, snapshot.sourceCount > 0 {
           if !hasFocusContent {
             focusEmptyState(snapshot).padding(.vertical, 20)
@@ -70,7 +76,7 @@ struct TodayFocusView: View {
             }
           }
         } else {
-          Divider()
+          Divider().onAppear { PerformanceTrace.mark(.homeSnapshotAppeared) }
           // Source changes only affect the remaining space below the focus section.
           GeometryReader { _ in
             WorkItemsOverviewView(
@@ -81,25 +87,49 @@ struct TodayFocusView: View {
           }
         }
       } else {
-        VStack(spacing: 12) {
-          if today.loading {
-            NativeLoadingView(title: text.copy("正在读取待办…", "Loading work items…"), style: .section)
-          } else {
-            ContentUnavailableView(
-              text.copy("暂无法读取待办", "Work Items Unavailable"),
-              systemImage: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90",
-              description: Text(today.error ?? text.copy("请重新读取工作来源。", "Try loading your work sources again.")))
+        if let error = today.error, !today.loading {
+          ContentUnavailableView {
+            Label(text.copy("暂无法读取待办", "Work Items Unavailable"), systemImage: "exclamationmark.triangle")
+          } description: {
+            Text(error)
+          } actions: {
             Button(text.copy("重新读取", "Reload")) { Task { await today.refreshWorkItems() } }
+            Button(text.copy("完整工作台…", "Full Workbench…"), action: showWorkbench)
           }
-          Button(text.copy("完整工作台…", "Full Workbench…"), action: showWorkbench).buttonStyle(.borderless)
+        } else {
+          TodayFocusSkeleton()
+            .onAppear { PerformanceTrace.mark(.homeSkeletonAppeared) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text.copy("正在同步待办", "Syncing work items"))
         }
-        .nativePageContent(.emptyState)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
       }
     }
     .background(.background)
-    .task { await workItemActions.sessions.monitor() }
+    .task(id: connectionGeneration) { await workItemActions.sessions.monitor() }
     .task(id: NativePreferences.shared.language) { await today.load() }
+  }
+
+  private var homeActions: some View {
+    HStack(spacing: 12) {
+      Button(text.copy("快速记录", "Quick Capture"), systemImage: "plus", action: capture)
+        .buttonStyle(.bordered)
+      Button(text.commandPalette, systemImage: "command", action: palette)
+        .buttonStyle(.borderless)
+      Spacer(minLength: 0)
+      if !recentProjects.isEmpty {
+        Menu {
+          ForEach(recentProjects) { project in
+            Button(project.name) { openProject(project.id) }
+          }
+        } label: {
+          Label(text.copy("最近项目", "Recent Projects"), systemImage: "clock.arrow.circlepath")
+        }.fixedSize()
+      }
+    }
+    .controlSize(.small)
+    .frame(height: 26)
+    .padding(.top, 12)
   }
 
   @ViewBuilder private func focusItems(
@@ -174,12 +204,8 @@ struct TodayFocusView: View {
             Text(title).font(.title2.weight(.semibold)).foregroundStyle(.primary)
             Text(description).font(.body).foregroundStyle(.secondary)
           }.multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: 12) {
-            Button(text.copy("添加工作来源", "Add Work Sources")) { navigate("/marketplace") }
-              .buttonStyle(.borderedProminent)
-            Button(text.copy("快速记录", "Quick Capture"), systemImage: "plus", action: capture)
-              .buttonStyle(.bordered)
-          }.controlSize(.large)
+          Button(text.copy("添加工作来源", "Add Work Sources")) { navigate("/marketplace") }
+            .buttonStyle(.borderedProminent).controlSize(.large)
         }
         .nativePageContent(.emptyState)
       } else {
@@ -191,8 +217,6 @@ struct TodayFocusView: View {
             Text(description).font(.callout).foregroundStyle(.secondary)
           }.fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 12)
-          Button(text.copy("快速记录", "Quick Capture"), systemImage: "plus", action: capture)
-            .buttonStyle(.borderedProminent).fixedSize()
         }
       }
     }
@@ -228,11 +252,7 @@ struct TodayFocusView: View {
       )
       .frame(width: 156, height: 22)
       Spacer(minLength: 8)
-      if today.loading { ProgressView().controlSize(.small) }
       if hasFocusContent {
-        Button(text.copy("快速记录", "Quick Capture"), systemImage: "plus", action: capture)
-          .buttonStyle(.bordered)
-          .controlSize(.small)
         Button(
           today.analyzing ? text.copy("分析中…", "Analyzing…") : text.copy("AI 分析", "AI Analysis"), systemImage: "sparkles"
         ) { Task { await today.analyze() } }

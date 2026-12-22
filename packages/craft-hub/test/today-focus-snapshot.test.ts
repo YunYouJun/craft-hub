@@ -136,7 +136,7 @@ it('serves the same readonly projection over the public API and rejects invalid 
   try {
     const response = await fetch(`${app.url}/api/workbench/today?locale=zh-CN`)
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ version: 1, items: [{ reasons: ['已标记重要'] }] })
+    expect(await response.json()).toMatchObject({ version: 1, assistantAvailable: f.runtime.workAssistant.status().available, items: [{ reasons: ['已标记重要'] }] })
     expect((await fetch(`${app.url}/api/workbench/today?locale=unsupported`)).status).toBe(400)
     expect((await fetch(`${app.url}/api/workbench/today?cache=invalid`)).status).toBe(400)
     const cachedOnly = await fetch(`${app.url}/api/workbench/today?locale=zh-CN&cache=only`)

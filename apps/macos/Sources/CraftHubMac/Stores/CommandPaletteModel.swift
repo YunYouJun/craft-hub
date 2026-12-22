@@ -112,6 +112,7 @@ final class CommandPaletteModel {
     catalog = []
     extraPages = []
     loading = false
+    if isOpen, client != nil { refresh() }
   }
   func opened(mode: Category = .all) {
     isOpen = true

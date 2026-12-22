@@ -100,6 +100,7 @@ public struct TodayFocusSnapshot: Codable, Sendable {
   public let sources: [Source]
   public let items: [Item]
   public let candidates: [Candidate]
+  public let assistantAvailable: Bool?
   public init(
     version: Int, checkedAt: String, sourceCount: Int, total: Int, sources: [Source], items: [Item],
     candidates: [Candidate]
@@ -111,6 +112,7 @@ public struct TodayFocusSnapshot: Codable, Sendable {
     self.sources = sources
     self.items = items
     self.candidates = candidates
+    self.assistantAvailable = nil
   }
 
   /// Describe loaded coverage explicitly instead of presenting a bounded page as the whole account.
