@@ -23,25 +23,29 @@ import Testing
   }
 
   @Test func countRemainsReadableOnNeutralAndTintedSurfaces() throws {
+    // Reuse the same labels across appearance changes, as the live strip does.
+    let selector = WorkSourceControlView()
+    selector.update(
+      items: [.init(key: "first", title: "Personal Tasks", count: 320, image: nil)],
+      selection: "first", title: "Work Source", segmented: true)
+    let content = try #require(selector.subviews.compactMap { $0 as? SourceSegmentContent }.first)
     for name in [NSAppearance.Name.aqua, .darkAqua] {
       let appearance = try #require(NSAppearance(named: name))
+      selector.appearance = appearance
       var result: Result<Void, Error>?
       appearance.performAsCurrentDrawingAppearance {
         result = Result {
-          let selector = WorkSourceControlView()
-          selector.appearance = appearance
-          selector.update(
-            items: [.init(key: "first", title: "Personal Tasks", count: 320, image: nil)],
-            selection: "first", title: "Work Source", segmented: true)
-          let content = try #require(selector.subviews.compactMap { $0 as? SourceSegmentContent }.first)
           let text = try #require(content.count.textColor)
           let neutral = try composite(.quaternaryLabelColor, over: .windowBackgroundColor)
-          for surface in [neutral, try composite(NSColor.controlAccentColor.withAlphaComponent(0.12), over: neutral)] {
+          let hover = try composite(.quaternaryLabelColor, over: neutral)
+          for surface in [
+            neutral, hover, try composite(NSColor.controlAccentColor.withAlphaComponent(0.12), over: neutral),
+          ] {
             let fill = content.count.drawsBackground ? try #require(content.count.backgroundColor) : surface
             let foreground = try luminance(composite(text, over: fill))
             let background = try luminance(fill)
             let contrast = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
-            #expect(contrast >= 4.5, "Selected badge contrast in \(name.rawValue): \(contrast)")
+            #expect(contrast >= 4.5, "Source badge contrast in \(name.rawValue): \(contrast)")
           }
         }
       }

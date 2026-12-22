@@ -15,7 +15,7 @@ import AppKit
     setAccessibilityHidden(true)
     title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-    count.textColor = NSColor.labelColor.withAlphaComponent(0.78)
+    count.textColor = .labelColor
     warning.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
     warning.contentTintColor = .systemOrange
     for view in [icon, title, count, warning] { addSubview(view) }
@@ -37,7 +37,6 @@ import AppKit
       // Earlier systems use the native segment bezel, label and image.
       icon.isHidden = true
       title.isHidden = true
-      count.textColor = .labelColor
       count.drawsBackground = true
       count.backgroundColor = .controlBackgroundColor
     }

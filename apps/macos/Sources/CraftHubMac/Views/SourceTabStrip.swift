@@ -57,7 +57,7 @@ import QuartzCore
       container.addSubview(track, positioned: .below, relativeTo: self)
       hover.boxType = .custom
       hover.borderWidth = 0
-      hover.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.5)
+      hover.fillColor = .quaternaryLabelColor
       hover.isHidden = true
       hover.setAccessibilityElement(false)
       hover.setAccessibilityHidden(true)

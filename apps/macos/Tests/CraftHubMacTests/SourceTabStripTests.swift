@@ -70,6 +70,19 @@ import Testing
       container.layoutSubtreeIfNeeded()
       CATransaction.flush()
       try await Task.sleep(for: .milliseconds(40))
+      if #available(macOS 26.0, *) {
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let move = try #require(
+          NSEvent.mouseEvent(
+            with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        view.mouseMoved(with: move)
+        let hover = try #require(
+          selector.subviews.compactMap { $0 as? NSBox }.first { $0.frame.width < view.bounds.width })
+        #expect(!hover.isHidden)
+        #expect(hover.fillColor == .quaternaryLabelColor)
+        #expect(view.selectedKey == "first")
+      }
       let bitmap = try #require(container.bitmapImageRepForCachingDisplay(in: container.bounds))
       container.cacheDisplay(in: container.bounds, to: bitmap)
       let badges = selector.subviews.compactMap { $0 as? SourceSegmentContent }
