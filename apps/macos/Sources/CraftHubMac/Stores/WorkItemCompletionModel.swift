@@ -169,9 +169,11 @@ extension WorkItemActionTarget {
         return
       }
       if deleting {
-        guard receipt.archived == true, receipt.status == "deleted" else { throw RuntimeAPIError.invalidResponse }
+        guard receipt.archived == true, receipt.status == "deleted", !receipt.active else {
+          throw RuntimeAPIError.invalidResponse
+        }
         notice = nil
-        await refreshAfterChange?()
+        completed?(target, receipt, false)
         return
       }
       guard

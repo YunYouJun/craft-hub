@@ -23,6 +23,7 @@ extension TodayFocusSnapshot {
         target.accountKey == nil || browser.accountKey == target.accountKey
       else { return source }
       var rows = browser.items
+      var change = 0
       if receipt.active, !rows.contains(where: { matches($0.actionTarget) }),
         let oldSource = previous?.sources.first(where: {
           $0.key == source.key && $0.browser?.accountKey == browser.accountKey
@@ -30,18 +31,23 @@ extension TodayFocusSnapshot {
         let oldRows = oldSource.browser?.items,
         let index = oldRows.firstIndex(where: { matches($0.actionTarget) })
       {
+        if oldRows[index].sharedOnly != true { change = 1 }
         rows.insert(oldRows[index], at: min(index, rows.count))
       }
       rows = rows.compactMap { row in
         guard let original = row.actionTarget, matches(original) else { return row }
-        guard receipt.active else { return nil }
+        guard receipt.active else {
+          if row.sharedOnly != true { change = -1 }
+          return nil
+        }
         return TodayWorkBrowser.Item(
           key: row.key, title: receipt.title, collectionKey: row.collectionKey,
           status: receipt.statusLabel ?? receipt.status, type: row.type, url: row.url, due: row.due,
-          actionTarget: replacement(original, cached: source.cached), categories: row.categories)
+          actionTarget: replacement(original, cached: source.cached), sharedOnly: row.sharedOnly,
+          categories: row.categories)
       }
-      let change = rows.count - browser.items.count
-      delta += change
+      // The same personal task can appear in several views but is ranked once.
+      if change != 0 { delta = change }
       return Source(
         key: source.key, integrationId: source.integrationId, domain: source.domain,
         title: source.title, sectionTitle: source.sectionTitle, path: source.path,

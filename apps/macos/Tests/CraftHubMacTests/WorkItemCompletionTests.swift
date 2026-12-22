@@ -317,16 +317,23 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   #expect(link("shared:list") == nil)
 }
 
-@MainActor @Test func cloudTodoDeletionReviewsTheVersionAndRefreshesOnlyAfterMatchingReceipt() async throws {
+@MainActor @Test func cloudTodoDeletionAppliesOnlyMatchingReceiptsWithoutRefreshingAllSources() async throws {
   let fixture = CompletionFixture()
   let model = try completionModel(fixture)
   var refreshed = 0
   model.completion.refreshAfterChange = { refreshed += 1 }
+  var applied: [String] = []
+  model.completion.completed = { target, receipt, undoing in
+    #expect(!undoing && !receipt.active && receipt.archived == true)
+    #expect(receipt.sourceRef == target.item.sourceRef)
+    applied.append(receipt.status ?? "")
+  }
   await model.completion.deleteTask(try completionTarget(readOnly: true))
   await model.completion.deleteTask(try completionTarget(writable: false))
   #expect(await fixture.requests.isEmpty)
   await model.completion.deleteTask(try completionTarget())
-  #expect(refreshed == 1)
+  #expect(refreshed == 0)
+  #expect(applied == ["deleted"])
   #expect(model.completion.notice == nil)
   let request = try #require(await fixture.requests.last)
   #expect(request.url?.lastPathComponent == "delete")
@@ -336,7 +343,8 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   await fixture.configure(wrongReceipt: true)
   await model.completion.deleteTask(try completionTarget())
   #expect(model.completion.uncertain)
-  #expect(refreshed == 1)
+  #expect(refreshed == 0)
+  #expect(applied == ["deleted"])
 }
 
 @MainActor @Test func sharedTaskRenameKeepsMembershipAndDeleteUsesServerPermission() async throws {

@@ -178,8 +178,12 @@ final class TodayFocusModel {
   func applyCompletion(_ target: WorkItemActionTarget, receipt: IntegrationPresentation.Entity, undoing: Bool) {
     guard let snapshot else { return }
     let previous = completionSnapshot
-    completionSnapshot = undoing ? nil : snapshot
-    self.snapshot = snapshot.applyingCompletion(to: target, receipt: receipt, restoringFrom: undoing ? previous : nil)
+    completionSnapshot = undoing || receipt.archived == true ? nil : snapshot
+    let updated = snapshot.applyingCompletion(to: target, receipt: receipt, restoringFrom: undoing ? previous : nil)
+    self.snapshot = updated
+    if receipt.archived == true, let loadedLocale {
+      cache?.save(updated, locale: loadedLocale)
+    }
     analysisTask?.cancel()
     analysisTask = nil
     analyzing = false
