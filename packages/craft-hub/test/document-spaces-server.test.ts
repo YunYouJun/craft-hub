@@ -47,6 +47,17 @@ describe('document spaces HTTP server & host workbenches', () => {
     const space = await added.json() as { id: string, title: string }
     expect(space.title).toBe('Workspace Notes')
 
+    const register = (preferences?: unknown) => fetch(`${server.url}/api/document-spaces/local`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: spaceRoot, preferences }),
+    })
+    const preferences = { editor: 'notes', projectId: 'example' }
+    expect(await (await register(preferences)).json()).toMatchObject({ id: space.id, preferences })
+    expect(await (await register()).json()).toMatchObject({ id: space.id, preferences })
+    expect((await register({ editor: '/bin/sh' })).ok).toBe(false)
+    expect((await (await register({ editor: 'builtin' })).json() as { preferences: unknown }).preferences).toEqual({ editor: 'builtin' })
+
     const listRes = await fetch(`${server.url}/api/document-spaces`)
     expect(listRes.status).toBe(200)
     expect(await listRes.json()).toHaveLength(1)

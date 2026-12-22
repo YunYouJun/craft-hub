@@ -151,6 +151,8 @@ struct ContentView: View {
                 showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions
               )
               .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+            } else if model.selection == .spaces {
+              DocumentSpacesView(model: model).id(model.connectionGeneration)
             } else if model.selection == .projects {
               Group {
                 if model.projectCommand.capabilityID != nil {
@@ -165,6 +167,7 @@ struct ContentView: View {
                 } else if model.projectDetails.projectID != nil {
                   ProjectDetailsView(
                     model: model.projectDetails, externalTerminal: model.projectTerminal,
+                    openSpaces: model.showProjectSpaces,
                     findRequest: model.findRequest,
                     back: { model.select(.projects) }, openWeb: model.showProjectWeb,
                     openCommand: { project, capability in model.showProjectCommand(project, capability: capability) })
