@@ -45,14 +45,27 @@ const dispatchError = ref('')
 const dispatchResult = ref<PaseoDispatchResult>()
 const defaultProfileValue = '__craft_hub_default_profile__'
 const localLaunching = ref(false)
-const quickAdeTargets: ReadonlyArray<{ id: AgentLaunchTarget, label: string }> = [
+const quickAdeTargets = [
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'codex', label: 'Codex' },
   { id: 'paseo', label: 'Paseo' },
   { id: 'orca', label: 'Orca' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'vscode', label: 'VS Code' },
-]
+] as const
+
+function profileIcon(provider: string) {
+  switch (provider.toLowerCase().split('/')[0]) {
+    case 'codex': return 'codex'
+    case 'claude':
+    case 'claude-code': return 'claude'
+    case 'gemini':
+    case 'gemini-cli': return 'gemini'
+    case 'antigravity': return 'antigravity'
+    case 'cursor': return 'cursor'
+    default: return 'paseo'
+  }
+}
 const canQuickLaunchLocal = computed(() => store.hostEnvironment.kind === 'local')
 let generation = 0
 const projects = computed(() => props.projects ?? store.projects)
@@ -67,9 +80,10 @@ const scopeOptions = computed(() => [
 const project = computed(() => projects.value.find(project => project.id === projectId.value))
 const tools = computed(() => store.settings?.settings['workbench.home'].tools.filter(tool => tool.launch) ?? [])
 const paseoProfileOptions = computed(() => [
-  { value: defaultProfileValue, label: copy('使用 Paseo 默认配置', 'Use Paseo default') },
+  { value: defaultProfileValue, icon: 'paseo', label: copy('使用 Paseo 默认配置', 'Use Paseo default') },
   ...(paseoStatus.value?.profiles ?? []).map(profile => ({
     value: profile.id,
+    icon: profileIcon(profile.provider),
     label: `${profile.name} (${profile.model ? `${profile.provider}/${profile.model}` : profile.provider})`,
   })),
 ])
@@ -391,7 +405,7 @@ onUnmounted(() => { generation++ })
       <p v-if="error" class="home-error" role="alert">{{ error }}</p>
       <p v-if="copied" class="home-hint" role="status">{{ copy('上下文已复制；在目标工具中粘贴后再开始执行。', 'Context copied. Paste it in the target tool before starting work.') }}</p>
       <section v-if="paseoStatus?.available" class="handoff-paseo-section" :aria-labelledby="`${formId}-paseo`" data-testid="handoff-paseo-section">
-        <h3 :id="`${formId}-paseo`">{{ copy('直接派发到 Paseo', 'Dispatch to Paseo') }}</h3>
+        <h3 :id="`${formId}-paseo`"><Icon name="paseo" />{{ copy('直接派发到 Paseo', 'Dispatch to Paseo') }}</h3>
         <div class="handoff-paseo-fields">
           <Field :data-disabled="dispatching">
             <FieldLabel :for="`${formId}-paseo-profile`">{{ copy('Agent Profile', 'Agent profile') }}</FieldLabel>
@@ -430,7 +444,7 @@ onUnmounted(() => { generation++ })
         <p class="home-hint">{{ copy('仅拉起应用或打开已选项目（不会自动传上下文，请先复制）。', 'Opens the app or selected project without transferring context; copy context first.') }}</p>
         <div class="home-handoff-tools">
           <UiButton v-for="ade in quickAdeTargets" :key="ade.id" variant="secondary" size="compact" :data-testid="`handoff-launch-${ade.id}`" :disabled="localLaunching" @click="quickLaunchAde(ade.id)">
-            {{ ade.label }}
+            <Icon :name="ade.id" />{{ ade.label }}
           </UiButton>
         </div>
       </section>
@@ -474,11 +488,12 @@ onUnmounted(() => { generation++ })
 .handoff-preview-disclosure summary:focus-visible, .handoff-tool-link:focus-visible { outline: var(--control-focus-width) solid var(--focus-ring); outline-offset: var(--control-focus-offset); border-radius: var(--control-radius); }
 .handoff-preview-disclosure[open] > [data-slot='field'] { margin-top: var(--space-3); }
 .handoff-paseo-section { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); }
-.handoff-paseo-section h3 { margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: var(--line-height-body); }
+.handoff-paseo-section h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: var(--line-height-body); }
 .handoff-paseo-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .handoff-paseo-branch-field { grid-column: 1 / -1; }
 .handoff-paseo-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .handoff-tool-section { display: grid; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.handoff-paseo-section h3 .app-icon, .home-handoff-tools button .app-icon { width: 16px; height: 16px; }
 .handoff-tool-section h3 { margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: var(--line-height-body); }
 .home-handoff-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .handoff-tool-link { display: inline-flex; align-items: center; justify-content: center; gap: var(--control-icon-gap); min-height: var(--control-height-default); padding: var(--space-1) var(--space-3); border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text); font-size: var(--font-size-body); font-weight: 500; line-height: var(--line-height-body); text-decoration: none; box-shadow: var(--control-shadow); transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), border-color var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-fast) var(--motion-ease-standard), transform var(--motion-duration-fast) var(--motion-ease-standard); }

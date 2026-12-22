@@ -246,7 +246,7 @@ defineExpose({ refresh: load })
         @click="openTarget(harness.id)"
       >
         <span class="harness-dot" aria-hidden="true" />
-        <strong>{{ harness.name }}</strong>
+        <Icon :name="harness.id" /><strong>{{ harness.name }}</strong>
         <small>{{ harnessBadgeText(harness) }}</small>
       </button>
     </div>
@@ -293,7 +293,7 @@ defineExpose({ refresh: load })
             <strong :title="session.title">{{ session.title }}</strong>
           </div>
           <div class="session-meta">
-            <span class="session-harness-chip">{{ targetLabelMap[session.harness] }}</span>
+            <span class="session-harness-chip"><Icon :name="session.harness" />{{ targetLabelMap[session.harness] }}</span>
             <span v-if="session.provider" class="session-meta-item">{{ session.provider }}</span>
             <button v-if="session.projectId && session.projectName" type="button" class="session-project-link" @click="emit('openProject', session.projectId)">
               <Icon name="folder" />{{ session.projectName }}
@@ -384,7 +384,8 @@ defineExpose({ refresh: load })
 .session-state-badge[data-state='error'] { background: var(--danger-soft); color: var(--danger); }
 .session-state-badge[data-state='completed'] { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
 .session-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted); min-width: 0; }
-.session-harness-chip { padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--text-secondary); font-size: 11px; }
+.harness-chip .app-icon, .session-harness-chip .app-icon { width: 15px; height: 15px; }
+.session-harness-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--text-secondary); font-size: 11px; }
 .session-domain-chip { padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--surface-subtle); color: var(--text-secondary); }
 .session-domain-chip[data-domain='work'] { color: var(--accent); background: var(--accent-soft); }
 .session-domain-chip[data-domain='personal'] { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }

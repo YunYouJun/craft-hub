@@ -6,6 +6,7 @@ import { api } from './api'
 import { Button as UiButton } from './components/ui/button'
 import { FormSelect } from './components/ui/select'
 import { useI18n } from './i18n'
+import { Icon } from './icons'
 import { useWorkSessions } from './work-sessions'
 
 const props = defineProps<{ item: IntegrationEntity, editable?: boolean }>()
@@ -30,7 +31,7 @@ const choices = computed(() => (snapshot.value?.sessions ?? []).flatMap((entry) 
   if (!entry.canOpenSession || (target !== 'codex' && target !== 'paseo') || snapshot.value?.links?.some(other => other.target === target && other.sessionId === entry.id))
     return []
   const destination: WorkSessionChange['session'] = { target, sessionId: entry.id }
-  return [{ value: JSON.stringify(destination), destination, label: [target, entry.title, entry.id.slice(0, 12)].join(' · ') }]
+  return [{ value: JSON.stringify(destination), destination, icon: target, label: [target, entry.title, entry.id.slice(0, 12)].join(' · ') }]
 }))
 async function change(value: string) {
   const sourceRef = props.item.sourceRef
@@ -64,7 +65,9 @@ async function open() {
 
 <template>
   <div v-if="editable || link" class="work-session" :class="{ editable }">
-    <button v-if="link" type="button" :disabled="busy" :title="copy('返回会话', 'Return to session') + ' · ' + (session?.title ?? link.sessionId)" :data-state="session?.state" data-testid="item-agent-badge" @click.stop="open">{{ label }}</button>
+    <button v-if="link" type="button" :disabled="busy" :title="copy('返回会话', 'Return to session') + ' · ' + (session?.title ?? link.sessionId)" :data-state="session?.state" data-testid="item-agent-badge" @click.stop="open">
+      <Icon :name="link.target" />{{ label }}
+    </button>
     <template v-if="editable">
       <FormSelect model-value="" :options="choices" :disabled="busy || !choices.length" :placeholder="copy('关联已有 Agent 会话', 'Link existing Agent session')" :aria-label="copy('关联会话', 'Link session')" @update:model-value="change" />
       <UiButton v-if="link" variant="ghost" size="compact" :disabled="busy" @click="change('')">{{ copy('解除关联', 'Unlink') }}</UiButton>
@@ -76,7 +79,8 @@ async function open() {
 
 <style scoped>
 .work-session { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
-.work-session [data-testid="item-agent-badge"] { color: var(--accent); cursor: pointer; font-size: var(--font-size-caption); background: none; border: 0; white-space: nowrap; }
+.work-session [data-testid="item-agent-badge"] { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); cursor: pointer; font-size: var(--font-size-caption); background: none; border: 0; white-space: nowrap; }
+.work-session button > .app-icon { width: 15px; height: 15px; }
 .work-session [data-state="error"] { color: var(--danger); }
 .work-session [data-state="waiting"] { color: var(--warning); }
 </style>

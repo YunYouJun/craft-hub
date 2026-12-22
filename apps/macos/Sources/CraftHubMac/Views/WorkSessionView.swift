@@ -57,6 +57,24 @@ import SwiftUI
   }
 }
 
+@MainActor
+private enum SessionAppIcon {
+  // Avoid querying Launch Services for each row on every progress update.
+  static let icons: [String: NSImage] = ["codex": "com.openai.codex", "paseo": "sh.paseo.desktop"].compactMapValues {
+    id in
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+      let icon = NSWorkspace.shared.icon(forFile: url.path).copy() as? NSImage
+    else { return nil }
+    icon.size = NSSize(width: 16, height: 16)
+    return icon
+  }
+
+  static func image(_ target: String) -> Image {
+    guard let icon = icons[target] else { return Image(systemName: "arrow.up.forward.app") }
+    return Image(nsImage: icon).renderingMode(.original)
+  }
+}
+
 struct WorkSessionView: View {
   let model: WorkSessionModel
   let source: WorkItemSourceReference
@@ -82,7 +100,11 @@ struct WorkSessionView: View {
       Button {
         Task { await model.open(current) }
       } label: {
-        Label(label(current, session?.state), systemImage: "arrow.up.forward.app").foregroundStyle(Color.accentColor)
+        Label {
+          Text(label(current, session?.state)).foregroundStyle(Color.accentColor)
+        } icon: {
+          SessionAppIcon.image(current.target)
+        }.labelStyle(.titleAndIcon)
       }.buttonStyle(.borderless).disabled(model.busy)
         .help(text.copy("返回会话", "Return to session") + " · " + (session?.title ?? current.sessionId))
     }
@@ -99,11 +121,17 @@ struct WorkSessionView: View {
           } ?? []
         if choices.isEmpty { Text(text.copy("暂无可关联的会话", "No available sessions")) }
         ForEach(choices, id: \.destination) { session in
-          Button(
-            label(session.destination, session.state) + " · " + String(session.title.prefix(50)) + " · "
-              + String(session.id.prefix(12))
-          ) {
+          Button {
             Task { await model.change(source, title: title, destination: session.destination) }
+          } label: {
+            Label {
+              Text(
+                label(session.destination, session.state) + " · " + String(session.title.prefix(50)) + " · "
+                  + String(session.id.prefix(12))
+              )
+            } icon: {
+              SessionAppIcon.image(session.harness)
+            }
           }
         }
         Divider()

@@ -26,6 +26,10 @@ input, select, textarea { background-color: var(--surface); }
 select:not([multiple]) { appearance: none; background-image: var(--select-chevron-image); background-repeat: no-repeat; background-position: right var(--select-arrow-inset) center; background-size: var(--select-arrow-size); padding-inline: var(--select-padding-start) var(--select-padding-end); }
 input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .app-icon { width: 20px; height: 20px; flex: none; }
+/* Bundled from paseo.sh/favicon.svg, antigravity.google/favicon.svg and www.onorca.dev/logo.svg. */
+.app-icon.paseo-icon { background: url('./assets/agents/paseo.svg') center / contain no-repeat; }
+.app-icon.antigravity-icon { background: url('./assets/agents/antigravity.svg') center / contain no-repeat; }
+.app-icon.orca-icon { background: currentColor; mask: url('./assets/agents/orca.svg') center / contain no-repeat; }
 kbd { white-space: nowrap; flex-shrink: 0; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-muted); color: var(--muted); padding: 1px 5px; font: var(--font-size-body) ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .app-shell {

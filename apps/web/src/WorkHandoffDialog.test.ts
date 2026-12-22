@@ -146,6 +146,7 @@ describe('shared work handoff dialog', () => {
     const update = vi.spyOn(api, 'changeWorkSession').mockResolvedValue({ ok: true })
     await open()
     const button = document.querySelector<HTMLButtonElement>('[data-testid="item-agent-badge"]')!
+    expect(button.querySelector('.paseo-icon[aria-hidden=true]')).not.toBeNull()
     expect(button.textContent).toContain('Completed')
     button.click()
     await flushPromises()
@@ -439,6 +440,9 @@ describe('shared work handoff dialog', () => {
     expect(document.body.querySelector('[data-testid="handoff-paseo-untrusted"]')).not.toBeNull()
     expect(document.body.querySelector<HTMLButtonElement>('[data-testid="handoff-paseo-dispatch"]')?.disabled).toBe(true)
 
+    expect(document.querySelector('[data-testid="handoff-paseo-profile"] .paseo-icon')).not.toBeNull()
+    await chooseOption('handoff-paseo-profile', 'Autonomous Worker (codex/gpt-6.3-astra)')
+    expect(document.querySelector('[data-testid="handoff-paseo-profile"] .codex-icon')).not.toBeNull()
     await chooseProject('b')
     await flushPromises()
     const branchInput = document.body.querySelector<HTMLInputElement>('[data-testid="handoff-paseo-branch"]')!
