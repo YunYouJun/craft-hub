@@ -537,6 +537,20 @@ describe('personal workbench', () => {
     expect(wrapper!.get('.home-tool').text()).toContain('Browser mode · Open website')
   })
 
+  it('allows selecting Paseo as a launch preset in the tool editor', async () => {
+    const tool = { id: 'paseo-tool', title: 'Paseo', group: 'Work tools', url: 'https://paseo.sh/' }
+    const store = useWorkbenchStore()
+    store.settings = snapshot({ tools: [tool] })
+    const savedHome: PersonalWorkbenchHome = { tools: [{ ...tool, launch: { application: 'paseo' } }] }
+    const update = vi.spyOn(api, 'updateSettings').mockResolvedValue(snapshot(savedHome, 'paseo-saved'))
+    await openTools()
+    expect(document.body.querySelector('option[value="paseo"]')?.textContent).toBe('Paseo')
+    await selectToolLaunch('paseo')
+    await submitTools()
+    expect(update).toHaveBeenCalledWith({ 'workbench.home': savedHome }, 'initial')
+    expect(store.settings!.settings['workbench.home'].tools[0]!.launch).toEqual({ application: 'paseo' })
+  })
+
   it('preserves an explicit website destination when the Ghostty launch preset is removed', async () => {
     const tool = { id: 'ghostty', title: 'Ghostty', group: 'Terminals', url: 'https://ghostty.org/' }
     const store = useWorkbenchStore()
