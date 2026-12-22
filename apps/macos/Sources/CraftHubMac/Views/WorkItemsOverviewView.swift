@@ -15,14 +15,44 @@ struct WorkItemsOverviewView: View {
   private let browserIdentities: Set<WorkSourceBrowserIdentity>
   @Binding private var selectedSourcesByDomain: [String: String]
   private var text: L10n { .text }
-  private var source: TodayFocusSnapshot.Source? {
-    WorkSourcePresentation.preferredSource(in: snapshot.sources, selectedKey: selectedSourcesByDomain[domainView])
+  private let groups: [WorkSourcePresentation.Group]
+  private var group: WorkSourcePresentation.Group? {
+    let preferred = WorkSourcePresentation.preferredSource(
+      in: snapshot.sources, selectedKey: selectedSourcesByDomain[domainView])
+    return groups.first { group in group.views.contains { $0.key == preferred?.key } }
   }
-  private var sourceSelection: Binding<String> {
+
+  private func rememberedView(in group: WorkSourcePresentation.Group) -> TodayFocusSnapshot.Source {
+    group.view(remembered: selectedSourcesByDomain[domainView + "/" + group.key])
+  }
+
+  private func select(_ source: TodayFocusSnapshot.Source) {
+    guard let group = groups.first(where: { group in group.views.contains { $0.key == source.key } }) else { return }
+    selectedSourcesByDomain[domainView + "/" + group.key] = source.key
+    selectedSourcesByDomain[domainView] = source.key
+  }
+
+  private var groupSelection: Binding<String> {
     Binding(
-      get: { source?.key ?? "" },
-      set: { selectedSourcesByDomain[domainView] = $0 })
+      get: { group?.key ?? "" },
+      set: { key in
+        if let target = groups.first(where: { $0.key == key }) { select(rememberedView(in: target)) }
+      })
   }
+
+  private func subviews(_ group: WorkSourcePresentation.Group) -> some View {
+    let titles = WorkSourcePresentation.resolveDisplayTitles(group.views, sections: true)
+    let selection = Binding(
+      get: { rememberedView(in: group).key },
+      set: { select(group.view(remembered: $0)) })
+    return Picker(text.copy("子视图", "Subview"), selection: selection) {
+      ForEach(group.views) { view in
+        Text(titles[view.key] ?? view.title).tag(view.key)
+      }
+    }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
+      .padding(.horizontal, NativePageLayout.horizontalInset).padding(.bottom, 8)
+  }
+
   // Resolve snapshot metadata when Home supplies new inputs, outside the selection update.
   init(
     snapshot: TodayFocusSnapshot, loading: Bool, navigate: @escaping (String) -> Void,
@@ -38,7 +68,8 @@ struct WorkItemsOverviewView: View {
     self.workItemActions = workItemActions
     self._selectedSourcesByDomain = selectedSourcesByDomain
     self.domainView = domainView
-    displayTitles = WorkSourcePresentation.resolveDisplayTitles(snapshot.sources)
+    groups = WorkSourcePresentation.groups(snapshot.sources)
+    displayTitles = WorkSourcePresentation.resolveDisplayTitles(groups.map(\.primary))
     browserIdentities = Set(
       snapshot.sources.compactMap { source in
         source.browser.map { WorkSourceBrowserIdentity(source: source.key, account: $0.accountKey) }
@@ -54,17 +85,19 @@ struct WorkItemsOverviewView: View {
   }
 
   var body: some View {
-    let source = self.source
+    let group = self.group
+    let source = group.map { rememberedView(in: $0) }
     VStack(alignment: .leading, spacing: 0) {
       if !snapshot.sources.isEmpty {
         HStack(spacing: 12) {
-          WorkSourcePicker(sources: snapshot.sources, displayTitles: displayTitles, selection: sourceSelection)
+          WorkSourcePicker(groups: groups, displayTitles: displayTitles, selection: groupSelection)
             .padding(.horizontal, 4)
           Spacer(minLength: 0)
           Button(action: refresh) { Image(systemName: "arrow.clockwise") }
             .buttonStyle(.borderless).help(text.copy("刷新待办来源", "Refresh Work Sources")).disabled(loading)
         }.padding(.horizontal, NativePageLayout.horizontalInset).padding(.top, 12).padding(.bottom, 8)
       }
+      if let group, group.views.count > 1 { subviews(group) }
       if let source {
         HStack(spacing: 8) {
           // Only the trailing button sets the row height. Status changes must not resize cached pages.
@@ -152,7 +185,7 @@ struct WorkItemsOverviewView: View {
                       "查看 \(altTitle) 的 \(alternative.count) 项待办",
                       "View \(alternative.count) Tasks in \(altTitle)")
                   ) {
-                    selectedSourcesByDomain[domainView] = alternative.key
+                    select(alternative)
                   }
                   .buttonStyle(.borderless)
                 }

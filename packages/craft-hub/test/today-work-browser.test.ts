@@ -43,3 +43,17 @@ it('groups project tasks by provider project identity and preserves unclassified
   expect(browser.items[2]).toMatchObject({ title: 'Unclassified', categories: ['planned'] })
   expect(browser.items[2]!.collectionKey).toBeUndefined()
 })
+
+it('distinguishes shared-only rows from personal work in the same collection for grouped counts', () => {
+  const browser = todayWorkBrowser({
+    currentUser: { id: 'me' },
+    collections: [{ id: 'team', title: 'Team', shared: true }],
+    items: ['me', 'other'].map(id => ({
+      id,
+      title: id,
+      assignees: [{ id, label: id }],
+      sourceRef: { providerId: 'fixture', instanceId: 'one', accountId: 'me', containerId: 'team', kind: 'task', itemId: id },
+    })),
+  }, Date.now())
+  expect(browser.items.map(item => item.sharedOnly)).toEqual([undefined, true])
+})

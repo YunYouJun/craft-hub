@@ -34,6 +34,7 @@ let package = Package(
       resources: [
         .copy("Resources/jsIconGreen.svg"),
         .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"), .copy("Resources/RepositoryIcons"),
+        .copy("Resources/yunlefun-todo.png"),
       ],
       swiftSettings: [.swiftLanguageMode(.v5)],
       linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),

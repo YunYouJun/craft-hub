@@ -168,7 +168,7 @@ public struct TodayFocusSnapshot: Codable, Sendable {
               url: item.url,
               due: item.due,
               actionTarget: readOnlyTarget(item.actionTarget),
-              categories: item.categories)
+              sharedOnly: item.sharedOnly, categories: item.categories)
           })
       }
       return Source(
@@ -238,12 +238,13 @@ public struct TodayWorkBrowser: Codable, Equatable, Sendable {
     public let url: String?
     public let due: String?
     public let actionTarget: WorkItemActionTarget?
+    public let sharedOnly: Bool?
     public let categories: [String]
     public var id: String { key }
     public init(
       key: String, title: String, collectionKey: String? = nil, status: String? = nil, type: String? = nil,
       tags: [String]? = nil, assignees: [Assignee]? = nil, url: String? = nil, due: String? = nil,
-      actionTarget: WorkItemActionTarget? = nil, categories: [String] = []
+      actionTarget: WorkItemActionTarget? = nil, sharedOnly: Bool? = nil, categories: [String] = []
     ) {
       self.key = key
       self.title = title
@@ -255,6 +256,7 @@ public struct TodayWorkBrowser: Codable, Equatable, Sendable {
       self.url = url
       self.due = due
       self.actionTarget = actionTarget
+      self.sharedOnly = sharedOnly
       self.categories = categories
     }
   }

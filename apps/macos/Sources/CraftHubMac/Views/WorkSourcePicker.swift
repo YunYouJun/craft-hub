@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Source artwork is shared by the segmented picker and its compact menu presentation.
 struct WorkSourcePicker: View {
-  let sources: [TodayFocusSnapshot.Source]
+  let groups: [WorkSourcePresentation.Group]
   let displayTitles: [String: String]
   @Binding var selection: String
   let segmented: Bool?
@@ -14,14 +14,30 @@ struct WorkSourcePicker: View {
     cache.countLimit = 64
     return cache
   }()
+  // Local PNG/ICO filenames use the integration ID, independent of localized source titles.
+  static let sourceIcons: [String: NSImage] = {
+    var icons = RepositoryHostIcon.loadIcons(from: NativeStorage.directory.appendingPathComponent("WorkSourceIcons"))
+      .compactMapValues { sizedImage($0) }
+    if icons["yunlefun-todo"] == nil {
+      let bundled = Bundle.module.url(forResource: "yunlefun-todo", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+      icons["yunlefun-todo"] = sizedImage(CloudTodoApp.icon ?? bundled)
+    }
+    if icons["github-projects"] == nil {
+      let mark = sizedImage(RepositoryHostIcon.github)
+      mark?.isTemplate = true
+      icons["github-projects"] = mark
+    }
+    return icons
+  }()
   private static let fallbackImage = sizedImage(NSImage(systemSymbolName: "checklist", accessibilityDescription: nil))
   private var title: String { L10n.text.copy("工作来源", "Work Source") }
 
   init(
-    sources: [TodayFocusSnapshot.Source], displayTitles: [String: String], selection: Binding<String>,
+    groups: [WorkSourcePresentation.Group], displayTitles: [String: String], selection: Binding<String>,
     segmented: Bool? = nil
   ) {
-    self.sources = sources
+    self.groups = groups
     self.displayTitles = displayTitles
     _selection = selection
     self.segmented = segmented
@@ -29,19 +45,20 @@ struct WorkSourcePicker: View {
 
   private var bodyContent: some View {
     WorkSourceControl(
-      items: sources.map {
+      items: groups.map {
         .init(
-          key: $0.key, title: displayTitles[$0.key] ?? $0.title, count: $0.count, image: image($0),
-          disconnected: $0.state != "loaded")
+          key: $0.key, title: displayTitles[$0.primary.key] ?? $0.primary.title, count: $0.count,
+          image: image($0.primary),
+          disconnected: $0.disconnected)
       },
       selection: $selection, title: title, segmented: segmented
     )
   }
 
   var body: some View {
-    bodyContent.task(id: sources.map(\.icon)) {
+    bodyContent.task(id: groups.map(\.primary.icon)) {
       // Keep one sized instance per icon so selection changes preserve AppKit image identity.
-      let icons = Set(sources.compactMap(\.icon))
+      let icons = Set(groups.compactMap(\.primary.icon))
       images = images.filter { icons.contains($0.key) }
       let asyncIcons = icons.subtracting(images.keys).filter {
         if case .inline = PluginArtwork(icon: $0).source { return false }
@@ -64,6 +81,7 @@ struct WorkSourcePicker: View {
   }
 
   private func image(_ source: TodayFocusSnapshot.Source) -> NSImage? {
+    if let id = source.integrationId, let icon = Self.sourceIcons[id] { return icon }
     guard let icon = source.icon else { return Self.fallbackImage }
     if let cached = images[icon] ?? Self.inlineImages.object(forKey: icon as NSString) { return cached }
     guard case .inline(let value) = PluginArtwork(icon: icon).source,

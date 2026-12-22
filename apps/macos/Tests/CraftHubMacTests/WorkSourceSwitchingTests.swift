@@ -276,3 +276,35 @@ private func switchingSnapshot(
     #expect(titles["3"] == "Unique")
   }
 }
+
+@MainActor @Test func pluginSubviewsKeepDeclarationOrderAndCountUniquePersonalRows() throws {
+  func source(_ key: String, _ section: String, _ keys: [String], integration: String = "tracker")
+    -> TodayFocusSnapshot.Source
+  {
+    .init(
+      key: key, integrationId: integration, title: key == "light" ? "Collaboration" : "Tracker",
+      sectionTitle: section, path: "/integrations/fixture/" + key,
+      state: keys.isEmpty ? "disconnected" : "loaded", complete: true, cached: false, count: keys.count,
+      browser: keys.isEmpty
+        ? nil
+        : TodayWorkBrowser(
+          collections: [], projectMode: false,
+          items: keys.map { .init(key: $0, title: $0, sharedOnly: $0 == "shared") }))
+  }
+  let sources = [
+    source("mine", "My tasks", ["one"]),
+    source("other", "My tasks", ["one"], integration: "other"),
+    source("project", "Work items", ["one", "two", "shared"]),
+    source("light", "Collaboration", []),
+  ]
+  let groups = WorkSourcePresentation.groups(sources)
+  #expect(groups.map(\.primary.key) == ["mine", "other"])
+  let group = try #require(groups.first)
+  #expect(group.views.map(\.key) == ["mine", "project", "light"])
+  #expect(group.count == 2)
+  #expect(group.disconnected)
+  #expect(group.view(remembered: "project").key == "project")
+  #expect(group.view(remembered: "removed").key == "mine")
+  let titles = WorkSourcePresentation.resolveDisplayTitles(group.views, sections: true)
+  #expect(titles == ["mine": "My tasks", "project": "Work items", "light": "Collaboration"])
+}

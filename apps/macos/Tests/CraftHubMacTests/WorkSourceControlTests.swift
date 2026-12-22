@@ -5,6 +5,13 @@ import Testing
 @testable import CraftHubMac
 
 @Suite(.serialized) @MainActor struct WorkSourceControlTests {
+  @Test func sourceLogosUseSegmentSize() throws {
+    for id in ["yunlefun-todo", "github-projects"] {
+      let image = try #require(WorkSourcePicker.sourceIcons[id])
+      #expect(image.size == NSSize(width: 16, height: 16))
+    }
+  }
+
   private func items() throws -> [WorkSourceControl.Item] {
     let first = try #require(NSImage(systemSymbolName: "checklist", accessibilityDescription: nil))
     let second = try #require(NSImage(systemSymbolName: "folder", accessibilityDescription: nil))
