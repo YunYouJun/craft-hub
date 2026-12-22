@@ -32,7 +32,7 @@ let package = Package(
         .product(name: "YunleAccountUI", package: "ylf"),
       ],
       resources: [
-        .copy("Resources/jsIconGreen.svg"),
+        .copy("Resources/EnvironmentIcons"),
         .copy("Resources/ThirdPartyLicenses"), .copy("Resources/BrowserImport"), .copy("Resources/RepositoryIcons"),
         .copy("Resources/yunlefun-todo.png"),
       ],

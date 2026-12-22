@@ -1,19 +1,13 @@
 import type { LocalEnvironmentTool, PersonalWorkbenchTool } from 'craft-hub'
 import type { IconName } from './icons'
 
-const environmentIcons = {
-  git: 'git',
-  node: 'nodejs',
-  npm: 'nodejs',
-  pnpm: 'pnpm',
-  fnm: 'terminal',
-  homebrew: 'homebrew',
-  workstation: 'workspace',
-} satisfies Record<LocalEnvironmentTool['id'], IconName>
-
 /** Use verified brands for environment tools and semantic symbols for tools without a logo. */
 export function environmentToolIcon(id: LocalEnvironmentTool['id']): IconName {
-  return environmentIcons[id]
+  if (id === 'fnm')
+    return 'terminal'
+  if (id === 'workstation')
+    return 'workspace'
+  return id
 }
 
 const websiteIcons: Readonly<Record<string, IconName>> = {

@@ -1,11 +1,13 @@
 import type { VNode } from 'vue'
 import { h } from 'vue'
+import { technologyIconClasses } from './technology-icon-classes'
 
-export type IconName = 'paseo' | 'antigravity' | 'orca' | 'eye' | 'eyeOff' | 'trash' | 'macos' | 'windows' | 'linux' | 'bug' | 'story' | 'task' | 'pending' | 'progress' | 'review' | 'sun' | 'arrowDown' | 'arrowRight' | 'briefcase' | 'calendar' | 'chart' | 'chatgpt' | 'check' | 'claude' | 'close' | 'cloud' | 'code' | 'codex' | 'collection' | 'compass' | 'copy' | 'cursor' | 'database' | 'design' | 'docs' | 'download' | 'drag' | 'edit' | 'error' | 'experiment' | 'externalLink' | 'folder' | 'folderOpen' | 'gemini' | 'git' | 'gitMerge' | 'gitRepository' | 'help' | 'homebrew' | 'hub' | 'itchio' | 'keyboard' | 'link' | 'list' | 'loading' | 'mobile' | 'more' | 'nodejs' | 'package' | 'palette' | 'perplexity' | 'personal' | 'plugins' | 'plus' | 'pnpm' | 'raycast' | 'rocket' | 'search' | 'security' | 'settings' | 'source' | 'star' | 'starFilled' | 'steam' | 'stop' | 'team' | 'terminal' | 'terminalApp' | 'skill' | 'play' | 'transfer' | 'trusted' | 'untrusted' | 'refresh' | 'vscode' | 'web' | 'workspace'
+export type IconName = keyof typeof technologyIconClasses | 'paseo' | 'antigravity' | 'orca' | 'eye' | 'eyeOff' | 'trash' | 'macos' | 'windows' | 'linux' | 'bug' | 'story' | 'task' | 'pending' | 'progress' | 'review' | 'sun' | 'arrowDown' | 'arrowRight' | 'briefcase' | 'calendar' | 'chart' | 'chatgpt' | 'check' | 'claude' | 'close' | 'cloud' | 'code' | 'codex' | 'collection' | 'compass' | 'copy' | 'cursor' | 'database' | 'design' | 'docs' | 'download' | 'drag' | 'edit' | 'error' | 'experiment' | 'externalLink' | 'folder' | 'folderOpen' | 'gemini' | 'gitMerge' | 'gitRepository' | 'help' | 'hub' | 'itchio' | 'keyboard' | 'link' | 'list' | 'loading' | 'mobile' | 'more' | 'package' | 'palette' | 'perplexity' | 'personal' | 'plugins' | 'plus' | 'raycast' | 'rocket' | 'search' | 'security' | 'settings' | 'source' | 'star' | 'starFilled' | 'steam' | 'stop' | 'team' | 'terminal' | 'terminalApp' | 'skill' | 'play' | 'transfer' | 'trusted' | 'untrusted' | 'refresh' | 'vscode' | 'web' | 'workspace'
 
 export const visualIconNames = ['workspace', 'folder', 'hub', 'briefcase', 'code', 'docs', 'design', 'database', 'package', 'rocket', 'team', 'experiment', 'security', 'cloud', 'mobile', 'web', 'terminal', 'skill', 'settings', 'calendar', 'chart', 'list'] as const satisfies readonly IconName[]
 
 export const iconClasses: Record<Exclude<IconName, 'paseo' | 'antigravity' | 'orca' | 'codex' | 'cursor' | 'plugins' | 'vscode'>, string> = {
+  ...technologyIconClasses,
   eye: 'i-lucide-eye',
   eyeOff: 'i-lucide-eye-off',
   trash: 'i-lucide-trash-2',
@@ -45,11 +47,9 @@ export const iconClasses: Record<Exclude<IconName, 'paseo' | 'antigravity' | 'or
   folder: 'i-ri-folder-3-line',
   folderOpen: 'i-ri-folder-open-line',
   gemini: 'i-logos-google-gemini-icon',
-  git: 'i-logos-git-icon',
   gitMerge: 'i-ri-git-merge-line',
   gitRepository: 'i-ri-git-repository-line',
   help: 'i-ri-question-line',
-  homebrew: 'i-logos-homebrew',
   hub: 'i-ri-node-tree',
   itchio: 'i-simple-icons-itchdotio',
   keyboard: 'i-lucide-keyboard',
@@ -58,13 +58,11 @@ export const iconClasses: Record<Exclude<IconName, 'paseo' | 'antigravity' | 'or
   loading: 'i-svg-spinners-180-ring-with-bg',
   mobile: 'i-ri-smartphone-line',
   more: 'i-ri-more-2-fill',
-  nodejs: 'i-logos-nodejs-icon',
   package: 'i-ri-box-3-line',
   palette: 'i-ri-palette-line',
   perplexity: 'i-simple-icons-perplexity',
   personal: 'i-ri-user-line',
   plus: 'i-ri-add-line',
-  pnpm: 'i-logos-pnpm',
   raycast: 'i-simple-icons-raycast',
   rocket: 'i-ri-rocket-line',
   search: 'i-ri-search-line',

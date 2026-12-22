@@ -1,6 +1,7 @@
 import { createGenerator } from 'unocss'
 import { describe, expect, it } from 'vitest'
 import { iconClasses } from './src/icons'
+import { technologyIconClasses } from './src/technology-icon-classes'
 import unoConfig from './uno.config'
 
 describe('unoCSS icon generation', () => {
@@ -10,7 +11,14 @@ describe('unoCSS icon generation', () => {
 
   it('compiles brand assets locally and lets monochrome marks follow text color', async () => {
     const generator = await createGenerator(unoConfig)
-    const classes = ['git', 'nodejs', 'pnpm', 'homebrew', 'claude', 'gemini', 'chatgpt', 'perplexity', 'raycast'].map(name => iconClasses[name as keyof typeof iconClasses])
+    const classes = [
+      ...Object.values(technologyIconClasses),
+      iconClasses.claude,
+      iconClasses.gemini,
+      iconClasses.chatgpt,
+      iconClasses.perplexity,
+      iconClasses.raycast,
+    ]
     const { css, matched } = await generator.generate(classes.join(' '), { preflights: false })
 
     expect(classes.every(icon => matched.has(icon))).toBe(true)

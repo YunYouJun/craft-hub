@@ -170,7 +170,7 @@ func incompleteDiagnosticsNeverShowAnAllClear(state: String) throws {
 
 @MainActor
 @Test func diagnosticRuntimeIconAndStatusColors() throws {
-  let icon = try #require(DiagnosticsView.nodeIcon)
+  let icon = try #require(EnvironmentToolIcon.logos["node"])
   #expect(icon.isValid)
   #expect(DiagnosticStatus(severity: "error").color() == .red)
   #expect(DiagnosticStatus(severity: "warning").color() == .orange)

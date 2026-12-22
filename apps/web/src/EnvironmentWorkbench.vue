@@ -97,7 +97,7 @@ function toolMessage(tool: LocalEnvironmentTool): string | undefined {
         <details class="environment-runtime" data-testid="environment-runtime">
           <summary>
             <div class="environment-runtime-heading">
-              <h2><Icon name="nodejs" /><span>{{ t('environmentRuntime') }}</span></h2>
+              <h2><Icon name="node" /><span>{{ t('environmentRuntime') }}</span></h2>
               <code class="environment-runtime-meta">{{ snapshot.runtime.version }} · {{ snapshot.runtime.arch }}</code>
             </div>
             <Icon name="arrowDown" class="environment-disclosure-chevron" />

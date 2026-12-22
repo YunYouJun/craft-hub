@@ -131,84 +131,10 @@ struct ContentView: View {
         if let message = sidecar.recoveryMessage {
           Text(message).font(.caption).foregroundStyle(.secondary).padding(8)
         }
-        ZStack {
-          // Create on first use, retain until idle grace expires (unless dirty), then renew per generation.
-          if model.webContentRequested, let webURL = model.activeWebBootstrapURL {
-            WorkbenchWebView(url: webURL, model: model)
-              .id(model.webSessionGeneration)
-              .opacity(model.presentsNativeContent ? 0 : 1)
-              .allowsHitTesting(!model.presentsNativeContent)
-              .accessibilityHidden(model.presentsNativeContent)
-          } else if !model.presentsNativeContent {
-            StatusView(
-              symbol: "globe",
-              title: text.copy("正在连接工作台视图…", "Connecting workbench view…"),
-              showsProgress: true
-            )
-            .onAppear { model.ensureWebSessionIfNeeded() }
-          }
-          if model.presentsNativeContent {
-            if model.selection == .overview {
-              TodayFocusView(
-                today: model.today, connectionGeneration: model.connectionGeneration, capture: { model.run("capture") },
-                palette: { model.run("palette") }, recentProjects: Array(model.recentProjects.prefix(3)),
-                openProject: { model.selectProject($0, capability: nil) }, navigate: model.navigateToWebPath,
-                showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions
-              )
-              .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if model.selection == .spaces {
-              DocumentSpacesView(model: model).id(model.connectionGeneration)
-            } else if model.selection == .projects {
-              Group {
-                if model.projectCommand.capabilityID != nil {
-                  ProjectCommandView(
-                    model: model.projectCommand, externalTerminal: model.projectTerminal,
-                    back: model.closeProjectCommand,
-                    openWeb: {
-                      if let project = model.projectCommand.projectID {
-                        model.showProjectWeb(project, capability: model.projectCommand.capabilityID)
-                      }
-                    })
-                } else if model.projectDetails.projectID != nil {
-                  ProjectDetailsView(
-                    model: model.projectDetails, externalTerminal: model.projectTerminal,
-                    openSpaces: model.showProjectSpaces,
-                    findRequest: model.findRequest,
-                    back: { model.select(.projects) }, openWeb: model.showProjectWeb,
-                    openCommand: { project, capability in model.showProjectCommand(project, capability: capability) })
-                } else {
-                  ProjectsView(
-                    projects: model.projects, findRequest: model.findRequest,
-                    openProject: { model.selectProject($0, capability: nil) },
-                    showWorkbench: model.showWebWorkbench)
-                }
-              }
-              .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if model.selection == .marketplace {
-              PluginsView(
-                model: model.plugins, findRequest: model.findRequest,
-                restart: {
-                  guard let restart = model.restartRuntime else { return }
-                  try await restart()
-                }
-              ).onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if model.selection == .diagnostics, case .ready(_, let node) = sidecar.state {
-              DiagnosticsView(
-                model: model.diagnostics, projects: model.projects, findRequest: model.findRequest, node: node,
-                openTarget: model.openDiagnostic
-              )
-              .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if model.selection == .tools, let machine = model.machine {
-              ToolsView(
-                model: machine.favorites, navigation: model.websiteNavigation, page: model.toolsPage,
-                findRequest: model.findRequest, navigate: model.navigateToWebPath
-              )
-              .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            } else if let machine = model.machine {
-              SoftwareView(machine: machine, findRequest: model.findRequest, showWorkbench: model.showWebWorkbench)
-                .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
-            }
-          }
+        EnvironmentSplitView(
+          model: model, environment: model.selection == .environment ? model.machine?.environment : nil
+        ) {
+          workbenchContent
         }
       }
     case .resolving:
@@ -283,15 +209,101 @@ struct ContentView: View {
     }
   }
 
+  private var workbenchContent: some View {
+    ZStack {
+      // Create on first use, retain until idle grace expires (unless dirty), then renew per generation.
+      if model.webContentRequested, let webURL = model.activeWebBootstrapURL {
+        WorkbenchWebView(url: webURL, model: model)
+          .id(model.webSessionGeneration)
+          .opacity(model.presentsNativeContent ? 0 : 1)
+          .allowsHitTesting(!model.presentsNativeContent)
+          .accessibilityHidden(model.presentsNativeContent)
+      } else if !model.presentsNativeContent {
+        StatusView(
+          symbol: "globe",
+          title: text.copy("正在连接工作台视图…", "Connecting workbench view…"),
+          showsProgress: true
+        )
+        .onAppear { model.ensureWebSessionIfNeeded() }
+      }
+      if model.presentsNativeContent {
+        if model.selection == .overview {
+          TodayFocusView(
+            today: model.today, connectionGeneration: model.connectionGeneration, capture: { model.run("capture") },
+            palette: { model.run("palette") }, recentProjects: Array(model.recentProjects.prefix(3)),
+            openProject: { model.selectProject($0, capability: nil) }, navigate: model.navigateToWebPath,
+            showWorkbench: model.showWebWorkbench, workItemActions: model.workItemActions
+          )
+          .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if model.selection == .spaces {
+          DocumentSpacesView(model: model).id(model.connectionGeneration)
+        } else if model.selection == .projects {
+          Group {
+            if model.projectCommand.capabilityID != nil {
+              ProjectCommandView(
+                model: model.projectCommand, externalTerminal: model.projectTerminal,
+                back: model.closeProjectCommand,
+                openWeb: {
+                  if let project = model.projectCommand.projectID {
+                    model.showProjectWeb(project, capability: model.projectCommand.capabilityID)
+                  }
+                })
+            } else if model.projectDetails.projectID != nil {
+              ProjectDetailsView(
+                model: model.projectDetails, externalTerminal: model.projectTerminal,
+                openSpaces: model.showProjectSpaces,
+                findRequest: model.findRequest,
+                back: { model.select(.projects) }, openWeb: model.showProjectWeb,
+                openCommand: { project, capability in model.showProjectCommand(project, capability: capability) })
+            } else {
+              ProjectsView(
+                projects: model.projects, findRequest: model.findRequest,
+                openProject: { model.selectProject($0, capability: nil) },
+                showWorkbench: model.showWebWorkbench)
+            }
+          }
+          .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if model.selection == .marketplace {
+          PluginsView(
+            model: model.plugins, findRequest: model.findRequest,
+            restart: {
+              guard let restart = model.restartRuntime else { return }
+              try await restart()
+            }
+          ).onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if model.selection == .diagnostics, case .ready(_, let node) = sidecar.state {
+          DiagnosticsView(
+            model: model.diagnostics, projects: model.projects, findRequest: model.findRequest, node: node,
+            openTarget: model.openDiagnostic
+          )
+          .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if model.selection == .tools, let machine = model.machine {
+          ToolsView(
+            model: machine.favorites, navigation: model.websiteNavigation, page: model.toolsPage,
+            findRequest: model.findRequest, navigate: model.navigateToWebPath
+          )
+          .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if model.selection == .environment, let machine = model.machine {
+          LocalEnvironmentView(environment: machine.environment, findSoftware: model.findSoftware)
+            .id(model.connectionGeneration)
+            .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        } else if let machine = model.machine {
+          SoftwareView(machine: machine, findRequest: model.findRequest, showWorkbench: model.showWebWorkbench)
+            .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
+        }
+      }
+    }
+  }
+
   @ToolbarContentBuilder private var toolbar: some ToolbarContent {
     ToolbarItemGroup(placement: .navigation) {
       Button(action: model.goBack) { Label(text.back, systemImage: "chevron.left") }
-        .disabled(model.presentsNativeContent || !model.canGoBack)
+        .disabled(!model.canGoBack)
       Button(action: model.goForward) { Label(text.forward, systemImage: "chevron.right") }
-        .disabled(model.presentsNativeContent || !model.canGoForward)
+        .disabled(!model.canGoForward)
     }
     ToolbarItemGroup(placement: .primaryAction) {
-      if model.selection?.isNative == true && model.showsWebContent {
+      if model.selection?.isNative == true && model.selection != .environment && model.showsWebContent {
         Button {
           model.returnToNativeContent()
         } label: {
@@ -309,6 +321,8 @@ struct ContentView: View {
       .help(text.search)
       Button(action: model.reload) { Label(text.reload, systemImage: "arrow.clockwise") }
         .help(text.reload)
+        .disabled(
+          model.selection == .environment && model.presentsNativeContent && model.machine?.environment.checking == true)
     }
   }
 }

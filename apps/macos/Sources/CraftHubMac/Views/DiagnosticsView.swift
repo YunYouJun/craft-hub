@@ -2,10 +2,6 @@ import CraftHubMacCore
 import SwiftUI
 
 struct DiagnosticsView: View {
-  // https://nodejs.org/static/logos/jsIconGreen.svg
-  static let nodeIcon = Bundle.module.url(forResource: "jsIconGreen", withExtension: "svg")
-    .flatMap { NSImage(contentsOf: $0) }
-
   @Bindable var model: DiagnosticsModel
   let projects: ProjectsModel
   @State private var refresh = 0
@@ -62,11 +58,7 @@ struct DiagnosticsView: View {
               Label {
                 Text("Node.js")
               } icon: {
-                if let icon = Self.nodeIcon {
-                  Image(nsImage: icon).renderingMode(.original).resizable().scaledToFit().frame(width: 16, height: 16)
-                } else {
-                  Image(systemName: "hexagon")
-                }
+                EnvironmentToolIcon(id: "node", size: 16)
               }
             }
             LabeledContent {

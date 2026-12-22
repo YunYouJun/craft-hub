@@ -11,7 +11,9 @@ struct WorkbenchWebView: NSViewRepresentable {
     WorkbenchWebContainer(webView: model.webSession(url: url).webView)
   }
 
-  func updateNSView(_ view: WorkbenchWebContainer, context: Context) {}
+  func updateNSView(_ view: WorkbenchWebContainer, context: Context) {
+    view.preserveViewport = model.presentsNativeContent
+  }
 
   static func dismantleNSView(_ view: WorkbenchWebContainer, coordinator: ()) { view.detach() }
 }
@@ -20,6 +22,12 @@ struct WorkbenchWebView: NSViewRepresentable {
 /// responsive web layouts may remount editors when they cross a breakpoint, losing their in-memory drafts.
 final class WorkbenchWebContainer: NSVisualEffectView {
   private let webView: WKWebView
+  // Opening or resizing the native sidebar must not remount a hidden responsive editor.
+  var preserveViewport = false {
+    didSet {
+      if oldValue && !preserveViewport { needsLayout = true }
+    }
+  }
 
   init(webView: WKWebView) {
     self.webView = webView
@@ -35,7 +43,7 @@ final class WorkbenchWebContainer: NSVisualEffectView {
     super.layout()
     guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
     if webView.superview !== self { addSubview(webView) }
-    webView.frame = bounds
+    if !preserveViewport || webView.frame.isEmpty { webView.frame = bounds }
   }
 
   override func viewDidMoveToWindow() {

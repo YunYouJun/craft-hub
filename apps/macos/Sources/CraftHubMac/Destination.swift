@@ -64,12 +64,12 @@ enum Destination: String, CaseIterable, Identifiable {
   @MainActor var title: String { L10n.text.destination(self) }
 
   var isNative: Bool {
-    [.overview, .projects, .spaces, .tools, .software, .marketplace, .diagnostics].contains(self)
+    [.overview, .projects, .spaces, .tools, .software, .environment, .marketplace, .diagnostics].contains(self)
   }
 
   /// Web destinations promoted directly into the native sidebar; they have no secondary section sidebar of their own.
   static var nativeDirectWebPaths: [String] {
-    primary.filter { !$0.isNative && $0 != .environment && $0 != .workbenches && $0 != .spaces }.map(\.path)
+    primary.filter { $0 == .environment || (!$0.isNative && $0 != .workbenches) }.map(\.path)
   }
 
   /// The destination a web route belongs to, so the sidebar follows in-page navigation.

@@ -13,6 +13,7 @@
     "dev": "node --import tsx scripts/dev-environment.ts web",
     "dev:web": "node --import tsx scripts/dev-environment.ts web",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
+    "icons:environment": "tsx apps/web/scripts/sync-environment-icons.ts",
     "icons:desktop": "tsx scripts/generate-desktop-icons.ts",
     "lint": "pnpm check:public-boundary && eslint --cache .",
     "lint:macos": "swift format lint --strict --configuration apps/macos/.swift-format --recursive apps/macos/Sources apps/macos/Tests apps/macos/Package.swift apps/runtime-macos/Sources apps/runtime-macos/Tests apps/runtime-macos/Package.swift scripts/native-macos-lifecycle.swift",

@@ -8,6 +8,7 @@ import Observation
 final class MachineModel {
   private let client: RuntimeAPIClient
   let installations: SoftwareInstallationModel
+  let environment: EnvironmentModel
   let softwareSources: SoftwareSourcesModel
   let favorites: SoftwareFavoritesModel
   let applicationMaintenance: ApplicationMaintenanceModel
@@ -24,6 +25,7 @@ final class MachineModel {
 
   init(client: RuntimeAPIClient) {
     self.client = client
+    environment = EnvironmentModel(client: client)
     installations = SoftwareInstallationModel(client: client)
     softwareSources = SoftwareSourcesModel(client: client)
     favorites = SoftwareFavoritesModel(client: client)
@@ -46,6 +48,7 @@ final class MachineModel {
 
   /// Mark observations stale; the visible page refreshes now, other pages refresh when next opened.
   func invalidate(_ changes: Set<RuntimeChange>) {
+    environment.invalidate(changes)
     if changes.contains(.settings) { favorites.invalidate() }
     if changes.contains(.softwareSources) || changes.contains(.configurationSync) { softwareSources.invalidate() }
     if !changes.isDisjoint(with: [

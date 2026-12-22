@@ -26,6 +26,7 @@ const snapshot: LocalEnvironmentSnapshot = {
   tools: [
     { id: 'git', name: 'Git', status: 'available', version: 'git version 2.51.0', executablePath: '/usr/bin/git', source: 'path' },
     { id: 'node', name: 'Node.js', status: 'available', version: 'v22.18.0', executablePath: '/opt/homebrew/bin/node', resolvedPath: '/opt/homebrew/Cellar/node/22.18/bin/node', source: 'common-location' },
+    { id: 'npm', name: 'npm', status: 'available', version: '11.0.0' },
     { id: 'pnpm', name: 'pnpm', status: 'missing' },
     { id: 'fnm', name: 'fnm', status: 'error', executablePath: '/usr/bin/fnm', message: 'Version check timed out' },
     { id: 'homebrew', name: 'Homebrew', status: 'unsupported', message: 'Platform is unsupported' },
@@ -58,7 +59,7 @@ describe('local environment workbench', () => {
     expect(wrapper.get('[data-testid="environment-tool-pnpm"]').text()).toContain('may be installed elsewhere')
     expect(wrapper.get('[data-testid="environment-tool-fnm"]').text()).toContain('Check failed')
     expect(wrapper.get('[data-testid="environment-tool-homebrew"]').text()).toContain('Unsupported')
-    expect(wrapper.get('[data-testid="environment-summary"]').text()).toContain('2 available')
+    expect(wrapper.get('[data-testid="environment-summary"]').text()).toContain('3 available')
     expect(wrapper.get('[data-testid="environment-summary"] time').attributes('datetime')).toBe(snapshot.checkedAt)
     expect(wrapper.get('[data-testid="environment-search-directories"]').attributes('open')).toBeUndefined()
     expect(wrapper.get('[data-testid="environment-search-directories"]').text()).toContain('/opt/homebrew/bin')
@@ -76,6 +77,7 @@ describe('local environment workbench', () => {
     expect(wrapper.get('[data-testid="environment-runtime"] h2 .app-icon').classes()).toContain('i-logos-nodejs-icon')
     expect(wrapper.get('[data-testid="environment-tool-git"] h2 .app-icon').classes()).toContain('i-logos-git-icon')
     expect(wrapper.get('[data-testid="environment-tool-node"] h2 .app-icon').classes()).toContain('i-logos-nodejs-icon')
+    expect(wrapper.get('[data-testid="environment-tool-npm"] h2 .app-icon').classes()).toContain('i-logos-npm-icon')
     expect(wrapper.get('[data-testid="environment-tool-pnpm"] h2 .app-icon').classes()).toContain('i-logos-pnpm')
     expect(wrapper.get('[data-testid="environment-tool-homebrew"] h2 .app-icon').classes()).toContain('i-logos-homebrew')
     expect(wrapper.get('[data-testid="environment-tool-fnm"] h2').text()).toBe('fnm')

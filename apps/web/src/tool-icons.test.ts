@@ -24,7 +24,8 @@ describe('workbench tool icons', () => {
 
   it('keeps environment products distinct and uses semantic fallbacks without a verified brand', () => {
     expect(environmentToolIcon('git')).toBe('git')
-    expect(environmentToolIcon('node')).toBe('nodejs')
+    expect(environmentToolIcon('node')).toBe('node')
+    expect(environmentToolIcon('npm')).toBe('npm')
     expect(environmentToolIcon('pnpm')).toBe('pnpm')
     expect(environmentToolIcon('homebrew')).toBe('homebrew')
     expect(environmentToolIcon('fnm')).toBe('terminal')

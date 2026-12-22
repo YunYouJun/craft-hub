@@ -112,6 +112,11 @@ import WebKit
       document.querySelector('#draft').value = 'editor remounted at a viewport breakpoint';
     });
     """)
+  model.select(.environment)
+  window.setContentSize(NSSize(width: 760, height: 820))
+  window.contentView?.layoutSubtreeIfNeeded()
+  #expect(try await webView.evaluateJavaScript("window.innerWidth") as? Int == 1280)
+  window.setContentSize(NSSize(width: 1280, height: 820))
   model.webWillLoad()
   model.showIntegrationWeb("/integrations/fixture/cancelled")
   model.select(.workbenches)
@@ -157,7 +162,7 @@ import WebKit
   #expect(Destination.nativeDirectWebPaths.contains(Destination.board.path))
   #expect(Destination.nativeDirectWebPaths.contains(Destination.activity.path))
   #expect(!Destination.nativeDirectWebPaths.contains(Destination.workbenches.path))
-  #expect(!Destination.nativeDirectWebPaths.contains(Destination.environment.path))
+  #expect(Destination.nativeDirectWebPaths.contains(Destination.environment.path))
 }
 
 @MainActor @Test func nativeLoadingViewRendersPageAndSectionVariants() {

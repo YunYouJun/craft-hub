@@ -49,16 +49,19 @@ import Testing
   #expect(!model.presentsNativeContent)
 }
 
-@MainActor @Test func environmentNavigationUsesSharedPagesAndRestoresAfterRuntimeReplacement() throws {
+@MainActor @Test func environmentStartsNativeAndRestoresSharedDetailsAfterRuntimeReplacement() throws {
   let suite = "craft-hub-shared-environment-\(UUID())"
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
   let model = WorkbenchModel(defaults: defaults)
   defer { model.connect(nil) }
   model.selectSidebar(.builtin(.environment))
-  #expect(model.selection == .environment && model.webContentRequested && !model.presentsNativeContent)
+  #expect(model.selection == .environment && !model.webContentRequested && model.presentsNativeContent)
   model.navigateToWebPath("/environment/setup?tab=review")
-  model.routeChanged("/environment/setup?tab=review")
+  model.routeChanged("/overview")
+  #expect(model.selection == .environment)
+  model.routeChanged("/environment/setup")
+  #expect(model.environmentWebPath == "/environment/setup?tab=review")
   #expect(model.selection == .environment && !model.presentsNativeContent)
   model.openConfiguration("/integrations/fixture/configuration?scope=global")
   model.routeChanged("/integrations/fixture/configuration", section: "environment")
@@ -74,7 +77,7 @@ import Testing
   model.selectSidebar(.builtin(.environment))
   let reopened = WorkbenchModel(defaults: defaults)
   defer { reopened.connect(nil) }
-  #expect(reopened.selection == .environment && !reopened.presentsNativeContent)
+  #expect(reopened.selection == .environment && reopened.presentsNativeContent)
   let token = String(repeating: "a", count: 64)
   let connection = try RuntimeConnection(
     handshake: JSONSerialization.data(withJSONObject: [
@@ -82,10 +85,22 @@ import Testing
       "nativeApiToken": token,
     ]))
   reopened.connect(connection)
+  #expect(!reopened.webContentRequested && reopened.presentsNativeContent)
+  reopened.navigateToWebPath("/environment/sources")
+  reopened.routeChanged("/environment/sources")
   #expect(reopened.webContentRequested && !reopened.presentsNativeContent)
   reopened.connect(nil)
   reopened.connect(connection)
   #expect(reopened.selection == .environment && reopened.webContentRequested && !reopened.presentsNativeContent)
+  #expect(reopened.environmentWebPath == "/environment/sources")
+  reopened.navigateToWebPath("/environment")
+  reopened.routeChanged("/environment/setup")
+  #expect(reopened.presentsNativeContent && reopened.environmentWebPath == nil)
+  reopened.machine?.softwareTab = "favorites"
+  reopened.machine?.softwareFilter = "installed"
+  reopened.findSoftware("Homebrew")
+  #expect(reopened.selection == .software && reopened.machine?.softwareTab == "catalog")
+  #expect(reopened.machine?.search == "Homebrew" && reopened.machine?.softwareFilter == "all")
 }
 
 @MainActor

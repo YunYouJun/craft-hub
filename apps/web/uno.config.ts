@@ -1,4 +1,5 @@
 import { defineConfig, presetIcons } from 'unocss'
+import { technologyIconClasses } from './src/technology-icon-classes.ts'
 
 export default defineConfig({
   content: {
@@ -24,6 +25,7 @@ export default defineConfig({
     }),
   ],
   safelist: [
+    ...Object.values(technologyIconClasses),
     'i-ri-apple-fill',
     'i-ri-windows-fill',
     'i-simple-icons-linux',
@@ -33,11 +35,7 @@ export default defineConfig({
     'i-lucide-eye-off',
     'i-lucide-trash-2',
     'i-logos-claude-icon',
-    'i-logos-git-icon',
     'i-logos-google-gemini-icon',
-    'i-logos-homebrew',
-    'i-logos-nodejs-icon',
-    'i-logos-pnpm',
     'i-logos-steam',
     'i-ri-add-line',
     'i-ri-arrow-down-s-line',

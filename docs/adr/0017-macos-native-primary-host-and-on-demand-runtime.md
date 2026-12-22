@@ -13,7 +13,8 @@ Maintaining Electron alongside an optional resident companion (`Augma`) and the 
 1. **macOS-first primary host (`apps/macos`)**:
    - Promote the SwiftUI/AppKit client (`apps/macos`) to the sole macOS desktop host.
    - Retire Electron (`apps/desktop`) in staged fashion: extract shared runtime and validate lightweight residency, offline profile migration preflight, and signed release/link-handover acceptance before deleting the Electron shell and packaging pipeline in Stage 3.
-   - Retain `apps/web` for the CLI browser workbench and trusted embedded `WKWebView` surfaces (environment/configuration views, Document Spaces, and host-contributed workbenches).
+   - Retain `apps/web` for the CLI browser workbench and trusted embedded `WKWebView` surfaces (environment profiles, source connections, configuration views, Document Spaces, and host-contributed workbenches).
+   - Render the Environment sidebar and machine checks in SwiftUI. Read the runtime's public inspection snapshot and integration declarations on demand. The browser retains the complete environment workflow. Embedded pages hide their secondary sidebar when the host advertises `/environment` in its primary routes.
 
 2. **Shared host runtime extraction (`apps/runtime`)**:
    - Move non-Electron runtime composition, sidecar entrypoint, and shared fixtures/tests from `apps/desktop` into `apps/runtime`, isolating platform-specific services under `apps/runtime/src/adapters/`.

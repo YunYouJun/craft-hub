@@ -55,8 +55,8 @@ struct CraftHubApp: App {
             .space, modifiers: [.command, .shift])
           Button(text.reload) { model.reload() }.keyboardShortcut("r")
           Divider()
-          Button(text.back) { model.goBack() }.keyboardShortcut("[")
-          Button(text.forward) { model.goForward() }.keyboardShortcut("]")
+          Button(text.back) { model.goBack() }.keyboardShortcut("[").disabled(!model.canGoBack)
+          Button(text.forward) { model.goForward() }.keyboardShortcut("]").disabled(!model.canGoForward)
         }
         if !delegate.shortcuts.entries.isEmpty {
           CommandMenu(text.copy("项目快捷键", "Project Shortcuts")) {

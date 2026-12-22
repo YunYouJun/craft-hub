@@ -48,15 +48,27 @@ final class WorkbenchModel {
   var canDisposeWebSession: Bool {
     !webOperationPending && !webDraftDirty && connectionBrowser.request == nil && resourceBridge.importRequest == nil
   }
-  var presentsNativeContent: Bool { selection?.isNative == true && !showsWebContent }
+  private var environmentHistory = EnvironmentHistory()
+  var environmentWebPath: String? {
+    guard selection == .environment, environmentHistory.current != Destination.environment.path else { return nil }
+    return environmentHistory.current
+  }
+  private var showingEnvironmentPage: Bool { selection == .environment && environmentWebPath != nil }
+  var presentsNativeContent: Bool { selection?.isNative == true && !showsWebContent && !showingEnvironmentPage }
   var hasCachedNativeContent: Bool {
     presentsNativeContent
       && ((selection == .overview && today.snapshot != nil)
         || (selection == .projects && !projects.projects.isEmpty && projectDetails.projectID == nil
           && projectCommand.capabilityID == nil))
   }
-  private(set) var canGoBack = false
-  private(set) var canGoForward = false
+  private var webCanGoBack = false
+  private var webCanGoForward = false
+  var canGoBack: Bool {
+    selection == .environment ? environmentHistory.canGoBack : !presentsNativeContent && webCanGoBack
+  }
+  var canGoForward: Bool {
+    selection == .environment ? environmentHistory.canGoForward : !presentsNativeContent && webCanGoForward
+  }
   var navigationError: String?
   private(set) var findRequest = 0
   /// The route the web workbench last reported; the sidebar follows it without navigating again.
@@ -132,7 +144,12 @@ final class WorkbenchModel {
     showsWebContent = false
     pendingSelection = nil
     defaults.set(destination.rawValue, forKey: Self.lastDestinationKey)
-    guard !destination.isNative else { return }
+    if destination == .environment {
+      environmentHistory.visit(path ?? destination.path)
+    } else {
+      environmentHistory = EnvironmentHistory()
+    }
+    guard !destination.isNative || showingEnvironmentPage else { return }
     requestWebContent("window.__craftHubNavigate?.(\(Self.jsonString(path ?? destination.path)))")
   }
 
@@ -224,14 +241,16 @@ final class WorkbenchModel {
         await loadTodayIfPresented()
       }
     }
-    if connection != nil, let selection, !selection.isNative, pendingSelection == nil, !desktopLinksPending {
-      let path = routeDestination == selection ? route : selection.path
+    if connection != nil, let selection, !selection.isNative || showingEnvironmentPage, pendingSelection == nil,
+      !desktopLinksPending
+    {
+      let path = resumePath(for: selection)
       pendingSelection = "window.__craftHubNavigate?.(\(Self.jsonString(path)))"
     }
     showsWebContent = pendingSelection != nil || desktopLinksPending
     webContentRequested = showsWebContent
-    canGoBack = false
-    canGoForward = false
+    webCanGoBack = false
+    webCanGoForward = false
     if let link = pendingApplicationMaintenance { openApplicationMaintenance(link) }
   }
 
@@ -289,6 +308,11 @@ final class WorkbenchModel {
     }
   }
 
+  private func resumePath(for destination: Destination) -> String {
+    if destination == .environment, let environmentWebPath { return environmentWebPath }
+    return routeDestination == destination ? route : destination.path
+  }
+
   func showWebWorkbench() {
     if let pluginWorkbenchPath {
       requestWebContent("window.__craftHubNavigate?.(\(Self.jsonString(pluginWorkbenchPath)))")
@@ -304,6 +328,8 @@ final class WorkbenchModel {
   }
 
   func routeChanged(_ path: String, section: String? = nil) {
+    // Ignore the bootstrap route until the requested environment page has been delivered.
+    if showingEnvironmentPage, pendingSelection != nil, !webReady, path == "/overview" { return }
     if route != path {
       resourceBridge.invalidate()
       connectionBrowser.invalidate()
@@ -325,7 +351,16 @@ final class WorkbenchModel {
       openNativePlugin(package: plugin.package, source: plugin.source)
       return
     }
+    if path == Destination.environment.path {
+      select(.environment)
+      return
+    }
     let destination = routeDestination
+    if destination != .environment {
+      environmentHistory = EnvironmentHistory()
+    } else if environmentWebPath?.components(separatedBy: "?").first != path {
+      environmentHistory.visit(path)
+    }
     if destination != selection {
       selection = destination
       if let destination { defaults.set(destination.rawValue, forKey: Self.lastDestinationKey) }
@@ -333,12 +368,32 @@ final class WorkbenchModel {
   }
 
   func historyChanged(back: Bool, forward: Bool) {
-    canGoBack = back
-    canGoForward = forward
+    webCanGoBack = back
+    webCanGoForward = forward
   }
 
-  func goBack() { if canLeaveWebOperation() { webView?.goBack() } }
-  func goForward() { if canLeaveWebOperation() { webView?.goForward() } }
+  func goBack() { navigateHistory(forward: false) }
+  func goForward() { navigateHistory(forward: true) }
+
+  private func navigateHistory(forward: Bool) {
+    guard canLeaveWebOperation() else { return }
+    if selection == .environment {
+      guard let path = environmentHistory.move(forward: forward) else { return }
+      select(.environment, path: path == Destination.environment.path ? nil : path)
+    } else if !presentsNativeContent {
+      if forward { webView?.goForward() } else { webView?.goBack() }
+    }
+  }
+
+  func findSoftware(_ name: String) {
+    guard selection == .environment, presentsNativeContent, let machine else { return }
+    select(.software)
+    guard selection == .software else { return }
+    machine.softwareTab = "catalog"
+    machine.softwareFilter = "all"
+    machine.search = name
+  }
+
   func find() {
     if presentsNativeContent
       && [.projects, .tools, .software, .marketplace, .diagnostics].contains(selection)
@@ -420,6 +475,10 @@ final class WorkbenchModel {
     }
   }
   func reload() {
+    if selection == .environment, presentsNativeContent {
+      if let environment = machine?.environment { Task { await environment.check(force: true) } }
+      return
+    }
     guard canLeaveWebOperation() else { return }
     Task { await loadPluginNavigation(locale: L10n.text.chinese ? "zh-CN" : "en", force: true) }
     if presentsNativeContent {
@@ -636,7 +695,13 @@ final class WorkbenchModel {
   /// Plugin views share the browser renderer; the URL retains their declared project scope.
   func showIntegrationWeb(_ path: String) {
     guard canLeaveWebOperation() else { return }
-    if let destination = Destination.matching(path: path), !destination.isNative {
+    if path.split(separator: "?").first == "/environment" {
+      select(.environment)
+    } else if path.hasPrefix("/environment/")
+      || machine?.environment.configurations.contains(where: { $0.id == path }) == true
+    {
+      select(.environment, path: path)
+    } else if let destination = Destination.matching(path: path), !destination.isNative {
       select(destination, path: path)
     } else {
       requestWebContent("window.__craftHubNavigate?.(\(Self.jsonString(path)))")
@@ -712,14 +777,15 @@ final class WorkbenchModel {
     resourceBridge.connect(nil)
     connectionBrowser.connect(nil)
     workItemActions.connect(nil)
-    canGoBack = false
-    canGoForward = false
+    webCanGoBack = false
+    webCanGoForward = false
   }
 
   /// Called on UI re-appearance when a web destination is active after its WebView was disposed during idle residency.
   func ensureWebSessionIfNeeded() {
-    guard let selection, !selection.isNative, !webContentRequested || webSessionNeedsRenewal else { return }
-    let path = routeDestination == selection ? route : selection.path
+    guard let selection, !selection.isNative || showingEnvironmentPage, !webContentRequested || webSessionNeedsRenewal
+    else { return }
+    let path = resumePath(for: selection)
     let script = pendingSelection ?? "window.__craftHubNavigate?.(\(Self.jsonString(path)))"
     requestWebContent(script)
   }
@@ -749,7 +815,7 @@ final class WorkbenchModel {
     pendingSelection = script
     if webSessionNeedsRenewal {
       if pendingSelection == nil, let selection {
-        let path = routeDestination == selection ? route : selection.path
+        let path = resumePath(for: selection)
         pendingSelection = "window.__craftHubNavigate?.(\(Self.jsonString(path)))"
       }
       renewWebSession()
@@ -774,6 +840,10 @@ final class WorkbenchModel {
         guard connectionGeneration == attempt else { return }
         webContentRequested = false
         showsWebContent = false
+        if showingEnvironmentPage {
+          environmentHistory.visit(Destination.environment.path)
+          pendingSelection = nil
+        }
         navigationError = error.localizedDescription
       }
     }

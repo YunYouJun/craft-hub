@@ -267,7 +267,7 @@ function integrationPath(integrationId: string, viewId: string): string {
   return `/integrations/${encodeURIComponent(integrationId)}/${encodeURIComponent(viewId)}`
 }
 const sectionGroups = computed<WorkbenchNavigationGroup[]>(() => {
-  if (currentRouteDirectNative.value)
+  if (currentRouteDirectNative.value || (nativeDirectPaths.value.has('/environment') && activeSection.value === 'environment'))
     return []
   if (activeSection.value === 'home' && activityOpen.value) {
     if (nativeHostActive.value)
@@ -685,7 +685,7 @@ async function refreshCurrentView(): Promise<void> {
   try {
     await refreshWorkbench()
     await store.loadSettings()
-    if (environmentOpen.value)
+    if (route.name === 'environment' && !currentRouteDirectNative.value)
       await store.loadLocalEnvironment()
     await activePage.value?.refresh()
     navigationRevision.value++
@@ -941,7 +941,9 @@ onBeforeUnmount(() => {
         <SoftwareCenter v-else-if="softwareOpen" ref="activePage" @vue:mounted="completePageTrace" />
         <SetupProfileWorkbench v-else-if="setupProfileOpen" @vue:mounted="completePageTrace" />
         <EnvironmentSourcesWorkbench v-else-if="environmentSourcesOpen" @vue:mounted="completePageTrace" />
-        <EnvironmentWorkbench v-else-if="environmentOpen" @vue:mounted="completePageTrace" />
+        <template v-else-if="environmentOpen">
+          <EnvironmentWorkbench v-if="!currentRouteDirectNative" @vue:mounted="completePageTrace" />
+        </template>
         <DiagnosticsWorkbench v-else-if="diagnosticsOpen" @vue:mounted="completePageTrace" @open-target="openDiagnosticTarget" />
         <IntegrationWorkbench v-else-if="integrationOpen" ref="activePage" :integration-id="activeIntegrationId" :view-id="activeIntegrationViewId" :initial-scope="route.query.scope === 'global' ? 'global' : undefined" :initial-project-id="typeof route.query.project === 'string' ? route.query.project : undefined" @vue:mounted="completePageTrace" @vue:updated="completePageTrace" />
         <NavigationWorkbench v-else-if="navigationOpen" :refresh-key="navigationRevision" @vue:mounted="completePageTrace" @manage-plugins="openMarketplace" />

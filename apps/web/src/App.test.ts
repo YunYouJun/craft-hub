@@ -196,7 +196,14 @@ describe('app startup', () => {
     wrapper.unmount()
   })
 
-  it.each(['/environment', '/integrations/profile/setup'])('groups declared configuration views under development environment from %s', async (initialPath) => {
+  it.each([
+    ['/environment', false],
+    ['/integrations/profile/setup', false],
+    ['/environment', true],
+    ['/integrations/profile/setup', true],
+  ] as const)('groups configuration views from %s with native environment sidebar %s', async (initialPath, nativeSidebar) => {
+    if (nativeSidebar)
+      vi.stubGlobal('__craftHubNativePrimaryPaths', ['/environment'])
     stubStartupData()
     const postMessage = vi.fn()
     vi.stubGlobal('__craftHubNativeHost', 'macos')
@@ -233,16 +240,30 @@ describe('app startup', () => {
 
     expect(wrapper.get('[data-testid="open-environment"]').attributes('aria-current')).toBe('page')
     expect(wrapper.get('[data-testid="open-workbenches"]').attributes('aria-current')).toBeUndefined()
-    expect(wrapper.get('.section-navigation-header strong').text()).toBe('Development environment')
-    const configuration = wrapper.get('.section-navigation a[href="/integrations/profile/setup"]')
-    expect(configuration.text()).toBe('Configuration profiles')
-    if (initialPath === '/environment') {
-      expect(invoke).not.toHaveBeenCalled()
-      await configuration.trigger('click')
-      await flushPromises()
+    if (nativeSidebar) {
+      expect(wrapper.find('.section-navigation').exists()).toBe(false)
+      expect(wrapper.findComponent(EnvironmentWorkbench).exists()).toBe(false)
+      expect(api.localEnvironment).not.toHaveBeenCalled()
+      if (initialPath === '/environment') {
+        await router.push('/integrations/profile/setup')
+        await flushPromises()
+      }
+    }
+    else {
+      expect(wrapper.get('.section-navigation-header strong').text()).toBe('Development environment')
+      const configuration = wrapper.get('.section-navigation a[href="/integrations/profile/setup"]')
+      expect(configuration.text()).toBe('Configuration profiles')
+      if (initialPath === '/environment') {
+        expect(invoke).not.toHaveBeenCalled()
+        await configuration.trigger('click')
+        await flushPromises()
+      }
     }
     expect(router.currentRoute.value.path).toBe('/integrations/profile/setup')
-    expect(wrapper.get('.section-navigation a[href="/integrations/profile/setup"]').attributes('aria-current')).toBe('page')
+    if (nativeSidebar)
+      expect(wrapper.find('.section-navigation').exists()).toBe(false)
+    else
+      expect(wrapper.get('.section-navigation a[href="/integrations/profile/setup"]').attributes('aria-current')).toBe('page')
     expect(wrapper.get('[data-testid="open-environment"]').attributes('aria-current')).toBe('page')
     expect(invoke).toHaveBeenCalledWith('profile', 'read', {}, undefined)
     expect(postMessage).toHaveBeenCalledWith({ type: 'route', path: '/integrations/profile/setup', section: 'environment' })
@@ -611,6 +632,13 @@ describe('app startup', () => {
     expect(inspect).toHaveBeenCalledOnce()
 
     await useWorkbenchStore().refreshProjects(undefined, false)
+    await flushPromises()
+    expect(inspect).toHaveBeenCalledOnce()
+    vi.spyOn(api, 'setupProfile').mockRejectedValue(new Error('Profile unavailable'))
+    vi.spyOn(api, 'setupProfileInventory').mockRejectedValue(new Error('Inventory unavailable'))
+    await router.push('/environment/setup')
+    await flushPromises()
+    await wrapper.get('.toolbar-refresh').trigger('click')
     await flushPromises()
     expect(inspect).toHaveBeenCalledOnce()
     await wrapper.get('[data-testid="open-overview"]').trigger('click')
