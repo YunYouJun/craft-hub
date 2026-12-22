@@ -153,3 +153,17 @@ Vibe Kanban 的本地 workspace 包含独立代码环境、Agent 会话、diff �
 - 可选本地执行器，依据实际交接与审查收益选择。
 
 本轮只交付任务视图、模板与接入计划。额度触发、自动挑选、后台循环与无人值守派发没有进入当前实现范围。
+
+## GitHub Issues、Projects 与 Paseo Hub 事件交接
+
+对以 GitHub 为主的团队，建议用 Issues 记录任务和验收条件，用 Projects 展示进度。以下是可选的触发器示例，保存在文档目录中，Craft Hub 不会自动部署或执行它们。
+
+| GitHub 事件 | 示例 | 预期结果 |
+| --- | --- | --- |
+| 维护者添加 `ai:ready` 标签 | [实现 Issue](../templates/paseo-hub/implement-ready-issue.yml) | 在独立 worktree 中实现并验证，提交草稿 PR，由维护者决定合并和关单 |
+| 草稿 PR 转为可审查 | [审查 PR](../templates/paseo-hub/review-pr.yml) | 使用另一模型审查代码并发布意见，发布前再次核对提交 SHA |
+| 维护者在 Issue 评论中提及 `@paseo` | [回复评论](../templates/paseo-hub/respond-issue-comment.yml) | 沿用会话上下文，仅回复一次 |
+
+试用时将所需示例复制到测试仓库的 `.paseo/triggers/`。先替换连接名、仓库、维护者白名单、Daemon、工作目录、基准分支和模型配置。逐项核对 GitHub 写权限，尤其是创建分支、发布评论和创建 PR 的权限。事件正文和评论均按不可信输入处理。模板默认关闭，在目标组织中用 `paseo hub deploy --dry-run` 校验，确认触发范围和权限后再决定是否启用。
+
+手动交接仍走 Craft Hub 的工作项面板。用户核对项目、提示词和工作区模式后再发起派发。打开项目或启动工具不会授予项目信任。

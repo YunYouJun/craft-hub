@@ -78,3 +78,9 @@ SSH 支持远程浏览器网络、文件上传与重连；也提供 Mosh 选项�
 接下来优先验证真实闭环：精确工作项 → 经确认的项目与能力上下文 → 外部工具接收 → 返回摘要 → Provider 原生状态动作。跨 Provider 的统一筛选、项目关系和交接证据有维护价值；单纯收藏夹、项目按钮和第二套任务数据库没有足够理由继续扩张。具体待办、阶段与验收记录在[工作台路线](../design/workbench-direction.md)，职责与持久化边界见 [ADR 0010](../adr/0010-personalize-the-persistent-workbench-overview.md)。
 
 退出通用终端、多 Agent 会话、worktree 管理、浏览器、Git diff 和 Agent 自动化 UI 的竞争。移除旧执行路径仍须遵守 [ADR 0009](../adr/0009-focus-on-project-capabilities-and-integrations.md) 的调用迁移顺序。后续依据真实闭环中返回 Craft Hub 的原因评估桌面宿主，不把“具备接口”当作已经解决工作流。
+
+## Paseo 的项目交接与会话分工
+
+Craft Hub 负责汇集不同来源的工作项、选择本机项目和校验执行信任。工具收藏中的 Paseo 入口只启动应用。需要交接任务时，工作项面板通过 `/api/paseo/status` 读取可用配置，通过 `/api/paseo/dispatch` 提交任务。运行时会重新检查本机项目的信任状态，并用独立参数调用 Paseo CLI。默认在新 worktree 中执行，也可以明确选择本地目录模式。
+
+Paseo 管理执行会话。团队可以按规划、实现和独立审查拆分 Agent Profile，分别选择模型与审批模式。Craft Hub 保留可移植的项目配置和工作域分类，具体机器上的执行目录由本机解析，跨主机事件路由交给 Paseo Hub。参见[GitHub 事件交接示例](../plans/ai-executable-work-items.md)。
