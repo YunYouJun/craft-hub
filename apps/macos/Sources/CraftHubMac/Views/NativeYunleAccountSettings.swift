@@ -2,11 +2,27 @@ import SwiftUI
 import YunleAccountHost
 import YunleAuth
 
-private struct PendingYunleSignOut: Identifiable {
+struct YunleAccountManagementLink: View {
+  var body: some View {
+    Link(destination: URL(string: "https://www.yunle.fun/settings")!) {
+      Label(L10n.text.copy("管理云乐坊账号", "Manage YunLeFun Account"), systemImage: "arrow.up.right.square")
+    }
+  }
+}
+
+struct PendingYunleSignOut {
   let uid: String
   let sessionID: String
   let label: String
-  var id: String { "\(uid):\(sessionID)" }
+
+  init?(_ snapshot: AuthSnapshot) {
+    guard let uid = snapshot.uid, !uid.isEmpty,
+      let sessionID = snapshot.sessionID, !sessionID.isEmpty
+    else { return nil }
+    self.uid = uid
+    self.sessionID = sessionID
+    label = snapshot.displayName ?? uid
+  }
 }
 
 struct NativeYunleAccountSettings: View {
@@ -23,6 +39,7 @@ struct NativeYunleAccountSettings: View {
       if let uid = model.snapshot.uid, !uid.isEmpty {
         LabeledContent("UID", value: uid).font(.caption.monospaced()).textSelection(.enabled)
       }
+      YunleAccountManagementLink()
       LabeledContent("Client ID", value: model.config.clientID).font(.caption.monospaced()).textSelection(.enabled)
       if let error = model.errorMessage, !error.isEmpty {
         NativeErrorView(message: error)
@@ -47,48 +64,20 @@ struct NativeYunleAccountSettings: View {
             Task { await model.signIn(mode: .standard) }
           }
           Button(text.copy("退出登录…", "Sign Out…")) {
-            capturePendingSignOut()
+            pendingSignOut = PendingYunleSignOut(model.snapshot)
           }
         case .authenticated:
           Button(text.copy("切换账号…", "Switch Account…")) {
             Task { await model.signIn(mode: .switchAccount) }
           }
           Button(text.copy("退出登录…", "Sign Out…")) {
-            capturePendingSignOut()
+            pendingSignOut = PendingYunleSignOut(model.snapshot)
           }
         }
       }
       .disabled(model.isBusy || model.snapshot.busy)
     }
-    .confirmationDialog(
-      text.copy("退出云乐坊账号？", "Sign out of YunLeFun Account?"),
-      isPresented: Binding(
-        get: { pendingSignOut != nil },
-        set: { isPresented in
-          if !isPresented { pendingSignOut = nil }
-        }),
-      titleVisibility: .visible,
-      presenting: pendingSignOut
-    ) { target in
-      Button(text.copy("退出登录", "Sign Out"), role: .destructive) {
-        pendingSignOut = nil
-        Task { await model.signOut(expectedUID: target.uid, expectedSessionId: target.sessionID) }
-      }
-    } message: { target in
-      Text(
-        text.copy(
-          "将清除账号 \(target.label) 在本机钥匙串中的云乐坊授权令牌并断开云待办同步；重新登录后即可恢复。",
-          "Clears the YunLeFun OAuth session for \(target.label) from macOS Keychain and disconnects YunLeFun To-Do sync until you sign in again."
-        ))
-    }
-  }
-
-  private func capturePendingSignOut() {
-    guard let uid = model.snapshot.uid, !uid.isEmpty,
-      let sessionID = model.snapshot.sessionID, !sessionID.isEmpty
-    else { return }
-    let label = model.snapshot.displayName ?? uid
-    pendingSignOut = PendingYunleSignOut(uid: uid, sessionID: sessionID, label: label)
+    .modifier(YunleSignOutConfirmation(model: model, pendingSignOut: $pendingSignOut))
   }
 
   private var statusTitle: String {
@@ -121,5 +110,36 @@ struct YunleLoginButtons: View {
       }
     }
     .disabled(account.isBusy || account.snapshot.busy)
+  }
+}
+
+struct YunleSignOutConfirmation: ViewModifier {
+  let model: YunleAccountPlugin?
+  @Binding var pendingSignOut: PendingYunleSignOut?
+  private var text: L10n { .text }
+
+  func body(content: Content) -> some View {
+    content
+      .confirmationDialog(
+        text.copy("退出云乐坊账号？", "Sign out of YunLeFun Account?"),
+        isPresented: Binding(
+          get: { pendingSignOut != nil },
+          set: { isPresented in
+            if !isPresented { pendingSignOut = nil }
+          }),
+        titleVisibility: .visible,
+        presenting: pendingSignOut
+      ) { target in
+        Button(text.copy("退出登录", "Sign Out"), role: .destructive) {
+          pendingSignOut = nil
+          Task { await model?.signOut(expectedUID: target.uid, expectedSessionId: target.sessionID) }
+        }
+      } message: { target in
+        Text(
+          text.copy(
+            "将清除账号 \(target.label) 在本机钥匙串中的云乐坊授权令牌并断开云待办同步；重新登录后即可恢复。",
+            "Clears the YunLeFun OAuth session for \(target.label) from macOS Keychain and disconnects YunLeFun To-Do sync until you sign in again."
+          ))
+      }
   }
 }

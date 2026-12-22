@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsPane: CaseIterable, Identifiable {
-  case general, projects, shortcuts, agents, account, system, advanced
+  case general, projects, shortcuts, agents, account, cloud, system, advanced
   var id: Self { self }
   @MainActor var title: String {
     let text = L10n.text
@@ -10,7 +10,8 @@ enum SettingsPane: CaseIterable, Identifiable {
     case .projects: return text.copy("项目与编辑器", "Projects & Editor")
     case .shortcuts: return text.copy("快捷方式", "Shortcuts")
     case .agents: return text.copy("Agent 连接", "Agent Connections")
-    case .account: return text.copy("账号与个人云", "Account & Cloud")
+    case .account: return text.copy("账号", "Account")
+    case .cloud: return text.copy("个人云", "Personal Cloud")
     case .system: return text.copy("系统与运行时", "System & Runtime")
     case .advanced: return text.copy("高级", "Advanced")
     }
@@ -22,6 +23,7 @@ enum SettingsPane: CaseIterable, Identifiable {
     case .shortcuts: "keyboard"
     case .agents: "link"
     case .account: "person.crop.circle"
+    case .cloud: "icloud"
     case .system: "desktopcomputer"
     case .advanced: "slider.horizontal.3"
     }
@@ -36,6 +38,7 @@ extension SettingsPane {
     case .shortcuts: .purple
     case .agents: .teal
     case .account: .indigo
+    case .cloud: .cyan
     case .system: .orange
     case .advanced: .gray
     }
@@ -49,7 +52,8 @@ extension SettingsPane {
       case .projects: "仓库 目录 路径 模型 编辑器 repository folder path editor vscode cursor codex model"
       case .shortcuts: "键盘 快捷键 命令面板 录制 keyboard shortcuts command palette"
       case .agents: "授权 只读 共享 插件 agent mcp access integration"
-      case .account: "账户 登录 同步 云端 account sign in cloud sync"
+      case .account: "账号 账户 云乐坊 登录 切换 退出 account yunlefun sign in sign out"
+      case .cloud: "个人云 设备 同步 云端 连接 远程 请求 审批 审阅 personal cloud device sync connect remote approval"
       case .system: "链接 协议 运行时 默认 node runtime links"
       case .advanced: "配置文件 历史 导入 导出 帮助 configuration history import export help"
       }
@@ -111,6 +115,7 @@ struct SettingsSidebar: View {
         Section(text.copy("应用", "App")) {
           row(.general)
           row(.account)
+          row(.cloud)
         }
         Section(text.copy("工作台", "Workbench")) {
           row(.projects)

@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import YunleAuth
 
@@ -28,4 +29,30 @@ import YunleAuth
   let profile = SidebarProfile(snapshot: snapshot, text: text)
   #expect(profile.title == "My Account" && profile.initial == nil)
   #expect(SidebarProfile(snapshot: nil, text: text).title == "Signed Out")
+}
+
+@Test func signOutConfirmationRequiresAndPreservesTheSelectedSession() throws {
+  var snapshot = AuthSnapshot(status: .authenticated, uid: "first")
+  #expect(PendingYunleSignOut(snapshot) == nil)
+  snapshot.sessionID = "original"
+  let target = try #require(PendingYunleSignOut(snapshot))
+  snapshot.uid = "second"
+  snapshot.sessionID = "replacement"
+  #expect(target.uid == "first")
+  #expect(target.sessionID == "original")
+  #expect(target.label == "first")
+  snapshot.uid = ""
+  #expect(PendingYunleSignOut(snapshot) == nil)
+}
+
+@MainActor
+@Test func sidebarAccountMenuKeepsLargeAvatarWithinRow() {
+  let image = NSImage(size: NSSize(width: 400, height: 400))
+  let menu = SidebarAccountMenu(title: "Name") {
+    Image(nsImage: image).resizable().scaledToFill().frame(width: 28, height: 28).clipShape(Circle())
+  } actions: {
+    Button("Settings") {}
+  }
+  let host = NSHostingView(rootView: menu.frame(width: 150))
+  #expect(host.fittingSize.height == 36)
 }

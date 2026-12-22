@@ -40,7 +40,7 @@ private final class SettingsFixture {
 @MainActor @Test func settingsLoadOnDemandAndPreserveDraftWithoutDiscoveringCommands() async throws {
   let fixture = SettingsFixture()
   let session = try fixture.makeSession()
-  for pane in [SettingsPane.general, .system, .advanced, .account] { await session.load(pane) }
+  for pane in [SettingsPane.general, .system, .advanced, .account, .cloud] { await session.load(pane) }
   #expect(fixture.requests.isEmpty)
   await session.load(.projects)
   session.editor?.value.repositoriesRoot = "/repos"
@@ -133,4 +133,9 @@ private final class SettingsFixture {
   #expect(SettingsPane.agents.matches("mcp"))
   #expect(SettingsPane.advanced.matches("导出"))
   #expect(!SettingsPane.shortcuts.matches("Cloud"))
+  #expect(SettingsPane.account.matches("云乐坊 登录"))
+  #expect(!SettingsPane.account.matches("同步"))
+  #expect(SettingsPane.cloud.matches("设备 同步"))
+  #expect(SettingsPane.cloud.matches("remote approval"))
+  #expect(!SettingsPane.cloud.matches("登录"))
 }

@@ -7,7 +7,7 @@ struct NativeCloudSettings: View {
   private var text: L10n { .text }
   var body: some View {
     Section(text.copy("个人云", "Personal Cloud")) {
-      LabeledContent(text.copy("连接状态", "Connection"), value: stateTitle)
+      LabeledContent(text.copy("连接状态", "Connection"), value: model.stateTitle)
       if let device = model.snapshot?.status.deviceId {
         LabeledContent(text.copy("设备", "Device"), value: device).textSelection(.enabled)
       }
@@ -56,8 +56,14 @@ struct NativeCloudSettings: View {
     }
     .sheet(isPresented: $model.reviewPresented) { NativeCloudReviewView(model: model) }
   }
-  private var stateTitle: String {
-    switch model.snapshot?.status.state {
+}
+
+extension NativeCloudModel {
+  var stateTitle: String {
+    let text = L10n.text
+    if error != nil { return text.copy("需要处理", "Needs Attention") }
+    if !available { return text.copy("暂不可用", "Unavailable") }
+    return switch snapshot?.status.state {
     case "disabled": text.copy("未配置", "Not Configured")
     case "disconnected": text.copy("未连接", "Disconnected")
     case "connecting": text.copy("等待浏览器授权", "Waiting for Browser Authorization")

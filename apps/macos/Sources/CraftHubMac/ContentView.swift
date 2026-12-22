@@ -48,7 +48,7 @@ struct ContentView: View {
       }
       .listStyle(.sidebar)
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        SidebarAccountBar { pane in
+        SidebarAccountBar(cloud: model.cloud) { pane in
           model.settings.requestedPane = pane
           model.run("settings")
         }

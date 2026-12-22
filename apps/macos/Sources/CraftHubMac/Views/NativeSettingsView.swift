@@ -29,6 +29,7 @@ struct NativeSettingsView: View {
           case .general: general
           case .account:
             NativeYunleAccountSettings(model: delegate.yunleAuth)
+          case .cloud:
             NativeCloudSettings(model: delegate.model.cloud)
           case .system:
             DefaultLinkSettings(model: delegate.defaultLinks)
@@ -71,15 +72,18 @@ struct NativeSettingsView: View {
       .frame(minWidth: 494, maxWidth: .infinity)
       .navigationTitle(pane.title)
       .toolbar {
-        ToolbarItemGroup(placement: .navigation) {
-          Button(text.copy("后退", "Back"), systemImage: "chevron.backward") {
-            query = ""
-            navigation.back()
-          }.disabled(busy || navigation.previous.isEmpty)
-          Button(text.copy("前进", "Forward"), systemImage: "chevron.forward") {
-            query = ""
-            navigation.forward()
-          }.disabled(busy || navigation.next.isEmpty)
+        if #available(macOS 26.0, *) {
+          ToolbarItem(placement: .navigation) {
+            HStack(spacing: 0) {
+              navigationButtons
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(SettingsNavigationButtonStyle())
+            .background(.primary.opacity(0.07), in: Capsule())
+          }
+          .sharedBackgroundVisibility(.hidden)
+        } else {
+          ToolbarItemGroup(placement: .navigation) { navigationButtons }
         }
       }
     }
@@ -96,6 +100,29 @@ struct NativeSettingsView: View {
     .onDisappear { settings.session?.close() }
     .task(id: LoadKey(pane: pane, session: settings.session.map(ObjectIdentifier.init))) {
       await settings.session?.load(pane)
+    }
+  }
+
+  @ViewBuilder private var navigationButtons: some View {
+    Button(text.copy("后退", "Back"), systemImage: "chevron.backward") {
+      query = ""
+      navigation.back()
+    }.disabled(busy || navigation.previous.isEmpty)
+    Button(text.copy("前进", "Forward"), systemImage: "chevron.forward") {
+      query = ""
+      navigation.forward()
+    }.disabled(busy || navigation.next.isEmpty)
+  }
+
+  private struct SettingsNavigationButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .foregroundStyle(isEnabled ? .primary : .tertiary)
+        .frame(width: 34, height: 32)
+        .contentShape(Rectangle())
+        .background(.primary.opacity(configuration.isPressed ? 0.1 : 0), in: Capsule())
     }
   }
 
