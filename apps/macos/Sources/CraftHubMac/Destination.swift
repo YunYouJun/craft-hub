@@ -15,7 +15,7 @@ enum ToolsPage: String {
   var path: String { self == .navigation ? "/navigation" : "/tools" }
 }
 
-/// A primary workbench destination shown in the native sidebar, mapped to a web route.
+/// Workbench routes, including the embedded Tasks fallback kept for existing links.
 enum Destination: String, CaseIterable, Identifiable {
   case overview, tasks, board, activity, projects, spaces, tools, software, environment, workbenches, marketplace,
     diagnostics
@@ -23,7 +23,7 @@ enum Destination: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 
   static let primary: [Destination] = [
-    .overview, .tasks, .board, .activity, .projects, .spaces, .tools, .software, .environment, .workbenches,
+    .overview, .board, .activity, .projects, .spaces, .tools, .software, .environment, .workbenches,
   ]
   static let manage: [Destination] = [.marketplace, .diagnostics]
 
@@ -76,7 +76,6 @@ enum Destination: String, CaseIterable, Identifiable {
   static func matching(path: String) -> Destination? {
     if path == "/" { return .projects }
     if path == "/navigation" { return .tools }
-    if path.split(separator: "?").first == Substring(tasks.path) { return .tasks }
     if path.split(separator: "?").first == Substring(board.path) { return .board }
     if path.split(separator: "?").first == Substring(activity.path) { return .activity }
     if path.hasPrefix("/integrations/") { return .workbenches }

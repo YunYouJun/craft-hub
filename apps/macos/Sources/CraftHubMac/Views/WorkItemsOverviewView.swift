@@ -45,6 +45,14 @@ struct WorkItemsOverviewView: View {
       })
   }
 
+  private func viewAll(_ source: TodayFocusSnapshot.Source) {
+    if source.integrationId == "yunlefun-todo" {
+      CloudTodoApp.openAll { navigate(source.path) }
+    } else {
+      navigate(source.path)
+    }
+  }
+
   var body: some View {
     let source = self.source
     VStack(alignment: .leading, spacing: 0) {
@@ -77,7 +85,7 @@ struct WorkItemsOverviewView: View {
               }.lineLimit(1)
             }
           Button {
-            navigate(source.path)
+            viewAll(source)
           } label: {
             Label(text.copy("查看全部", "View All"), systemImage: "arrow.up.right")
           }.buttonStyle(.borderless)
@@ -89,7 +97,7 @@ struct WorkItemsOverviewView: View {
           validIdentities: browserIdentities,
           revision: snapshot.checkedAt + "/" + NativePreferences.shared.language.rawValue,
           browser: source.browser, sourceIcon: source.icon, workItemActions: workItemActions,
-          openSource: { navigate(source.path) }
+          openSource: { viewAll(source) }
         )
         // Empty-state text must not determine the size of the retained browser or the Home stack.
         .frame(maxWidth: .infinity, maxHeight: .infinity)

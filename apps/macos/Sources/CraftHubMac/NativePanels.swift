@@ -110,6 +110,8 @@ final class NativePanels: NSObject, NSWindowDelegate {
   private func choose(_ item: CommandPaletteModel.Item) {
     palettePanel?.close()
     switch item.action {
+    case .destination(.tasks):
+      CloudTodoApp.openAll { [weak self] in self?.navigate(.tasks) }
     case .destination(let destination): navigate(destination)
     case .settings:
       showMainWindow()

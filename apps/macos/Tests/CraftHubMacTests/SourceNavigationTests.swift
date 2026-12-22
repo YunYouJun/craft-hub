@@ -74,11 +74,14 @@ func pluginViewsAlwaysOpenWebWithoutNativeCatalogReads(_ view: String) {
 
 @MainActor @Test func tasksOpenExistingGlobalIntegrationWithoutASecondTaskBrowser() {
   withPluginNavigationModel { model in
-    model.selectSidebar(.builtin(.tasks))
+    #expect(!Destination.primary.contains(.tasks))
+    model.navigateToWebPath(Destination.tasks.path)
     #expect(model.showsWebContent && model.webContentRequested)
     #expect(Destination.tasks.path == "/integrations/yunlefun-todo/tasks")
     model.routeChanged(Destination.tasks.path)
-    #expect(model.sidebarSelection == .builtin(.tasks))
+    #expect(model.sidebarSelection == .builtin(.workbenches))
+    model.routeChanged(Destination.tasks.path + "?scope=global")
+    #expect(model.sidebarSelection == .builtin(.workbenches))
     model.navigateToWebPath("/integrations/fixture/tasks")
     #expect(model.sidebarSelection == .builtin(.workbenches))
   }
@@ -103,5 +106,30 @@ func pluginViewsAlwaysOpenWebWithoutNativeCatalogReads(_ view: String) {
     #expect(Destination.activity.path == "/activity")
     model.routeChanged(Destination.activity.path)
     #expect(model.sidebarSelection == .builtin(.activity))
+  }
+}
+
+@MainActor @Test func cloudTodoLaunchFallsBackWithoutLosingDetailContext() async {
+  let id = UUID().uuidString
+  func task(_ container: String) -> WorkItemSourceReference {
+    WorkItemSourceReference(
+      providerId: "yunlefun-todo", instanceId: "todos", accountId: "owner", containerId: container,
+      kind: "task", itemId: id)
+  }
+  var launches: [URL?] = []
+  var fallbacks = 0
+  for available in [true, false] {
+    for source in [nil, task("inbox"), task("shared:list")] {
+      await CloudTodoApp.route(source: source) { url in
+        launches.append(url)
+        return available
+      } fallback: {
+        fallbacks += 1
+      }
+    }
+    #expect(launches == [nil, URL(string: "fun.yunle.todo://open?taskId=\(id)")])
+    #expect(fallbacks == (available ? 1 : 3))
+    launches.removeAll()
+    fallbacks = 0
   }
 }

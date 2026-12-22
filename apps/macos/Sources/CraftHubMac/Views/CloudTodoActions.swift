@@ -3,8 +3,13 @@ import CraftHubMacCore
 import SwiftUI
 
 @MainActor enum CloudTodoApp {
-  static let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "fun.yunle.todo")
-  static let icon = app.map { NSWorkspace.shared.icon(forFile: $0.path) }
+  static var app: URL? {
+    for id in ["fun.yunle.todo", "fun.yunle.todo.macos"] {
+      if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { return url }
+    }
+    return nil
+  }
+  static var icon: NSImage? { app.map { NSWorkspace.shared.icon(forFile: $0.path) } }
 
   static func link(for source: WorkItemSourceReference) -> URL? {
     guard source.providerId == "yunlefun-todo", source.kind == "task",
@@ -13,18 +18,40 @@ import SwiftUI
     return URL(string: "fun.yunle.todo://open?taskId=\(source.itemId)")
   }
 
-  static func open(_ target: WorkItemActionTarget) {
-    guard let app, let source = target.item.sourceRef else { return }
+  static func openAll(fallback: @escaping @MainActor () -> Void) {
+    Task { await route(source: nil, launch: launch, fallback: fallback) }
+  }
+
+  static func openDetails(_ target: WorkItemActionTarget, actions: WorkItemQuickActionsModel) {
     Task {
-      do {
-        if let url = link(for: source) {
-          _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
-        } else {
-          _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
-        }
-      } catch {
-        NSApp.presentError(error)
+      guard let source = target.item.sourceRef else { return await actions.open(target) }
+      await route(source: source, launch: launch) { await actions.open(target) }
+    }
+  }
+
+  // A missing detail link must never turn into an app-only launch.
+  static func route(
+    source: WorkItemSourceReference?, launch: (URL?) async -> Bool, fallback: () async -> Void
+  ) async {
+    if let source {
+      if let url = link(for: source), await launch(url) { return }
+    } else if await launch(nil) {
+      return
+    }
+    await fallback()
+  }
+
+  private static func launch(_ url: URL?) async -> Bool {
+    guard let app else { return false }
+    do {
+      if let url {
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
+      } else {
+        _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
       }
+      return true
+    } catch {
+      return false
     }
   }
 }
@@ -35,9 +62,14 @@ struct CloudTodoActions: View {
   private var text: L10n { .text }
 
   var body: some View {
-    Button(text.copy("在云待办中打开", "Open in YunTodo"), systemImage: "arrow.up.forward.app") {
-      CloudTodoApp.open(target)
-    }.disabled(CloudTodoApp.app == nil)
+    if let source = target.item.sourceRef, CloudTodoApp.link(for: source) != nil, CloudTodoApp.app != nil {
+      Button(text.copy("在云待办中打开", "Open in YunTodo"), systemImage: "arrow.up.forward.app") {
+        CloudTodoApp.openDetails(target, actions: actions)
+      }
+    }
+    Button(text.copy("在 Craft Hub 中查看详情", "View Details in Craft Hub"), systemImage: "doc.text.magnifyingglass") {
+      Task { await actions.open(target) }
+    }
     if target.canEditSharedTodo {
       Button(text.copy("修改待办标题…", "Rename Task…"), systemImage: "pencil") {
         let alert = NSAlert()

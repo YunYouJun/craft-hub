@@ -309,7 +309,7 @@ struct TodayFocusView: View {
               if titleInfo.embeddedURL != nil && item.actionTarget == nil, let url = titleInfo.embeddedURL {
                 NSWorkspace.shared.open(url)
               } else if let target = item.actionTarget {
-                Task { await workItemActions.open(target, mode: .detail) }
+                CloudTodoApp.openDetails(target, actions: workItemActions)
               } else if let url = primaryExternalURL {
                 NSWorkspace.shared.open(url)
               } else {
@@ -329,9 +329,11 @@ struct TodayFocusView: View {
                   text.copy("在浏览器中打开 \($0.host ?? $0.absoluteString)", "Open \($0.host ?? $0.absoluteString)")
                 } ?? text.copy("前往来源", "Open Source"))
             HStack(spacing: 8) {
-              if let target = item.actionTarget, target.isCloudTodo, let icon = CloudTodoApp.icon {
+              if let target = item.actionTarget, let ref = target.item.sourceRef, CloudTodoApp.link(for: ref) != nil,
+                let icon = CloudTodoApp.icon
+              {
                 Button {
-                  CloudTodoApp.open(target)
+                  CloudTodoApp.openDetails(target, actions: workItemActions)
                 } label: {
                   Image(nsImage: icon).renderingMode(.original).resizable().frame(width: 16, height: 16)
                 }.buttonStyle(.plain).help(text.copy("在云待办中打开", "Open in YunTodo"))
@@ -368,9 +370,12 @@ struct TodayFocusView: View {
     .padding(.vertical, 8)
     .contextMenu {
       if let target = item.actionTarget {
-        if target.isCloudTodo { CloudTodoActions(target: target, actions: workItemActions) }
-        Button(text.copy("查看详情", "View Details")) {
-          Task { await workItemActions.open(target, mode: .detail) }
+        if target.isCloudTodo {
+          CloudTodoActions(target: target, actions: workItemActions)
+        } else {
+          Button(text.copy("查看详情", "View Details")) {
+            Task { await workItemActions.open(target) }
+          }
         }
       }
       if let url = primaryExternalURL {

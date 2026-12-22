@@ -11,8 +11,10 @@ struct WorkbenchMenu: View {
     Button(text.copy("显示 Craft Hub", "Show Craft Hub")) { show() }
     Button(text.copy("快速记录", "Quick Capture")) { delegate.panels.showCapture() }
     Button(text.copy("打开待办", "Open Tasks")) {
-      show()
-      model.selectSidebar(.builtin(.tasks))
+      CloudTodoApp.openAll {
+        show()
+        model.navigateToWebPath(Destination.tasks.path)
+      }
     }
     Button(text.copy("打开看板", "Open Board")) {
       show()

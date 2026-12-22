@@ -153,7 +153,7 @@ import WebKit
   for path in Destination.nativeDirectWebPaths {
     #expect(script.contains(path.replacingOccurrences(of: "/", with: "\\/")) || script.contains(path))
   }
-  #expect(Destination.nativeDirectWebPaths.contains(Destination.tasks.path))
+  #expect(!Destination.nativeDirectWebPaths.contains(Destination.tasks.path))
   #expect(Destination.nativeDirectWebPaths.contains(Destination.board.path))
   #expect(Destination.nativeDirectWebPaths.contains(Destination.activity.path))
   #expect(!Destination.nativeDirectWebPaths.contains(Destination.workbenches.path))

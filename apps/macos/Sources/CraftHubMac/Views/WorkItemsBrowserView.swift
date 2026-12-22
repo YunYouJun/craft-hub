@@ -398,7 +398,7 @@ struct WorkItemRowView: View {
 
   private func openDetails() {
     if let target = item.actionTarget {
-      Task { await workItemActions.open(target, mode: .detail) }
+      CloudTodoApp.openDetails(target, actions: workItemActions)
     } else {
       openSource()
     }
