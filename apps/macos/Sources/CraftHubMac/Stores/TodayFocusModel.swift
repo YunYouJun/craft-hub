@@ -228,9 +228,10 @@ final class TodayFocusModel {
     workItemsRevision += 1
   }
 
-  /// The runtime binds the explicit click to the reviewed form and handles the browser callback.
+  /// Browser and scan flows share the same reviewed action, status polling and account invalidation.
   func connectSource(
     _ source: TodayFocusSnapshot.Source, pollInterval: Duration = .seconds(3),
+    showScan: ((ConnectionScan?) -> Void)? = nil,
     open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
   ) async -> Bool {
     guard !Task.isCancelled, let client, !source.cached, source.state == "disconnected",
@@ -238,12 +239,15 @@ final class TodayFocusModel {
     else { return false }
     let stamp = invalidationGeneration
     let language = IntegrationValue.string(locale)
-    // Stop waiting when the runtime's ten-minute browser authorization expires.
-    let deadline = ContinuousClock.now + .seconds(600)
+    let method = oauth.method ?? "oauth"
+    guard method == "oauth" || (method == "qr-code" && showScan != nil) else { return false }
+    var deadline = ContinuousClock.now + .seconds(600)
+    var scan: ConnectionScan?
+    defer { if scan != nil { showScan?(nil) } }
     do {
       let result = try await client.integrationPresentation(
         integration: integration, action: oauth.action,
-        input: ["method": .string("oauth"), "locale": language], confirmed: true,
+        input: ["method": .string(method), "locale": language], confirmed: true,
         reviewedAction: ["operation": "connection.update", "effect": "local-write"],
         reviewedConnection: oauth.revision)
       guard !Task.isCancelled, stamp == invalidationGeneration, result.kind == "connection",
@@ -253,7 +257,15 @@ final class TodayFocusModel {
         await refreshWorkItems()
         return true
       }
-      guard let url = WorkItemText.externalURL(connection.authorizationUrl), open(url) else { return false }
+      if method == "qr-code" {
+        let instant = now()
+        guard let challenge = ConnectionScan(connection, now: instant) else { return false }
+        deadline = ContinuousClock.now + .seconds(challenge.expiresAt.timeIntervalSince(instant))
+        scan = challenge
+        showScan?(challenge)
+      } else {
+        guard let url = WorkItemText.externalURL(connection.authorizationUrl), open(url) else { return false }
+      }
       while ContinuousClock.now < deadline {
         try await Task.sleep(for: pollInterval)
         guard !Task.isCancelled, stamp == invalidationGeneration, ContinuousClock.now < deadline else { return false }
@@ -264,9 +276,14 @@ final class TodayFocusModel {
           let current = status.connection
         else { return false }
         if current.connected {
+          if scan != nil {
+            showScan?(nil)
+            scan = nil
+          }
           await refreshWorkItems()
           return true
         }
+        if let scan, !scan.isPending(in: current) { return false }
       }
     } catch { return false }
     return false

@@ -77,6 +77,8 @@ public struct IntegrationPresentation: Decodable, Sendable {
       public let description: String?
       public let submitLabel: String
       public let browserAuthorization: ConnectionBrowserAuthorization?
+      public let challengeImage: String?
+      public let challengeExpiresAt: String?
       public let fields: [Field]
       public struct Field: Decodable, Identifiable, Sendable {
         public let id: String

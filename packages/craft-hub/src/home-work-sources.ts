@@ -1,4 +1,4 @@
-import type { ResolvedIntegrationContribution } from './integrations'
+import type { IntegrationConnectionStatus, ResolvedIntegrationContribution } from './integrations'
 import type { WorkbenchLocale } from './settings'
 
 export interface HomeWorkSource {
@@ -17,6 +17,22 @@ export interface HomeWorkGroup {
   integrationId: string
   title: string
   sources: HomeWorkSource[]
+}
+
+/** Share the same confirmed, fieldless Home connection entry points across native and web clients. */
+export function homeConnectionAction(contribution: ResolvedIntegrationContribution, actionId: string, connection: IntegrationConnectionStatus): { action: string, status: string, method: 'oauth' | 'qr-code' } | undefined {
+  const forms = connection.forms?.filter(form => form.id === 'oauth' || form.id === 'qr-code')
+  const form = forms?.[0]
+  if (connection.connected || !form || forms?.length !== 1 || form.fields.length || form.browserAuthorization || form.challengeImage)
+    return
+  const updates = contribution.actions.filter(action => action.operation === 'connection.update')
+  const update = updates[0]
+  const check = contribution.actions.find(action => action.operation === 'connection.status')
+  if (updates.length !== 1 || update?.effect !== 'local-write' || update.effectiveConfirmation === 'never'
+    || check?.id !== actionId || check.effect !== 'remote-read' || check.effectiveConfirmation !== 'never') {
+    return
+  }
+  return { action: update.id, status: check.id, method: form.id === 'qr-code' ? 'qr-code' : 'oauth' }
 }
 
 /** Group lists by integration identity while preserving each list's read and navigation target. */

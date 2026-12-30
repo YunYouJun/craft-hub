@@ -151,6 +151,47 @@ describe('shared work items overview', () => {
     expect(lists.map(list => list.isVisible())).toEqual([false, false, true])
   })
 
+  it('reauthorizes on Home, keeps a pending scan visible and refreshes the list only after verification', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout', 'clearInterval', 'clearTimeout', 'Date'] })
+    try {
+      const tasks = connectedWorkSource('source-a')
+      tasks.actions.push({ id: 'connect', title: 'Connect', operation: 'connection.update', effect: 'local-write', confirmation: 'always', effectiveConfirmation: 'always' })
+      useWorkbenchStore().integrationContributions = [tasks]
+      const form = { id: 'qr-code', title: 'Scan', submitLabel: 'Scan', fields: [] }
+      const challengeExpiresAt = new Date(Date.now() + 60_000).toISOString()
+      const challengeImage = 'data:image/png;base64,YWJj'
+      const expired = { connected: false, reviewRevision: 'review', session: { renewal: 'failed' as const }, forms: [form] }
+      let checks = 0
+      const invoke = vi.mocked(api.invokeIntegrationAction).mockImplementation(async (_id, action) => {
+        if (action === 'connect')
+          return { connected: false, forms: [{ ...form, challengeExpiresAt, challengeImage }] }
+        if (action === 'status') {
+          checks++
+          if (checks === 1)
+            return expired
+          return checks === 2 ? { ...expired, forms: [{ ...form, challengeExpiresAt }] } : { connected: true }
+        }
+        return { currentUser: { id: 'me' }, items: [] }
+      })
+      await open({ compact: true, tabbed: true })
+      expect(invoke.mock.calls.map(call => call[1])).toEqual(['status'])
+      expect(source().text()).toContain('Authorization expired')
+      await button('Reauthorize').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('source-a', 'connect', { method: 'qr-code', locale: 'en' }, undefined, true, { broadcast: false, reviewedConnection: 'review' })
+      expect(source().get('.connection-scan img').attributes('src')).toBe(challengeImage)
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(source().find('.connection-scan img').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(source().find('.connection-scan').exists()).toBe(false)
+      expect(invoke.mock.calls.map(call => call[1])).toEqual(['status', 'connect', 'status', 'status', 'list'])
+      expect(wrapper!.emitted('openIntegration')).toBeUndefined()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('exposes disconnected tabs, connects from the selected panel and falls back when a provider is removed', async () => {
     const store = useWorkbenchStore()
     const first = connectedWorkSource('source-a')

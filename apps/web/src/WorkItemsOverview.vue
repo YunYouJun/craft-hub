@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { IntegrationEntity, IntegrationEntityPage, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView } from 'craft-hub'
 import type { HomeWorkGroup, HomeWorkSource } from './personal-workbench'
+import { homeConnectionAction } from 'craft-hub/personal-workbench'
 import { personalActiveWork, workItemIdentityKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { completionActionId, connectionKey, useHomeWorkDataStore } from './home-work-data'
@@ -16,6 +17,7 @@ import WorkSession from './WorkSession.vue'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
 import WorkCollectionBrowser from './WorkCollectionBrowser.vue'
+import IntegrationConnectionScan from './IntegrationConnectionScan.vue'
 
 const props = withDefaults(defineProps<{ compact?: boolean, tabbed?: boolean, integrations?: string[], refreshKey?: number, domainView?: WorkbenchDomainView, domainConfig?: WorkbenchDomainsConfig }>(), { compact: false, tabbed: false, refreshKey: 0, domainView: 'all' })
 const emit = defineEmits<{
@@ -50,6 +52,19 @@ function selectSource(groupId: string, value: string | number): void {
   selectedSources.value[groupId] = String(value)
 }
 const states = computed(() => Object.fromEntries(sources.value.map(source => [source.key, workData.stateFor(source)])))
+const scanActions = computed(() => {
+  const actions: Record<string, string> = {}
+  for (const source of sources.value) {
+    const status = states.value[source.key]?.connection
+    if (!source.connection || !status || status.connected)
+      continue
+    const contribution = store.integrationContributions.find(item => item.id === source.integrationId)
+    const shortcut = contribution && homeConnectionAction(contribution, source.connection.actionId, status)
+    if (shortcut?.method === 'qr-code')
+      actions[source.key] = shortcut.action
+  }
+  return actions
+})
 const loading = computed(() => sources.value.some(source => states.value[source.key]?.loading))
 const focusEntries = computed(() => sources.value.flatMap(source => {
   const state = states.value[source.key]
@@ -234,8 +249,13 @@ function coverageLabel(source: HomeWorkSource): string {
           </div>
         </div>
         <div v-for="source in disconnectedSources(group)" :key="connectionKey(source)" class="home-source-notice home-connection" role="status">
-          <div><strong>{{ copy('需要连接账号', 'Account connection required') }}</strong><p class="daily-caption">{{ states[source.key]?.connection?.message || copy('请先授权此来源，完成后刷新即可读取待办。', 'Authorize this source, then refresh to load your work items.') }}</p></div>
-          <UiButton variant="secondary" size="compact" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">{{ copy('连接账号', 'Connect account') }}<Icon name="arrowRight" /></UiButton>
+          <div><strong>{{ states[source.key]?.connection?.session?.renewal === 'failed' ? copy('授权已过期', 'Authorization expired') : copy('需要连接账号', 'Account connection required') }}</strong><p class="daily-caption">{{ states[source.key]?.connection?.message || copy('请先授权此来源，完成后刷新即可读取待办。', 'Authorize this source, then refresh to load your work items.') }}</p></div>
+          <IntegrationConnectionScan
+            v-if="scanActions[source.key]"
+            :action-id="scanActions[source.key]!" :integration-id="source.integrationId" :status="states[source.key]!.connection!"
+            @updated="refreshGroup(group)"
+          />
+          <UiButton v-else variant="secondary" size="compact" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">{{ copy('连接账号', 'Connect account') }}<Icon name="arrowRight" /></UiButton>
         </div>
         <component :is="tabbed && group.sources.length > 1 ? TabsRoot : 'div'" v-if="!awaitingConnection(group)" class="home-source-lists" v-bind="tabbed && group.sources.length > 1 ? { modelValue: selectedSources[group.integrationId] } : {}" @update:model-value="(value: string | number) => selectSource(group.integrationId, value)">
           <div v-if="tabbed && group.sources.length > 1" class="home-list-switcher">

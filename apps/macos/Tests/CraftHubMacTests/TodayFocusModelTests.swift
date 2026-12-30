@@ -14,6 +14,12 @@ private func todayConnection() throws -> RuntimeConnection {
 }
 
 private actor TodayFixture {
+  let scanDeadline: String?
+  let pendingDeadline: String?
+  init(scanDeadline: String? = nil, pendingDeadline: String? = nil) {
+    self.scanDeadline = scanDeadline
+    self.pendingDeadline = pendingDeadline
+  }
   var calls: [String] = []
   var requestedLocales: [String] = []
   var analysisRequest: CheckedContinuation<Void, Never>?
@@ -34,10 +40,21 @@ private actor TodayFixture {
       let body = try? JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
       #expect(body?["confirmed"] as? Bool == true)
       #expect(body?["reviewedConnection"] as? String == "review")
+      if let scanDeadline {
+        #expect((body?["input"] as? [String: String])?["method"] == "qr-code")
+        json =
+          #"{"version":1,"kind":"connection","connection":{"connected":false,"forms":[{"id":"qr-code","fields":[],"title":"Scan","submitLabel":"Scan","challengeExpiresAt":"\#(scanDeadline)","challengeImage":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}]}}"#
+        break
+      }
       #expect((body?["input"] as? [String: String])?["method"] == "oauth")
       json =
         #"{"version":1,"kind":"connection","connection":{"connected":false,"authorizationUrl":"https://example.com/login"}}"#
     case "/api/integrations/tasks/actions/status":
+      if let pendingDeadline, calls.count == 2 {
+        json =
+          #"{"version":1,"kind":"connection","connection":{"connected":false,"forms":[{"id":"qr-code","fields":[],"title":"Scan","submitLabel":"Scan","challengeExpiresAt":"\#(pendingDeadline)"}]}}"#
+        break
+      }
       json = #"{"version":1,"kind":"connection","connection":{"connected":true}}"#
     case "/api/work-assistant": json = #"{"available":true}"#
     case "/api/work-assistant/focus":
@@ -307,12 +324,59 @@ private actor TodayFixture {
   #expect(cache.load(locale: "en") == nil)
 }
 
-private func disconnectedSource(cached: Bool = false) throws -> TodayFocusSnapshot.Source {
-  try JSONDecoder().decode(
+private func disconnectedSource(cached: Bool = false, scan: Bool = false) throws -> TodayFocusSnapshot.Source {
+  let method = scan ? #","method":"qr-code","reauthorize":true"# : ""
+  return try JSONDecoder().decode(
     TodayFocusSnapshot.Source.self,
     from: Data(
-      #"{"key":"source","integrationId":"tasks","title":"Tasks","path":"/integrations/tasks/todos","state":"disconnected","complete":false,"cached":\#(cached),"count":0,"oauth":{"action":"connect","status":"status","revision":"review"}}"#
+      #"{"key":"source","integrationId":"tasks","title":"Tasks","path":"/integrations/tasks/todos","state":"disconnected","complete":false,"cached":\#(cached),"count":0,"oauth":{"action":"connect","status":"status","revision":"review"\#(method)}}"#
         .utf8))
+}
+
+@MainActor @Test func workSourceScanShowsOnceAndRefreshesOnlyAfterGrantIsVerified() async throws {
+  let deadline = Date().addingTimeInterval(120).ISO8601Format(.init(includingFractionalSeconds: true))
+  let fixture = TodayFixture(scanDeadline: deadline, pendingDeadline: deadline)
+  let model = TodayFocusModel(locale: { "zh-CN" })
+  model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  let source = try disconnectedSource(scan: true)
+  #expect(source.oauth?.reauthorize == true)
+  #expect(await !model.connectSource(source))
+  #expect(await fixture.calls.isEmpty)
+  var visible: [Bool] = []
+  let connected = await model.connectSource(
+    source, pollInterval: .milliseconds(1), showScan: { visible.append($0 != nil) },
+    open: { _ in
+      Issue.record("A scan must never launch a browser")
+      return false
+    })
+  #expect(connected)
+  #expect(visible == [true, false])
+  #expect(await fixture.calls.filter { $0.hasSuffix("/status") }.count == 2)
+  #expect(await fixture.requestedLocales == ["zh-CN"])
+  #expect(model.snapshot?.sources.first?.state == "loaded")
+}
+
+@MainActor @Test func workSourceScanDropsExpiredReplacedAndInvalidatedGrants() async throws {
+  let source = try disconnectedSource(scan: true)
+  let valid = Date().addingTimeInterval(120).ISO8601Format()
+  for scenario in ["expired", "replaced", "invalidated"] {
+    let fixture = TodayFixture(
+      scanDeadline: scenario == "expired" ? Date().addingTimeInterval(-1).ISO8601Format() : valid,
+      pendingDeadline: Date().addingTimeInterval(50).ISO8601Format())
+    let model = TodayFocusModel()
+    model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+    var visible: [Bool] = []
+    let connected = await model.connectSource(
+      source, pollInterval: .milliseconds(1),
+      showScan: { scan in
+        visible.append(scan != nil)
+        if scenario == "invalidated", scan != nil { model.invalidate() }
+      })
+    #expect(!connected)
+    #expect(visible == (scenario == "expired" ? [] : [true, false]))
+    #expect(await fixture.calls.count == (scenario == "replaced" ? 2 : 1))
+    #expect(model.snapshot == nil)
+  }
 }
 
 @MainActor @Test func workSourceOAuthRefreshesTasksAfterBrowserApproval() async throws {
@@ -321,10 +385,12 @@ private func disconnectedSource(cached: Bool = false) throws -> TodayFocusSnapsh
   model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
   let source = try disconnectedSource()
   var opened: [URL] = []
-  let connected = await model.connectSource(source, pollInterval: .milliseconds(1)) {
-    opened.append($0)
-    return true
-  }
+  let connected = await model.connectSource(
+    source, pollInterval: .milliseconds(1),
+    open: {
+      opened.append($0)
+      return true
+    })
   #expect(connected)
   #expect(opened.map(\.absoluteString) == ["https://example.com/login"])
   #expect(model.snapshot?.sources.first?.state == "loaded")
@@ -361,7 +427,7 @@ private func disconnectedSource(cached: Bool = false) throws -> TodayFocusSnapsh
       return response
     })
   let source = try disconnectedSource()
-  #expect(await !model.connectSource(source, pollInterval: .milliseconds(1)) { _ in true })
+  #expect(await !model.connectSource(source, pollInterval: .milliseconds(1), open: { _ in true }))
   #expect(
     await fixture.calls == [
       "POST /api/integrations/tasks/actions/connect", "POST /api/integrations/tasks/actions/status",
@@ -375,10 +441,12 @@ private func disconnectedSource(cached: Bool = false) throws -> TodayFocusSnapsh
   model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
   let source = try disconnectedSource()
   let pending = Task {
-    await model.connectSource(source, pollInterval: .milliseconds(1)) { _ in
-      model.invalidate()
-      return true
-    }
+    await model.connectSource(
+      source, pollInterval: .milliseconds(1),
+      open: { _ in
+        model.invalidate()
+        return true
+      })
   }
   #expect(await !pending.value)
   #expect(await fixture.calls == ["POST /api/integrations/tasks/actions/connect"])

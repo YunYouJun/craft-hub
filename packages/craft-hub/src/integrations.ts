@@ -183,6 +183,8 @@ export interface IntegrationConnectionForm {
   browserAuthorization?: IntegrationBrowserAuthorization
   /** A display-only raster challenge for a connection form. */
   challengeImage?: string
+  /** A fieldless qr-code form reports this deadline while pending. Only its confirmed update returns the PNG. */
+  challengeExpiresAt?: string
   openByDefault?: boolean
   fields: Array<{ id: string, label: string, type: 'text' | 'password', required?: boolean, value?: string, placeholder?: string }>
 }
@@ -505,7 +507,7 @@ export class IntegrationRegistry {
       case 'resources.execute': return requireAdapter(provider.resources, action.operation).execute(context, input)
       case 'connection.status': return validateConnectionStatus(await provider.connectionStatus(context))
       case 'connection.update': {
-        const result = validateConnectionStatus(await requireAdapter(provider.connection, action.operation).update(context, input))
+        const result = validateConnectionStatus(await requireAdapter(provider.connection, action.operation).update(context, input), context.confirmed && input.method === 'qr-code')
         if (result.authorizationUrl) {
           const url = new URL(result.authorizationUrl)
           const state = url.searchParams.get('state')
@@ -564,10 +566,17 @@ function validateWorkItem(item: IntegrationEntity, providerId: string, instanceI
   return item
 }
 
-function validateConnectionStatus(status: IntegrationConnectionStatus): IntegrationConnectionStatus {
+function validateConnectionStatus(status: IntegrationConnectionStatus, requestedScan = false): IntegrationConnectionStatus {
   for (const form of status.forms ?? []) {
     if (form.challengeImage !== undefined)
       z.string().max(128_000).regex(/^data:image\/(?:gif|png|jpeg);base64,[\w+/]+={0,2}$/).parse(form.challengeImage)
+    if (form.challengeExpiresAt !== undefined)
+      z.iso.datetime({ offset: true }).parse(form.challengeExpiresAt)
+    if (form.id === 'qr-code' && form.challengeImage !== undefined
+      && (!requestedScan || status.connected || status.authorizationUrl || status.deviceAuthorization || form.browserAuthorization
+        || form.fields.length || !form.challengeExpiresAt || !form.challengeImage.startsWith('data:image/png;base64,'))) {
+      throw new Error('Invalid scan authorization response')
+    }
     if (!form.browserAuthorization)
       continue
     const origin = z.url().max(2048).refine((value) => {

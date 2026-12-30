@@ -143,7 +143,7 @@ struct WorkItemsOverviewView: View {
           // Keep the table mounted, but only build and observe login controls while needed.
           if source.browser == nil {
             let login = account?.offersLogin(integrationID: source.integrationId, state: source.state) == true
-            let oauth =
+            let canConnect =
               !login && !source.cached && source.state == "disconnected" && source.oauth != nil && today != nil
             let alternative = WorkSourcePresentation.bestAvailableSource(in: snapshot.sources, excluding: source.key)
             VStack(alignment: .leading, spacing: 12) {
@@ -159,8 +159,8 @@ struct WorkItemsOverviewView: View {
                   Text(
                     login
                       ? text.copy("登录云乐坊账号", "Sign In with YunLeFun")
-                      : oauth
-                        ? text.copy("连接 \(source.title) 账号", "Connect your \(source.title) account")
+                      : canConnect
+                        ? connectionTitle(source)
                         : source.state == "disconnected"
                           ? text.copy("此来源尚未连接", "Source Not Connected")
                           : text.copy("待办暂不可用", "Tasks Unavailable")
@@ -171,8 +171,8 @@ struct WorkItemsOverviewView: View {
                       ? text.copy(
                         "可使用系统浏览器中已登录的云乐坊账号，授权后自动刷新待办。",
                         "Continue with YunLeFun in your system browser. Tasks refresh after approval.")
-                      : oauth
-                        ? text.copy("在浏览器中授权后，待办会自动刷新。", "Approve in your browser to refresh tasks automatically.")
+                      : canConnect
+                        ? connectionInstructions(source)
                         : text.copy("打开来源检查连接，然后重新读取。", "Open the source to check its connection, then reload.")
                   )
                   .font(.callout)
@@ -185,7 +185,7 @@ struct WorkItemsOverviewView: View {
               HStack(spacing: 10) {
                 if login, let account {
                   YunleLoginButtons(account: account)
-                } else if oauth, let today {
+                } else if canConnect, let today {
                   WorkSourceConnectButton(today: today, source: source).id(source.key)
                   Button(text.copy("连接设置", "Connection Settings")) { navigate(source.path) }
                     .buttonStyle(.borderless)
@@ -239,6 +239,18 @@ struct WorkItemsOverviewView: View {
         .vertical, 8)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
+
+  private func connectionTitle(_ source: TodayFocusSnapshot.Source) -> String {
+    source.oauth?.reauthorize == true
+      ? text.copy("\(source.title)授权已过期", "\(source.title) authorization expired")
+      : text.copy("连接 \(source.title) 账号", "Connect your \(source.title) account")
+  }
+
+  private func connectionInstructions(_ source: TodayFocusSnapshot.Source) -> String {
+    source.oauth?.method == "qr-code"
+      ? text.copy("在手机上扫码确认，待办会自动刷新。", "Scan and approve on your phone to refresh tasks automatically.")
+      : text.copy("在浏览器中授权后，待办会自动刷新。", "Approve in your browser to refresh tasks automatically.")
+  }
 }
 
 private struct WorkSourceConnectButton: View {
@@ -246,7 +258,19 @@ private struct WorkSourceConnectButton: View {
   let source: TodayFocusSnapshot.Source
   @State private var waiting = false
   @State private var failed = false
+  @State private var scan: ConnectionScan?
   private var text: L10n { .text }
+
+  private var label: String {
+    if failed || source.oauth?.reauthorize == true { return text.copy("重新授权", "Reauthorize") }
+    if source.oauth?.method == "qr-code" { return text.copy("扫码连接", "Scan to Connect") }
+    return text.copy("连接 \(source.title)", "Connect \(source.title)")
+  }
+
+  private func stopWaiting() {
+    scan = nil
+    waiting = false
+  }
 
   var body: some View {
     Button {
@@ -256,14 +280,45 @@ private struct WorkSourceConnectButton: View {
       if waiting {
         Text(text.copy("停止等待授权", "Stop Waiting for Approval"))
       } else {
-        Text(failed ? text.copy("重新授权", "Try Again") : text.copy("连接 \(source.title)", "Connect \(source.title)"))
+        Text(label)
       }
     }
     .buttonStyle(.borderedProminent)
-    .onDisappear { waiting = false }
+    .onDisappear { stopWaiting() }
+    .sheet(item: $scan) { challenge in
+      VStack(spacing: 16) {
+        Text(text.copy("扫码授权\(source.title)", "Authorize \(source.title)")).font(.title3.bold())
+        Text(text.copy("请在手机上扫码并确认。授权成功后会自动刷新待办。", "Scan and approve on your phone. Tasks refresh after approval."))
+          .multilineTextAlignment(.center)
+          .foregroundStyle(.secondary)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+          if context.date < challenge.expiresAt {
+            Image(nsImage: challenge.image)
+              .interpolation(.none)
+              .resizable()
+              .scaledToFit()
+              .frame(width: 240, height: 240)
+              .padding(10)
+              .background(.white, in: RoundedRectangle(cornerRadius: 12))
+              .accessibilityLabel(text.copy("授权二维码", "Authorization QR code"))
+            HStack(spacing: 6) {
+              Text(text.copy("等待扫码确认", "Waiting for approval"))
+              Text(challenge.expiresAt, style: .timer).monospacedDigit().fixedSize()
+            }
+            .foregroundStyle(.secondary)
+          } else {
+            Text(text.copy("二维码已过期，请重试。", "QR code expired. Try again."))
+          }
+        }
+        Button(text.copy("停止等待", "Stop Waiting")) { stopWaiting() }.keyboardShortcut(.cancelAction)
+      }
+      .padding(24)
+      .frame(width: 370)
+      .interactiveDismissDisabled()
+    }
     .task(id: waiting) {
       guard waiting else { return }
-      let connected = await today.connectSource(source)
+      let connected = await today.connectSource(source, showScan: { scan = $0 })
       guard !Task.isCancelled else { return }
       failed = !connected
       waiting = false

@@ -4,10 +4,11 @@ import { Alert } from './components/ui/alert'
 import { Field, FieldGroup, FieldLabel } from './components/ui/field'
 import { Button as UiButton } from './components/ui/button'
 import type { IntegrationConnectionStatus } from 'craft-hub'
-import { onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { api } from './api'
 import { Icon } from './icons'
 import { useI18n } from './i18n'
+import IntegrationConnectionScan from './IntegrationConnectionScan.vue'
 
 const props = defineProps<{ status: IntegrationConnectionStatus, integrationId: string, actionId?: string, projectId?: string, translate: (value: string) => string }>()
 const emit = defineEmits<{ updated: [] }>()
@@ -19,6 +20,8 @@ const error = ref('')
 const authorizationUrl = ref('')
 const deviceAuthorization = ref<IntegrationConnectionStatus['deviceAuthorization']>()
 const browserConnection = window.craftHubDesktop?.connectIntegrationBrowser
+const scanForm = computed(() => props.status.forms?.find(form => form.id === 'qr-code' && !form.fields.length && !form.browserAuthorization))
+const otherForms = computed(() => props.status.forms?.filter(form => form !== scanForm.value))
 
 async function connectBrowser(formId: string): Promise<void> {
   if (!browserConnection || saving.value)
@@ -154,12 +157,19 @@ async function submit(form: NonNullable<IntegrationConnectionStatus['forms']>[nu
       </a>
     </p>
     <template v-if="actionId">
-      <template v-for="form in status.forms" :key="`browser-${form.id}`">
+      <template v-if="scanForm && !status.connected">
+        <p v-if="scanForm.description" class="connection-form-description">{{ translate(scanForm.description) }}</p>
+        <IntegrationConnectionScan
+          :integration-id="integrationId" :project-id="projectId" :action-id="actionId" :status="status"
+          @updated="emit('updated')"
+        />
+      </template>
+      <template v-for="form in otherForms" :key="`browser-${form.id}`">
         <UiButton v-if="browserConnection && form.browserAuthorization" variant="primary" :disabled="saving" @click="connectBrowser(form.id)">
           {{ translate(form.browserAuthorization.title) }}
         </UiButton>
       </template>
-      <details v-for="form in status.forms" :key="form.id" class="connection-disclosure" :open="!status.connected && (form.openByDefault || ['oauth', 'device-code'].includes(form.id))">
+      <details v-for="form in otherForms" :key="form.id" class="connection-disclosure" :open="!status.connected && (form.openByDefault || ['oauth', 'device-code'].includes(form.id))">
         <summary class="connection-disclosure-summary">
           <span class="connection-disclosure-chevron"><Icon name="arrowRight" /></span>
           <span>{{ browserConnection && form.browserAuthorization ? (locale === 'zh-CN' ? '高级：手动连接' : 'Advanced: manual connection') : translate(form.title) }}</span>

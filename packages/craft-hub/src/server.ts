@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { IntegrationActionResult } from './integrations'
 import type { PersonalGitSyncResolution } from './personal-git-sync'
 import type { TodayFocusSnapshot } from './today-focus-snapshot'
 import type { CommandInputValues, ProjectAccentColor, ProjectDescriptionChange, WorkspaceManifest } from './types'
@@ -35,6 +36,7 @@ import { dotfilesOperations, DotfilesTrustError, DotfilesValidationError } from 
 import { environmentSourceCommandSchema, EnvironmentSourceError } from './environment-sources'
 import { GitIntegrationConflictError, GitIntegrationValidationError } from './git-integration'
 import { isLocalDirectoryMutation } from './host-environment'
+import { presentConnection } from './integration-connection-review'
 import { IntegrationFormError } from './integration-forms'
 import { presentIntegrationAction } from './integration-presentation'
 import { IntegrationConfirmationRequiredError, IntegrationReviewChangedError } from './integrations'
@@ -136,6 +138,15 @@ function projectDescriptionChanges(value: unknown): ProjectDescriptionChange[] {
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   response.end(JSON.stringify(value))
+}
+
+function sendIntegrationAction(response: ServerResponse, result: IntegrationActionResult, presentation: string): void {
+  if ('connected' in result) {
+    response.setHeader('cache-control', 'no-store')
+    if (!presentation && result.forms?.some(form => form.id === 'qr-code'))
+      return sendJson(response, 200, presentConnection(result))
+  }
+  sendJson(response, 200, presentation ? presentIntegrationAction(result) : result)
 }
 
 async function serveStatic(response: ServerResponse, staticDir: string, pathname: string): Promise<void> {
@@ -1190,7 +1201,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
           input: input as Record<string, unknown>,
           confirmed: body.confirmed === true,
         })
-        return sendJson(response, 200, url.search ? presentIntegrationAction(result) : result)
+        return sendIntegrationAction(response, result, url.search)
       }
 
       if (request.method === 'GET' && url.pathname === '/api/plugins/document') {
@@ -1485,7 +1496,7 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
             input: input as Record<string, unknown>,
             confirmed: body.confirmed === true,
           })
-          return sendJson(response, 200, url.search ? presentIntegrationAction(result) : result)
+          return sendIntegrationAction(response, result, url.search)
         }
         if (request.method === 'PUT' && parts[3] === 'group') {
           const body = await jsonBody(request)

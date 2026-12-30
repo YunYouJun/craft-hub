@@ -308,7 +308,7 @@ export function createDefaultPersonalWorkbenchHome(): PersonalWorkbenchHome {
   return { tools: defaultPersonalWorkbenchTools.map(tool => ({ ...tool, ...(tool.launch ? { launch: { ...tool.launch } } : {}) })) }
 }
 
-export { homeWorkGroups, homeWorkSources } from './home-work-sources'
+export { homeConnectionAction, homeWorkGroups, homeWorkSources } from './home-work-sources'
 export type { HomeWorkGroup, HomeWorkSource } from './home-work-sources'
 export { focusCandidates, rankTodayFocus } from './today-focus'
 export type { FocusEntry, RankedFocus } from './today-focus'

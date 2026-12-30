@@ -1,4 +1,4 @@
-import type { IntegrationConnectionForm, IntegrationEntityPage, ResolvedIntegrationContribution } from '../src/integrations'
+import type { IntegrationConnectionForm, IntegrationConnectionStatus, IntegrationEntityPage, ResolvedIntegrationContribution } from '../src/integrations'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,13 +18,13 @@ afterEach(async () => {
   }
 })
 
-async function fixture() {
+async function fixture(session?: IntegrationConnectionStatus['session']) {
   const root = await mkdtemp(join(tmpdir(), 'craft-hub-today-focus-'))
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'test', scripts: { hello: 'node -e "console.log(1)"' } }))
   let connected = true
   let fail = false
   const forms: IntegrationConnectionForm[] = [{ id: 'oauth', title: 'Account', submitLabel: 'Connect', fields: [] }]
-  const connect = vi.fn(async () => ({ connected: false, authorizationUrl: 'https://example.com/?state=private-state' }))
+  const connect = vi.fn(async (): Promise<IntegrationConnectionStatus> => ({ connected: false, authorizationUrl: 'https://example.com/?state=private-state' }))
   const page: IntegrationEntityPage = {
     currentUser: { id: 'me' },
     coverage: 'partial',
@@ -52,7 +52,7 @@ async function fixture() {
       { id: 'status', type: 'connection-status', actionId: 'status' },
       { id: 'list', type: 'entity-list', actionId: 'list', input: { query: 'private-source-query' } },
     ] }] }],
-    integrationProviders: [{ id: 'tasks', apiVersion: '1.0.0', connectionStatus: async () => ({ connected, forms }), connection: {
+    integrationProviders: [{ id: 'tasks', apiVersion: '1.0.0', connectionStatus: async () => ({ connected, forms, session }), connection: {
       update: connect,
       complete: async () => {
         connected = true
@@ -118,6 +118,54 @@ it('offers a shortcut only on a live snapshot with one unambiguous fieldless OAu
   form.fields.push({ id: 'account', label: 'Account', type: 'text' })
   expect(await shortcut()).toBeUndefined()
   expect(f.connect).not.toHaveBeenCalled()
+})
+
+it('exposes only an expired grant shortcut on Home and returns a scan solely to the confirmed request', async () => {
+  const f = await fixture({ renewal: 'failed' })
+  f.disconnect()
+  const form = f.forms[0]!
+  form.id = 'qr-code'
+  const challengeImage = 'data:image/png;base64,aW1hZ2U='
+  const challengeExpiresAt = new Date(Date.now() + 60_000).toISOString()
+  f.connect.mockResolvedValue({ connected: false, forms: [{ ...form, challengeImage, challengeExpiresAt }] })
+  const today = () => todayFocusSnapshot(f.runtime, 'zh-CN')
+  expect((await todayFocusSnapshot(f.runtime, 'zh-CN', Date.now(), { cacheOnly: true })).sources[0]!.oauth).toBeUndefined()
+  f.forms.push({ ...form, id: 'oauth' })
+  expect((await today()).sources[0]!.oauth).toBeUndefined()
+  f.forms.pop()
+  const shortcut = (await today()).sources[0]!.oauth!
+  expect(shortcut).toMatchObject({ action: 'connect', status: 'status', method: 'qr-code', reauthorize: true })
+  const input = { method: shortcut.method, locale: 'zh-CN' }
+  const options = { integrationId: 'tasks', actionId: shortcut.action, reviewedConnection: shortcut.revision, input }
+  await expect(f.runtime.invokeIntegrationAction(options)).rejects.toThrow()
+  await expect(f.runtime.invokeIntegrationAction({ ...options, confirmed: true, input: { ...input, method: 'oauth' } })).rejects.toThrow()
+  expect(f.connect).not.toHaveBeenCalled()
+  const app = await startCraftHubServer({ port: 0, runtime: f.runtime })
+  try {
+    const web = await fetch(`${app.url}/api/integrations/tasks/actions/status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { locale: 'zh-CN' } }),
+    })
+    expect(web.headers.get('cache-control')).toContain('no-store')
+    expect(await web.json()).toMatchObject({ connected: false, reviewRevision: shortcut.revision, forms: [{ id: 'qr-code' }] })
+    const response = await fetch(`${app.url}/api/integrations/tasks/actions/connect?presentation=workbench-v1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ confirmed: true, input, reviewedConnection: shortcut.revision, reviewedAction: { operation: 'connection.update', effect: 'local-write' } }),
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    expect(await response.json()).toMatchObject({ kind: 'connection', connection: { forms: [{ challengeImage, challengeExpiresAt }] } })
+    form.challengeExpiresAt = challengeExpiresAt
+    expect(JSON.stringify(await today())).not.toContain(challengeImage)
+    form.challengeImage = challengeImage
+    expect((await today()).sources[0]!.state).toBe('error')
+    expect(f.connect).toHaveBeenCalledOnce()
+  }
+  finally {
+    await app.close()
+  }
 })
 
 it('binds explicit OAuth approval to the current form and a single browser return', async () => {

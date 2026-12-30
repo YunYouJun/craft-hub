@@ -19,6 +19,8 @@ public struct TodayFocusSnapshot: Codable, Sendable {
       public let action: String
       public let status: String
       public let revision: String
+      public let method: String?
+      public let reauthorize: Bool?
     }
     public let oauth: OAuth?
     public let browser: TodayWorkBrowser?

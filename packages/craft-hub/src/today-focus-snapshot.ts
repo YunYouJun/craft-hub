@@ -8,7 +8,7 @@ import type { TodayWorkBrowser } from './today-work-browser'
 import type { FocusCandidate } from './work-assistant'
 import type { WorkItemActionTarget } from './work-item-action-target'
 import { createHash } from 'node:crypto'
-import { homeWorkSources } from './home-work-sources'
+import { homeConnectionAction, homeWorkSources } from './home-work-sources'
 import { connectionReviewRevision } from './integration-connection-review'
 import { resolveIntegrationDomain } from './personal-workbench'
 import { focusCandidates, rankTodayFocus } from './today-focus'
@@ -42,7 +42,8 @@ export interface TodayFocusSource {
   count: number
   icon?: string
   accountLabel?: string
-  oauth?: { action: string, status: string, revision: string }
+  /** Legacy snapshots omit the method for browser OAuth. Never include a scan or login URL here. */
+  oauth?: { action: string, status: string, revision: string, method?: 'qr-code', reauthorize?: boolean }
   browser?: TodayWorkBrowser
 }
 
@@ -75,19 +76,17 @@ type FocusRuntime = Pick<CraftHubRuntime, 'integrationContributions' | 'invokeIn
 }
 
 // Only a single fieldless form can be reviewed directly on Home. Other flows need the connection settings.
-function homeOAuth(contribution: ResolvedIntegrationContribution, actionId: string, connection: IntegrationConnectionStatus): TodayFocusSource['oauth'] {
-  const forms = connection.forms?.filter(form => form.id === 'oauth')
-  const form = forms?.[0]
-  if (!form || forms?.length !== 1 || form.fields.length || form.browserAuthorization || form.challengeImage)
+function homeConnectionShortcut(contribution: ResolvedIntegrationContribution, actionId: string, connection: IntegrationConnectionStatus): TodayFocusSource['oauth'] {
+  const shortcut = homeConnectionAction(contribution, actionId, connection)
+  if (!shortcut)
     return
-  const updates = contribution.actions.filter(action => action.operation === 'connection.update')
-  const update = updates[0]
-  const check = contribution.actions.find(action => action.operation === 'connection.status')
-  if (updates.length !== 1 || update?.effect !== 'local-write' || update.effectiveConfirmation === 'never'
-    || check?.id !== actionId || check.effect !== 'remote-read' || check.effectiveConfirmation !== 'never') {
-    return
+  return {
+    action: shortcut.action,
+    status: shortcut.status,
+    revision: connectionReviewRevision(connection),
+    ...(shortcut.method === 'qr-code' && { method: shortcut.method }),
+    ...(connection.session?.renewal === 'failed' && { reauthorize: true }),
   }
-  return { action: update.id, status: check.id, revision: connectionReviewRevision(connection) }
 }
 
 function sourcePath(source: HomeWorkSource): string {
@@ -175,7 +174,7 @@ export async function todayFocusSnapshot(
         precheckedConnection = connection
         if ('connected' in connection && connection.connected === false) {
           if (contribution && !cacheOnly)
-            status.oauth = homeOAuth(contribution, source.connection.actionId, connection)
+            status.oauth = homeConnectionShortcut(contribution, source.connection.actionId, connection)
           return { status: { ...status, state: 'disconnected' }, entries: [] }
         }
         if ('connected' in connection && connection.accountLabel)

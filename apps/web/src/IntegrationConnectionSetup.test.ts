@@ -101,6 +101,39 @@ describe('connection setup forms', () => {
     wrapper.unmount()
   })
 
+  it('shares the scan control with Home, never starts it on mount and clears the image on stop or expiry', async () => {
+    vi.useFakeTimers()
+    const form = { id: 'qr-code', title: 'Scan', submitLabel: 'Scan', fields: [] }
+    const challengeImage = 'data:image/png;base64,YWJj'
+    const challengeExpiresAt = new Date(Date.now() + 6000).toISOString()
+    const status = { connected: false, reviewRevision: 'review', forms: [form] }
+    const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockResolvedValue({ connected: false, forms: [{ ...form, challengeImage, challengeExpiresAt }] })
+    const wrapper = mount(IntegrationConnectionSetup, { props: { ...props, status } })
+    try {
+      expect(invoke).not.toHaveBeenCalled()
+      expect(wrapper.find('form').exists()).toBe(false)
+      await wrapper.get('button').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('img').attributes('src')).toBe(challengeImage)
+      await wrapper.get('button').trigger('click')
+      expect(wrapper.find('img').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(wrapper.emitted('updated')).toBeUndefined()
+      await wrapper.get('button').trigger('click')
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(wrapper.find('img').exists()).toBe(false)
+      expect(wrapper.get('button').text()).toBe('Reauthorize')
+      const count = wrapper.emitted('updated')!.length
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(wrapper.emitted('updated')).toHaveLength(count)
+    }
+    finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('shows a device code, opens its URL and stops refreshing at expiry', async () => {
     vi.useFakeTimers()
     const openExternalUrl = vi.fn().mockResolvedValue(undefined)
