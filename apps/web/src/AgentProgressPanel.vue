@@ -39,14 +39,6 @@ const activeOnly = ref(false)
 const query = ref('')
 let requestId = 0
 
-const extraApps: ReadonlyArray<{ id: AgentLaunchTarget, label: string }> = [
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'vscode', label: 'VS Code' },
-  { id: 'ghostty', label: 'Ghostty' },
-  { id: 'raycast', label: 'Raycast' },
-  { id: 't3code', label: 'T3 Code' },
-]
-
 const targetLabelMap: Record<AgentLaunchTarget, string> = {
   paseo: 'Paseo',
   orca: 'Orca',
@@ -110,7 +102,13 @@ function formatUpdatedAt(value?: string): string {
   return copy(`${deltaDays} 天前`, `${deltaDays}d ago`)
 }
 
-const harnesses = computed(() => snapshot.value?.harnesses ?? [])
+const extraApps = computed(() => snapshot.value?.installedExtraApps ?? [])
+const harnesses = computed(() => (snapshot.value?.harnesses ?? []).filter(harness => harness.canLaunchApp))
+
+watch(harnesses, (available) => {
+  if (selectedHarness.value !== 'all' && !available.some(harness => harness.id === selectedHarness.value))
+    selectedHarness.value = 'all'
+})
 
 const domainFilteredSessions = computed(() => (snapshot.value?.sessions ?? []).filter(
   session => matchesWorkbenchDomainView(session.domain, props.domainView),
@@ -251,25 +249,27 @@ defineExpose({ refresh: load })
       </button>
     </div>
 
-    <div v-if="!compact" class="extra-launch-strip" role="group" :aria-label="copy('其他工具与编辑器', 'Other editors and apps')">
+    <div v-if="!compact && extraApps.length" class="extra-launch-strip" role="group" :aria-label="copy('其他工具与编辑器', 'Other editors and apps')">
       <span class="extra-launch-label">{{ copy('拉起其他应用', 'Launch app') }}</span>
       <button
         v-for="app in extraApps"
-        :key="app.id"
+        :key="app"
         type="button"
         class="app-launch-button"
-        :data-testid="`launch-app-${app.id}`"
+        :data-testid="`launch-app-${app}`"
         :disabled="launchingKey !== ''"
-        @click="openTarget(app.id, selectedProjectId && ['cursor', 'vscode', 'ghostty'].includes(app.id) ? { projectId: selectedProjectId } : {})"
+        @click="openTarget(app, selectedProjectId && ['cursor', 'vscode', 'ghostty'].includes(app) ? { projectId: selectedProjectId } : {})"
       >
-        {{ app.label }}<Icon name="externalLink" />
+        <Icon :name="app" />{{ targetLabelMap[app] }}
       </button>
     </div>
 
     <div v-if="!compact" class="progress-filters">
-      <div class="harness-filter-tabs" role="tablist" :aria-label="copy('按工具筛选', 'Filter by harness')">
+      <div v-if="harnesses.length" class="harness-filter-tabs" role="tablist" :aria-label="copy('按工具筛选', 'Filter by harness')">
         <button type="button" role="tab" :aria-selected="selectedHarness === 'all'" :class="{ active: selectedHarness === 'all' }" @click="selectedHarness = 'all'">{{ copy('全部', 'All') }}</button>
-        <button v-for="harness in harnesses" :key="harness.id" type="button" role="tab" :aria-selected="selectedHarness === harness.id" :class="{ active: selectedHarness === harness.id }" @click="selectedHarness = harness.id">{{ harness.name }}</button>
+        <button v-for="harness in harnesses" :key="harness.id" type="button" role="tab" :aria-selected="selectedHarness === harness.id" :class="{ active: selectedHarness === harness.id }" @click="selectedHarness = harness.id">
+          <Icon :name="harness.id" />{{ harness.name }}
+        </button>
       </div>
       <label class="progress-active-toggle">
         <input v-model="activeOnly" type="checkbox">
@@ -306,14 +306,14 @@ defineExpose({ refresh: load })
             <time v-if="session.updatedAt" :datetime="session.updatedAt" class="session-time">{{ formatUpdatedAt(session.updatedAt) }}</time>
           </div>
         </div>
-        <UiButton variant="secondary" size="compact" :data-testid="`open-session-${session.harness}`" :disabled="launchingKey !== ''" @click="openSession(session)">
+        <UiButton v-if="session.canOpenSession || harnesses.some(harness => harness.id === session.harness)" variant="secondary" size="compact" :data-testid="`open-session-${session.harness}`" :disabled="launchingKey !== ''" @click="openSession(session)">
           {{ session.canOpenSession ? copy('打开会话', 'Open session') : copy('打开应用', 'Open app') }}
         </UiButton>
       </article>
     </div>
     <p v-else-if="!loading && !loadError" class="progress-muted">
       {{ domainView === 'all'
-        ? copy('当前没有可展示的会话。可点击上方应用直接启动。', 'No local sessions found. Launch an app above to get started.')
+        ? copy('当前没有可展示的会话。', 'No local sessions found.')
         : copy('当前视图下暂无已归类会话。切换到「全部」或在首页归类项目。', 'No sessions in this domain view yet. Switch to All or classify projects on Home.') }}
     </p>
 
@@ -364,10 +364,9 @@ defineExpose({ refresh: load })
 .extra-launch-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
 .app-launch-button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .app-launch-button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-hover); color: var(--accent); }
-.app-launch-button .app-icon { width: 12px; height: 12px; color: var(--muted); }
 .progress-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .harness-filter-tabs { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface-subtle); }
-.harness-filter-tabs button { padding: 4px 10px; border: 0; border-radius: calc(var(--control-radius) - 2px); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.harness-filter-tabs button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 0; border-radius: calc(var(--control-radius) - 2px); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .harness-filter-tabs button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--control-shadow); }
 .progress-active-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
 .progress-search { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 160px; }
@@ -384,7 +383,7 @@ defineExpose({ refresh: load })
 .session-state-badge[data-state='error'] { background: var(--danger-soft); color: var(--danger); }
 .session-state-badge[data-state='completed'] { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
 .session-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted); min-width: 0; }
-.harness-chip .app-icon, .session-harness-chip .app-icon { width: 15px; height: 15px; }
+.harness-chip .app-icon, .app-launch-button .app-icon, .harness-filter-tabs .app-icon, .session-harness-chip .app-icon { width: 15px; height: 15px; }
 .session-harness-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--text-secondary); font-size: 11px; }
 .session-domain-chip { padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--surface-subtle); color: var(--text-secondary); }
 .session-domain-chip[data-domain='work'] { color: var(--accent); background: var(--accent-soft); }

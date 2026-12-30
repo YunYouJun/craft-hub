@@ -80,6 +80,7 @@ describe('agent progress service', () => {
       throw new Error(`Unexpected command: ${command} ${args.join(' ')}`)
     })
 
+    let desktopApps = true
     const service = new AgentProgressService({
       dataDir,
       getProjects: async () => projects,
@@ -97,7 +98,7 @@ describe('agent progress service', () => {
       platform: 'darwin',
       homeDir: '/Users/alice',
       codexHome: '/Users/alice/.codex',
-      exists: path => path.endsWith('.app') || path.endsWith('/bin/paseo') || path.endsWith('/bin/orca') || path.endsWith('/agy'),
+      exists: path => (desktopApps && path.endsWith('.app')) || path.endsWith('/bin/paseo') || path.endsWith('/bin/orca') || path.endsWith('/agy'),
       execCommand,
       readDir: async path => path === join('/Users/alice/.codex', 'sessions')
         ? [{ name: 'rollout-2026-12-21.jsonl', isDirectory: () => false, isFile: () => true }]
@@ -147,6 +148,12 @@ describe('agent progress service', () => {
     const agySessions = snapshot.sessions.filter(s => s.harness === 'antigravity')
     expect(agySessions).toHaveLength(1)
     expect(agySessions[0]).toMatchObject({ title: 'Plan domain views', state: 'running', canOpenSession: false })
+
+    desktopApps = false
+    const cliOnly = await service.snapshot()
+    expect(cliOnly.installedExtraApps).toEqual([])
+    expect(cliOnly.sessions.find(s => s.harness === 'paseo')?.canOpenSession).toBe(true)
+    expect(cliOnly.sessions.find(s => s.harness === 'codex')?.canOpenSession).toBe(false)
   })
 
   it('retains explicit session links through restart and receipt eviction without guessing from a shared branch', async () => {
@@ -202,6 +209,7 @@ describe('agent progress service', () => {
       return { stdout: '', stderr: '' }
     })
 
+    const installed = new Set(['/Applications/Orca.app', '/Applications/ChatGPT.app', '/Applications/T3 Code.app', '/Applications/Visual Studio Code.app', '/Users/alice/Applications/Ghostty.app'])
     const local = new AgentProgressService({
       dataDir,
       getProjects: async () => projects,
@@ -215,12 +223,16 @@ describe('agent progress service', () => {
       hostEnvironment: () => localHost,
       platform: 'darwin',
       homeDir: '/Users/alice',
-      exists: path => path === '/Applications/Orca.app',
+      exists: path => installed.has(path),
       execCommand,
       readDir: async () => [],
     })
 
     const snapshot = await local.snapshot()
+    expect(snapshot.installedExtraApps).toEqual(['vscode', 'ghostty'])
+    expect(snapshot.harnesses.find(h => h.id === 'codex')?.canLaunchApp).toBe(false)
+    installed.add('/Users/alice/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework')
+    expect((await local.snapshot()).harnesses.find(h => h.id === 'codex')?.canLaunchApp).toBe(true)
     expect(snapshot.harnesses.find(h => h.id === 'orca')).toMatchObject({ state: 'available', reachable: true, waitingCount: 1 })
     expect(snapshot.sessions.find(s => s.harness === 'orca')).toMatchObject({ state: 'waiting', title: 'Fix tests', projectId: 'work-api' })
 

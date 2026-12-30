@@ -127,11 +127,14 @@ export const workSessionChangeSchema = z.object({
 }).strict()
 export type WorkSessionChange = z.infer<typeof workSessionChangeSchema>
 
+const extraAppSchema = z.enum(['cursor', 'vscode', 'ghostty', 'raycast'])
+
 /** Combined snapshot of harness availability, live sessions, and recent handoff receipts. */
 export const agentProgressSnapshotSchema = z.object({
   version: z.literal(1),
   checkedAt: z.string().min(1).max(64),
   harnesses: z.array(agentHarnessStatusSchema),
+  installedExtraApps: z.array(extraAppSchema).optional(),
   sessions: z.array(agentProgressSessionSchema),
   links: z.array(linkSchema).optional(),
   receipts: z.array(handoffReceiptSchema),
@@ -227,13 +230,6 @@ const macAppNames: Readonly<Record<AgentLaunchTarget, string>> = Object.freeze({
   ghostty: 'Ghostty',
   raycast: 'Raycast',
   t3code: 'T3 Code',
-})
-
-const macAppBundles: Readonly<Record<AgentHarnessId, string[]>> = Object.freeze({
-  paseo: ['/Applications/Paseo.app'],
-  orca: ['/Applications/Orca.app'],
-  codex: ['/Applications/Codex.app', '/Applications/ChatGPT.app'],
-  antigravity: ['/Applications/Antigravity.app'],
 })
 
 const stateRank: Readonly<Record<AgentProgressState, number>> = Object.freeze({
@@ -487,8 +483,14 @@ export class AgentProgressService {
     return this.platform === 'win32' ? 'codex.exe' : 'codex'
   }
 
-  private isAppInstalled(harness: AgentHarnessId): boolean {
-    return this.platform === 'darwin' && macAppBundles[harness].some(bundle => this.exists(bundle))
+  private isAppInstalled(target: AgentLaunchTarget): boolean {
+    if (this.platform !== 'darwin')
+      return false
+    const bundle = `${macAppNames[target]}.app`
+    return ['/Applications', join(this.homeDir, 'Applications')].some(directory =>
+      this.exists(join(directory, bundle))
+      || (target === 'codex' && this.exists(join(directory, 'ChatGPT.app/Contents/Frameworks/Codex Framework.framework'))),
+    )
   }
 
   /** Collect read-only progress across Paseo, Orca, Codex, and Antigravity alongside recent receipts. */
@@ -564,7 +566,8 @@ export class AgentProgressService {
       return (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '')
     })
 
-    return agentProgressSnapshotSchema.parse({ version: 1, checkedAt, harnesses, sessions, receipts, links })
+    const installedExtraApps = extraAppSchema.options.filter(id => this.isAppInstalled(id))
+    return agentProgressSnapshotSchema.parse({ version: 1, checkedAt, harnesses, installedExtraApps, sessions, receipts, links })
   }
 
   /** Record a dispatch or launch receipt in the local OS data directory without storing prompts. */
@@ -863,7 +866,7 @@ export class AgentProgressService {
     const selected = candidates.sort((left, right) => right.mtimeMs - left.mtimeMs).slice(0, maxCodexRollouts)
     const sessions: AgentProgressSession[] = []
     for (const item of selected) {
-      const parsed = await this.inspectCodexRollout(item.path, item.mtimeMs, projects, workDomains)
+      const parsed = await this.inspectCodexRollout(item.path, item.mtimeMs, appInstalled, projects, workDomains)
       if (parsed)
         sessions.push(parsed)
     }
@@ -932,6 +935,7 @@ export class AgentProgressService {
   private async inspectCodexRollout(
     path: string,
     mtimeMs: number,
+    appInstalled: boolean,
     projects: ProjectRecord[],
     workDomains?: WorkbenchDomainsConfig,
   ): Promise<AgentProgressSession | undefined> {
@@ -981,7 +985,7 @@ export class AgentProgressService {
         ...(matched.project ? { projectId: matched.project.id, ...(matched.project.name ? { projectName: matched.project.name } : {}) } : {}),
         domain: matched.domain,
         updatedAt: new Date(mtimeMs).toISOString(),
-        canOpenSession: this.platform === 'darwin' && uuidPattern.test(id),
+        canOpenSession: appInstalled && uuidPattern.test(id),
       }
     }
     catch {

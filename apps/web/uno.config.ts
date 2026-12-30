@@ -96,6 +96,7 @@ export default defineConfig({
     'i-ri-terminal-box-line',
     'i-ri-terminal-window-line',
     'i-ri-user-line',
+    'i-simple-icons-ghostty',
     'i-simple-icons-itchdotio',
     'i-simple-icons-openai',
     'i-simple-icons-perplexity',

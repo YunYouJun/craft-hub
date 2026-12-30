@@ -2,7 +2,7 @@ import type { VNode } from 'vue'
 import { h } from 'vue'
 import { technologyIconClasses } from './technology-icon-classes'
 
-export type IconName = keyof typeof technologyIconClasses | 'paseo' | 'antigravity' | 'orca' | 'eye' | 'eyeOff' | 'trash' | 'macos' | 'windows' | 'linux' | 'bug' | 'story' | 'task' | 'pending' | 'progress' | 'review' | 'sun' | 'arrowDown' | 'arrowRight' | 'briefcase' | 'calendar' | 'chart' | 'chatgpt' | 'check' | 'claude' | 'close' | 'cloud' | 'code' | 'codex' | 'collection' | 'compass' | 'copy' | 'cursor' | 'database' | 'design' | 'docs' | 'download' | 'drag' | 'edit' | 'error' | 'experiment' | 'externalLink' | 'folder' | 'folderOpen' | 'gemini' | 'gitMerge' | 'gitRepository' | 'help' | 'hub' | 'itchio' | 'keyboard' | 'link' | 'list' | 'loading' | 'mobile' | 'more' | 'package' | 'palette' | 'perplexity' | 'personal' | 'plugins' | 'plus' | 'raycast' | 'rocket' | 'search' | 'security' | 'settings' | 'source' | 'star' | 'starFilled' | 'steam' | 'stop' | 'team' | 'terminal' | 'terminalApp' | 'skill' | 'play' | 'transfer' | 'trusted' | 'untrusted' | 'refresh' | 'vscode' | 'web' | 'workspace'
+export type IconName = keyof typeof technologyIconClasses | 'ghostty' | 'paseo' | 'antigravity' | 'orca' | 'eye' | 'eyeOff' | 'trash' | 'macos' | 'windows' | 'linux' | 'bug' | 'story' | 'task' | 'pending' | 'progress' | 'review' | 'sun' | 'arrowDown' | 'arrowRight' | 'briefcase' | 'calendar' | 'chart' | 'chatgpt' | 'check' | 'claude' | 'close' | 'cloud' | 'code' | 'codex' | 'collection' | 'compass' | 'copy' | 'cursor' | 'database' | 'design' | 'docs' | 'download' | 'drag' | 'edit' | 'error' | 'experiment' | 'externalLink' | 'folder' | 'folderOpen' | 'gemini' | 'gitMerge' | 'gitRepository' | 'help' | 'hub' | 'itchio' | 'keyboard' | 'link' | 'list' | 'loading' | 'mobile' | 'more' | 'package' | 'palette' | 'perplexity' | 'personal' | 'plugins' | 'plus' | 'raycast' | 'rocket' | 'search' | 'security' | 'settings' | 'source' | 'star' | 'starFilled' | 'steam' | 'stop' | 'team' | 'terminal' | 'terminalApp' | 'skill' | 'play' | 'transfer' | 'trusted' | 'untrusted' | 'refresh' | 'vscode' | 'web' | 'workspace'
 
 export const visualIconNames = ['workspace', 'folder', 'hub', 'briefcase', 'code', 'docs', 'design', 'database', 'package', 'rocket', 'team', 'experiment', 'security', 'cloud', 'mobile', 'web', 'terminal', 'skill', 'settings', 'calendar', 'chart', 'list'] as const satisfies readonly IconName[]
 
@@ -50,6 +50,7 @@ export const iconClasses: Record<Exclude<IconName, 'paseo' | 'antigravity' | 'or
   gitMerge: 'i-ri-git-merge-line',
   gitRepository: 'i-ri-git-repository-line',
   help: 'i-ri-question-line',
+  ghostty: 'i-simple-icons-ghostty',
   hub: 'i-ri-node-tree',
   itchio: 'i-simple-icons-itchdotio',
   keyboard: 'i-lucide-keyboard',
