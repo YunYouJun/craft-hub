@@ -1,4 +1,6 @@
-# Desktop alpha release
+# Historical Electron release
+
+> For current packaging and updates see [native macOS distribution](./native-macos-release.md). The commands below belong to the retired Electron pipeline.
 
 Craft Hub distributes separate macOS builds for Apple silicon and Intel. The arm64 build is supported during alpha; the x64 build is experimental. A DMG is the initial installer and the matching ZIP is retained as the Squirrel.Mac update payload.
 

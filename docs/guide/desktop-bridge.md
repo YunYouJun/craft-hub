@@ -1,6 +1,6 @@
-# Desktop bridge v1
+# Desktop bridge v1 历史清单
 
-状态：已定义；最近复核：2026-10-23。类型声明在 `apps/web/src/env.d.ts` 的 `DesktopBridgeV1`，实现分别为 Electron preload 和 Swift `DesktopBridge.script`。本表记录当前可调用接口，后续迁移必须同步更新支持状态。
+> 此表记录 2026-10-23 的双宿主实现。按照 [ADR 0017](../adr/0017-macos-native-primary-host-and-on-demand-runtime.md)，当前接口以 `apps/web/src/env.d.ts` 和原生宿主的 `DesktopBridge.script` 为准。
 
 ## 合同
 

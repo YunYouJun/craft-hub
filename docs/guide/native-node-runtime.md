@@ -12,7 +12,7 @@ After extraction, the checksum-verified executable is placed in its immutable re
 
 ## Storage and recovery
 
-The store is `<native profile>/private-node`, normally `~/Library/Application Support/Craft Hub Prototype/private-node`. It contains immutable `releases`, per-attempt `staging`, a kernel-held `install.lock`, and a 0600 `state.json` selecting current and previous releases. New store directories use 0700 permissions. The install/rollback lease prevents two processes from changing the selection together; process exit releases it without deleting or stealing a stale lock file.
+The store is `<native profile>/private-node`, normally `~/Library/Application Support/Craft Hub Native/private-node`. It contains immutable `releases`, per-attempt `staging`, a kernel-held `install.lock`, and a 0600 `state.json` selecting current and previous releases. New store directories use 0700 permissions. The install/rollback lease prevents two processes from changing the selection together; process exit releases it without deleting or stealing a stale lock file.
 
 - Network, checksum, extraction, probe or sidecar failures preserve the selected release. Retry starts a fresh attempt.
 - Cancellation removes that attempt's staging files and terminates owned validation processes. A process crash can leave an unselected staging/release directory; it is never used automatically. Old releases are retained rather than pruned while another app might still use them.
@@ -28,7 +28,7 @@ pnpm build:macos
 swift test --package-path apps/macos
 CRAFT_HUB_TEST_NODE="$(command -v node)" swift test --package-path apps/macos
 CRAFT_HUB_TEST_PRIVATE_NODE_DOWNLOAD=1 \
-  CRAFT_HUB_TEST_SIDECAR="$PWD/apps/macos/build/Craft Hub Prototype.app/Contents/Resources/app/apps/desktop/dist/sidecar.mjs" \
+  CRAFT_HUB_TEST_SIDECAR="$PWD/apps/macos/build/Craft Hub.app/Contents/Resources/app/apps/runtime/dist/sidecar.mjs" \
   swift test --package-path apps/macos --filter officialPrivateNodeDownload
 ```
 

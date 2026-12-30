@@ -2,6 +2,10 @@
 
 Status (2026-10-23): the candidate now wires secure storage and the shared controller through `RuntimeSidecar`, the sidecar entry point, native settings, callback routing and command approval UI. Cloud remains disabled without configured service origins. No real account has been authorized, no Electron identity has been transferred, and profiles containing encrypted device identities still require the separate migration gate below. Real browser authorization, Keychain prompts and native UI acceptance remain pending.
 
+## Account restoration
+
+At startup, the native account plugin reads the saved session through the SDK with Keychain interaction temporarily disabled. If storage is unavailable the account requires sign-in again. The read leaves the stored session untouched. Explicit sign-in and sign-out operations share the same lock and respect the previous interaction setting.
+
 ## Ownership and storage
 
 `CraftHubMacCore/KeychainDeviceVault.swift` owns a generic-password Keychain item scoped to the canonical native profile, cloud API origin and cloud web origin. The scope is serialized unambiguously and hashed into the service name; the item account is `device-v1`. A different profile or cloud uses a different identity. HTTPS origins are accepted, with HTTP limited to loopback fixtures; credentials, paths, query strings, fragments and invalid ports are rejected.
@@ -16,7 +20,7 @@ This candidate uses the file-based macOS Keychain supported by local/ad hoc buil
 
 ## Private pipe contract
 
-`apps/desktop/src/native-host-channel.ts` implements the existing `DeviceIdentityVault` interface using private streams supplied by its caller. `CraftHubMacCore/NativeHostChannel.swift` implements the corresponding parent service and output decoder. Neither exposes a URL, HTTP endpoint, browser callback or command-execution method.
+`apps/runtime/src/native-host-channel.ts` implements the existing `DeviceIdentityVault` interface using private streams supplied by its caller. `CraftHubMacCore/NativeHostChannel.swift` implements the corresponding parent service and output decoder. Neither exposes a URL, HTTP endpoint, browser callback or command-execution method.
 
 The existing version-1 runtime handshake is retained as the first stdout line. The decoder accepts subsequent JSON lines with `hostBridge: 1`, a UUID request ID, a known method and its exact payload. Replies carry the same ID and either a value or a fixed error code. Implemented methods are `vault.load`, `vault.create`, `vault.register` and `vault.clear`; methods or payload fields outside this contract are rejected.
 
@@ -45,7 +49,7 @@ Remote command approval carries the reviewed invocation, project path, script an
 From the repository root:
 
 ```bash
-pnpm exec vitest run apps/desktop/test/native-host-channel.test.ts
+pnpm exec vitest run apps/runtime/test/native-host-channel.test.ts
 CRAFT_HUB_TEST_NODE="$(command -v node)" swift test --package-path apps/macos --filter 'KeychainDeviceVaultTests|NativeHostChannelTests'
 ```
 
@@ -55,17 +59,19 @@ The same real Node child then loads the built shared controller and runtime, wit
 
 TypeScript tests additionally cover bounded concurrency, timeout retirement, malformed versions/frames, fragmented replies, duplicate acknowledgements, pipe errors, unknown-identity deletion refusal and key substitution. The broader native tests continue to cover plugin/diagnostic discovery, trust and reviewed operations; this foundation adds no automatic project discovery, trust or execution.
 
-After `pnpm build:macos`, enable the packaged-sidecar fixture with an absolute `CRAFT_HUB_TEST_CLOUD_SIDECAR` path pointing to `Craft Hub Prototype.app/Contents/Resources/app/apps/desktop/dist/sidecar.mjs`, together with `CRAFT_HUB_TEST_NODE`, when running Swift tests. `PackagedCloudTests.swift` uses its own Keychain and loopback cloud, pre-registers a fixture device, then exercises the actual packaged controller and production pipe with signed synchronization, revocation, key deletion and normal process exit. It does not open a browser. The separate controller fixture covers adoption signatures; neither substitutes for an authenticated real-account or signed-update acceptance run.
+After `pnpm build:macos`, enable the packaged-sidecar fixture with an absolute `CRAFT_HUB_TEST_CLOUD_SIDECAR` path pointing to `Craft Hub.app/Contents/Resources/app/apps/runtime/dist/sidecar.mjs`, together with `CRAFT_HUB_TEST_NODE`, when running Swift tests. `PackagedCloudTests.swift` uses its own Keychain and loopback cloud, pre-registers a fixture device, then exercises the actual packaged controller and production pipe with signed synchronization, revocation, key deletion and normal process exit. It does not open a browser. The separate controller fixture covers adoption signatures; neither substitutes for an authenticated real-account or signed-update acceptance run.
 
 ```bash
 CRAFT_HUB_TEST_NODE="$(command -v node)" \
-CRAFT_HUB_TEST_CLOUD_SIDECAR="$PWD/apps/macos/build/Craft Hub Prototype.app/Contents/Resources/app/apps/desktop/dist/sidecar.mjs" \
+CRAFT_HUB_TEST_CLOUD_SIDECAR="$PWD/apps/macos/build/Craft Hub.app/Contents/Resources/app/apps/runtime/dist/sidecar.mjs" \
 swift test --package-path apps/macos
 ```
 
 Shared-controller tests cover cancellation during load/create/register/sync, shutdown draining, expired and reused callbacks, revocation failure and error redaction. Real loopback HTTP tests verify that redirect targets receive no adoption body or signed headers, and a stalled response body cancels. Runtime and runner tests execute approved fixture commands and reject late trust/script/input/expiry changes; final-status delivery failure does not repeat an execution.
 
 ## Device identity transfer core
+
+> The following sections document migration from legacy Electron builds. Electron packaging and test commands refer to the former source tree.
 
 The transfer core, runtime profile journal coordinator, native Keychain participant and receiving maintenance entry are implemented. The authenticated source-owned recipient launcher, bounded TypeScript client and private maintenance coordinator are connected to native consent/recovery dialogs. The packaged macOS source now also provides an ordinary App menu and guarded-startup recovery entry described below. Positive signed-pair acceptance remains pending; coordinated-transfer release markers keep production transfer closed. The offline migration command still blocks encrypted identities. Do not use these low-level APIs to bypass preflight or transfer a real account independently of its profile transaction.
 

@@ -1,6 +1,6 @@
 # Native macOS distribution and updates
 
-The SwiftUI host uses [Sparkle 2](https://sparkle-project.org/documentation/), pinned in `apps/macos/Package.swift` and `Package.resolved`. Electron keeps its separate [Squirrel.Mac release pipeline](./desktop-release.md). The native host retains the bundle ID `dev.craft-hub.macos-prototype`, the name `Craft Hub Prototype.app`, and its existing data directory. Do not change these between updates without a migration plan.
+The SwiftUI host uses [Sparkle 2](https://sparkle-project.org/documentation/), pinned in `apps/macos/Package.swift` and `Package.resolved`. The app is `Craft Hub.app` with bundle ID `com.yunyoujun.craft-hub`. Preserve app identity and user data across updates.
 
 ## Client behavior
 
@@ -38,7 +38,7 @@ Resolve the pinned tools with `swift package --package-path apps/macos resolve`.
 
 ## Packaging and publication
 
-After the release has been authorized, use an increasing workspace version such as `0.0.1-alpha.6` and its matching **`native-v0.0.1-alpha.6`** tag. The native tag runs `.github/workflows/release-native.yml`; it does not run npm publication or the Electron release workflow.
+After the release has been authorized, use an increasing workspace version such as `0.0.1-alpha.6` and its matching **`native-v0.0.1-alpha.6`** tag. The native tag runs `.github/workflows/release-native.yml`; it does not run npm publication.
 
 The workflow runs repository checks and Swift tests, imports temporary credentials, then runs `pnpm package:macos`. Packaging:
 
@@ -48,19 +48,19 @@ The workflow runs repository checks and Swift tests, imports temporary credentia
 4. Uses Sparkle's official `generate_appcast` to sign the ZIP and XML, then verifies the signed feed and checks the archive signature against the public key embedded in the app. Delta generation is initially disabled.
 5. Publishes the verified ZIP and `appcast-arm64.xml` together in a native GitHub prerelease, then deploys the site.
 
-The site deploy always restores the latest published native Alpha appcast byte for byte, including during ordinary documentation and Electron deployments. Its URL is `https://craft-hub.pages.dev/updates/native/alpha/darwin/arm64/appcast.xml`. ZIP URLs refer to immutable versioned release assets. Do not overwrite an already published ZIP or edit the signed XML; publish a new version instead.
+The site deploy always restores the latest published native Alpha appcast byte for byte, including during documentation deployments. Its URL is `https://craft-hub.pages.dev/updates/native/alpha/darwin/arm64/appcast.xml`. ZIP URLs refer to immutable versioned release assets. Do not overwrite an already published ZIP or edit the signed XML; publish a new version instead.
 
 For a downstream distribution, set `CRAFT_HUB_NATIVE_UPDATE_BASE_URL` at build time to its own HTTPS base and publish `{base}/darwin/{arm64,x64}/appcast.xml` there. It must also own a distinct application identity, data directory and signing keys; the community workflow publishes only the community Alpha feed.
 
 For local release packaging, provide `MACOS_KEYCHAIN_PATH`, `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, `SPARKLE_PUBLIC_ED_KEY`, `SPARKLE_PRIVATE_KEY_FILE`, `GITHUB_REPOSITORY`, and `RELEASE_TAG` through the environment, plus `CRAFT_HUB_NATIVE_RELEASE=true`. `pnpm package:macos` only produces verified artifacts under `release/native/<architecture>`; it never uploads them. A release keychain must contain exactly one Developer ID Application signing identity.
 
-`CFBundleVersion` uses the existing numeric mapping shared with desktop packaging: `0.0.1-alpha.5` becomes `0.0.1005`. Sparkle compares this monotonically increasing number; the original SemVer is retained as `CraftHubReleaseVersion` and in the archive filename. Stable native publication needs a separate channel policy before enabling it.
+`CFBundleVersion` uses the numeric version mapping. For example, `0.0.1-alpha.5` becomes `0.0.1005`. Sparkle compares this monotonically increasing number; the original SemVer is retained as `CraftHubReleaseVersion` and in the archive filename. Stable native publication needs a separate channel policy before enabling it.
 
-Public-link eligibility is separately gated by `CRAFT_HUB_NATIVE_PUBLIC_LINKS=true`, and remains disabled in the release workflow. See [default-handler handover and rollback](native-link-handover.md) before enabling it for a release.
+See [public-link build defaults, handover and rollback](native-link-handover.md).
 
 ## First N → N+1 acceptance gate
 
-After `pnpm build:macos`, run `pnpm test:macos-updates` to load the embedded framework and exercise the official ZIP/appcast signing tools with an isolated application copy and temporary keys. It verifies both signatures and rejects modified archives/feeds. Native CI runs this check without publishing credentials.
+After `pnpm build:macos`, run `pnpm test:macos-updates` to load the embedded framework and exercise the official ZIP/appcast signing tools with an isolated application copy and temporary keys. It verifies both signatures and rejects modified archives/feeds. This local verification uses no publishing credentials.
 
 Build and publish two signed, notarized native alphas with the same identity and keys. Install N into a writable Applications location, then verify:
 

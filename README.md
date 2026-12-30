@@ -31,7 +31,7 @@ Use Orca or your preferred coding workbench for daily coding, agent sessions, wo
 - Trust a project explicitly before running anything
 - Capture stdout, stderr, exit status, and run records
 - Review host, configuration, Marketplace, plugin, and integration problems in one diagnostics workbench
-- Use the same runtime from the CLI, web workbench, and Electron shell
+- Use the same runtime from the CLI, web workbench, and native macOS host
 - Connect your own agent with scoped, revocable read access from **Settings → Agent connection**; see the [connection guide](docs/guide/agent-connection.md)
 - Review work items and provider-defined status transitions through installed Host extensions
 - Review configuration changes and integration diagnostics in focused browser views
@@ -56,20 +56,14 @@ The [machine workbench decision](docs/adr/0011-focus-on-machine-setup-and-enviro
 
 ## Develop
 
-Requires Node.js 22.18+ and pnpm 12. Use the exact pnpm version pinned in `package.json`; CI reads the same `packageManager` field.
+Use a Node.js version matching `engines.node` and the pnpm version pinned in [package.json](package.json).
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-For the browser workbench without Electron:
-
-```bash
-pnpm dev:web
-```
-
-`pnpm dev` starts the runtime watcher, Vite renderer, local API, and Electron shell. `pnpm dev:web` starts the local API and Vite renderer. Both commands prefer `http://127.0.0.1:5173` and report the actual URL when that port is occupied.
+`pnpm dev` and `pnpm dev:web` both start the local API and Vite browser workbench. Use the URL printed in the terminal.
 
 ### Development inspector
 
@@ -79,14 +73,7 @@ The `craft-hub` Devframe provides a read-only view of registered projects and th
 
 The inspector registers through the public `createPluginFromDevframe()` adapter and reuses the workbench logo. Each child dock attaches the official `attachDevToolsFrameNav()` adapter through a dock client script, so navigation also works when a saved child tab mounts before the hidden anchor. Its development-only HTML entry at `/__craft-hub/` loads Vue source through Vite, so it needs no separate client build. The panel does not execute commands, modify trust, expose agent tools, or ship in production builds.
 
-Quality checks:
-
-```bash
-pnpm lint
-pnpm typecheck
-pnpm test --run
-pnpm build
-```
+See [quality checks](CONTRIBUTING.md#quality-checks) for workspace and native verification.
 
 Markdown preview security also runs in real Chromium, Firefox, and WebKit browsers:
 
@@ -97,37 +84,11 @@ pnpm test:browser
 
 CI installs browser system dependencies with `playwright install --with-deps` and runs this suite without retries. It covers executable HTML, event handlers, encoded URL schemes, parser mutations, and safe document rendering/navigation. The production sanitizer stays enabled throughout; an unsanitized control confirms that inline handlers can execute in the test browser.
 
-### macOS releases
+### macOS
 
-Release tags (`v*`) build separate Apple Silicon (`arm64`) and Intel (`x64`) apps, sign and notarize them, then attach both ZIP files to the GitHub Release.
+Run `pnpm build:macos` to build `apps/macos/build/Craft Hub.app`. To replace and launch the installed app, use `pnpm reinstall:macos`. See the [native host guide](apps/macos/README.md) for isolation and rollback, or [distribution and updates](docs/guide/native-macos-release.md) for signed releases.
 
-[Download Craft Hub for macOS](https://craft-hub.yunyoujun.cn/download) from the documentation site. Apple silicon is the recommended alpha build; Intel support is experimental.
-
-Configure the required Developer ID certificate and App Store Connect API key once with:
-
-```bash
-./scripts/setup-macos-signing.sh
-```
-
-To make unsigned packages locally for testing:
-
-```bash
-pnpm run build:mac
-```
-
-For local native development, rebuild the current Mac architecture, install it at `~/Applications/Craft Hub Prototype.app`, and start the verified installation:
-
-```bash
-pnpm reinstall:macos
-```
-
-This explicit native-candidate workflow retains the previous app, uses normal quit guards and checks the running executable and sidecar. Set `CRAFT_HUB_NATIVE_INSTALL_DIR` to choose another installation directory. Local builds do not update automatically.
-
-The Codex Run button, `pnpm reinstall:mac` and `pnpm reinstall:electron:mac` rebuild and reinstall the primary Electron interface in `/Applications`; override the installation directory with `CRAFT_HUB_DESKTOP_INSTALL_DIR`.
-
-The lower-level `package:mac` script packages existing build output and is used by the release workflow.
-
-A preserved SwiftUI macOS candidate remains in `apps/macos` with isolated data. [ADR 0014](./docs/adr/0014-keep-electron-and-use-an-optional-resident-companion.md) keeps Electron primary and reuses Augma for the optional menu-bar companion, durable capture and cached Today summary. See the [companion guide](./docs/guide/resident-companion.md); `pnpm build:macos` still builds the historical candidate without migrating its data.
+[Download Craft Hub for macOS](https://craft-hub.yunyoujun.cn/download)
 
 ## CLI
 
@@ -198,8 +159,8 @@ without invoking a shell.
 ## Repository layout
 
 - `apps/web` — Vue workbench UI
-- `apps/desktop` — thin Electron host, and the runtime sidecar shared with the native host
-- `apps/macos` — native SwiftUI host prototype for macOS
+- `apps/runtime` — shared Node host, sidecar and OS adapters
+- `apps/macos` — primary SwiftUI/AppKit host
 - `packages/craft-hub` — runtime, local API, and CLI
 - `examples/sample-project` — discovery and execution fixture
 - `docs/design` — accepted visual concepts
@@ -251,7 +212,6 @@ Marketplace plugins are declarative packages listed by a Plugin Catalog. Craft H
 - Decouple work-item and skill handoff from the internal agent task manager. Prepare reviewable context and support copy/export plus independently validated external launch adapters; current tool cards only open websites.
 - Migrate or retire the agent execution and remote-delivery paths once their callers and persisted-task recovery have a replacement. Generic background-task creation has been removed from the workspace dashboard; existing Codex handoff and historical task access remain during migration.
 - Keep improving structured command review, provider-native business actions, configuration review, and diagnostics when real workflows justify the work.
-- Evaluate the optional desktop shell against the personal overview and required integration workflows; preserve browser and CLI access and user data when changing packaging.
 
 Workflow Studio, a general agent workspace, and broad editor integrations are deferred without a delivery commitment. New features should identify a recurring workflow that existing tools and a small adapter cannot already serve. The public runtime remains independent of any editor or agent vendor.
 

@@ -1,16 +1,14 @@
 # Native public-link handover
 
-The ordinary candidate continues to declare only `craft-hub-native:`. Native Settings now shows the current `craft-hub:` application and a read-only explanation while public-link handover is disabled. Neither startup, deep links nor the web bridge can change the default application. The updated macOS Electron host also stops calling its default-protocol setter on startup; its existing packaged protocol declaration remains. Older Electron versions may still reclaim the scheme and must be upgraded before acceptance.
+Builds declare both `craft-hub:` and `craft-hub-native:` by default. Set `CRAFT_HUB_NATIVE_PUBLIC_LINKS=false` at build time for isolated copies that should declare only `craft-hub-native:`.
 
 ## Release eligibility
 
-`CRAFT_HUB_NATIVE_PUBLIC_LINKS=true` is a separate, build-time opt-in. It requires `CRAFT_HUB_NATIVE_RELEASE=true` and its validated signing/update configuration. Local ad hoc builds reject the opt-in. The build then embeds `CraftHubPublicLinksEnabled=true` and declares both schemes in the signed Info.plist. No mutable preference or environment variable at application launch enables the UI.
-
-The release workflow deliberately leaves this flag unset. Declaring the public scheme makes a bundle eligible for macOS handler selection, so enabling it is part of an explicitly authorized rollout, after migration and signed-pair acceptance. An ordinary candidate or signed alpha without the flag remains ineligible. No installed application, public scheme, real profile or account was switched during implementation.
+Settings checks both `CraftHubPublicLinksEnabled` and the public scheme declaration in the built Info.plist. Declaring the scheme makes the app eligible for macOS handler selection. Changing the default handler through Craft Hub requires explicit review.
 
 ## Review and rollback
 
-In an eligible release, **Settings → Public Links → Use This Native App…** reviews the exact current and proposed application paths. Complete data-migration acceptance and pending browser device connections first. This action does not copy data, authorize an account or execute a project command. New native device connections continue using `craft-hub-native://cloud/connect`; old Electron authentication callbacks are not adopted by the native profile.
+In an eligible build, **Settings → Public Links → Use This Native App…** reviews the exact current and proposed application paths. Complete data-migration acceptance and pending browser device connections first. This action does not copy data, authorize an account or execute a project command. New native device connections continue using `craft-hub-native://cloud/connect`; old Electron authentication callbacks are not adopted by the native profile.
 
 The native sheet requires an explicit button click. Escape cancels; Return does not submit the change. After approval, the service acquires an account-wide exclusive lease and rechecks the handler, application metadata and recovery record. Changed or missing applications require a fresh review. With no existing handler, the service refuses to offer a switch without a rollback target.
 

@@ -4,7 +4,7 @@ The trusted Host Plugin `@craft-hub/craft-hub-plugin-workstation` adds **开发�
 
 ## Desktop installation and distribution
 
-New macOS desktop packages carry a pinned, prebuilt Workstation backend and its production dependencies. A fresh Mac uses the existing Electron runtime for that backend, so restoring configuration does not require a terminal Node.js, npm, pnpm or a source build. An explicitly configured CLI or an installed `workstation` remains authoritative. Source development and older desktop packages retain the external CLI setup below.
+New macOS desktop packages carry a pinned, prebuilt Workstation backend and its production dependencies. The backend uses the [Node runtime selected by the native host](./native-node-runtime.md). An explicitly configured CLI or an installed `workstation` remains authoritative. Source development and older desktop packages retain the external CLI setup below.
 
 **Plugins → Host extensions** lists the bundled engine as **Included with the app**, with its version and a link to environment recovery. It updates with Craft Hub. This is distinct from Marketplace Plugins, whose declarative packages do not execute code or install backend dependencies. Configuration subscriptions continue to carry software lists and configuration source references; adding a subscription does not install an executable engine or apply configuration.
 

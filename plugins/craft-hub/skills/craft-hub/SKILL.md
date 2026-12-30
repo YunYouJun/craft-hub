@@ -1,11 +1,9 @@
 ---
 name: craft-hub
-description: Open and manage the local Craft Hub developer workbench. Use when the user asks to navigate Craft Hub, register or list local projects, or organize Personal workspaces and workspace groups.
+description: Navigate Craft Hub, trigger celebrations, register or list local projects, or organize Personal workspace groups.
 ---
 
 # Craft Hub
-
-Choose the interface that matches the task.
 
 ## Navigate
 
@@ -37,4 +35,4 @@ craft-hub workspace-group:assign-project <project-id> <group-id>
 
 Project registration is device-local, idempotent, and untrusted by default. The workspace-group commands above organize standalone projects in Personal without granting trust or running project code. Resolve project and group IDs from list output before assigning them, and verify the returned record or assignment before reporting completion.
 
-Use `craft-hub --help` for less common commands instead of treating this skill as a complete CLI reference. If neither CLI form is available, use the Craft Hub desktop UI for the same local operation.
+See `craft-hub --help` for other commands. If neither CLI form is available, use the Craft Hub desktop UI for the same local operation.

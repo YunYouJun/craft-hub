@@ -1,11 +1,11 @@
 ---
 name: craft-hub-plugin-creator
-description: Create, validate, locally test, or pack declarative Craft Hub Marketplace Plugins. Use for Craft Hub plugin scaffolding and Manifest authoring; Host Plugins and Codex plugins use different contracts.
+description: Scaffold, edit, validate, link or pack declarative Craft Hub Marketplace Plugins.
 ---
 
 # Craft Hub Marketplace Plugin creator
 
-Use Craft Hub's CLI as the implementation and the repository runtime Schema as the contract. Read [`docs/guide/plugin-authoring.md`](../../../docs/guide/plugin-authoring.md) before creating a plugin. Read [`docs/guide/plugin-marketplace.md`](../../../docs/guide/plugin-marketplace.md) when the request uses advanced contribution, permission, dependency, or Catalog fields.
+Host and Codex plugins use separate contracts. Follow the runtime schema. Read [`docs/guide/plugin-authoring.md`](../../../docs/guide/plugin-authoring.md) before creating a plugin. Read [`docs/guide/plugin-marketplace.md`](../../../docs/guide/plugin-marketplace.md) when the request uses advanced contribution, permission, dependency, or Catalog fields.
 
 ## Route the request
 
@@ -14,7 +14,7 @@ Use Craft Hub's CLI as the implementation and the repository runtime Schema as t
 - **Test locally:** validate first and resolve the plugin directory to an absolute path. Show that path and obtain explicit confirmation immediately before `craft-hub plugin:link`. State the matching `plugin:unlink <package>` recovery command. Refresh an existing confirmed link with `plugin:refresh` after edits.
 - **Pack:** require an explicit Publisher, then call `craft-hub plugin:pack <path> --publisher <id>`. Review the emitted tarball path, SHA-512 integrity, and Catalog Entry draft. Leave npm publication, Catalog modification, and Catalog signing to a separately authorized workflow.
 
-Inside this repository, invoke the source CLI with `pnpm --filter craft-hub exec tsx src/cli.ts <command>`. For an installed package, invoke `craft-hub <command>`.
+Inside this repository, invoke the source CLI with `pnpm --filter craft-hub start <command>`. For an installed package, invoke `craft-hub <command>`.
 
 ## Completion
 

@@ -21,7 +21,7 @@
 ## 验证
 
 ```sh
-pnpm exec vitest run apps/desktop/test/codex-activity.test.ts apps/desktop/test/codex-activity-hooks.test.ts apps/desktop/test/native-codex-activity.test.ts apps/desktop/test/desktop-bridge-contract.test.ts
+pnpm exec vitest run apps/runtime/test/codex-activity.test.ts apps/runtime/test/codex-activity-hooks.test.ts apps/runtime/test/native-codex-activity.test.ts
 swift test --package-path apps/macos --filter 'activity|Activity'
 pnpm build:macos
 pnpm test:macos-management

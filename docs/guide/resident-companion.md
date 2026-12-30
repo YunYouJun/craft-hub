@@ -1,8 +1,8 @@
-# Optional resident companion
+# Historical Augma companion
 
-Current user-facing implementation: the local summary/capture integration described below. [ADR 0015](../adr/0015-use-an-on-demand-shared-runtime-for-cloud-capture.md) and [the on-demand runtime design](../plans/on-demand-shared-runtime.md) now have an isolated P0/P1 fixture backend with native XPC activation and idle exit. Production clients, shared login and Xiaomi Cloud creation remain pending.
+> [ADR 0017](../adr/0017-macos-native-primary-host-and-on-demand-runtime.md) retired the separate companion model and Today Summary export. This page records the previous integration.
 
-Electron is the primary Craft Hub desktop interface. Optional Augma integration supplies a native menu-bar entry, quick-capture window, durable local draft and cached Today summary. Reuse Augma's composer and delivery flow; it is a separate application and stays usable while Electron is stopped.
+Electron was the primary Craft Hub desktop interface. Optional Augma integration supplies a native menu-bar entry, quick-capture window, durable local draft and cached Today summary. Reuse Augma's composer and delivery flow; it is a separate application and stays usable while Electron is stopped.
 
 ## Connect
 
