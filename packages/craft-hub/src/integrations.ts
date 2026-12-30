@@ -280,7 +280,8 @@ export interface WorkItemIntegrationAdapter {
   /**
    * Apply a confirmed status change. Workflow providers receive a selected transition; providers
    * without `transitions` accept a one-step `statusCategory` of `done` or `open`, plus an optional
-   * native `status` to restore when reopening.
+   * native `status` to restore when reopening. For a definite permission denial only, throw
+   * an Error with code `WORK_ITEM_WRITE_FORBIDDEN` and a display-safe message (HTTP 403).
    */
   updateStatus?: (context: IntegrationProviderContext, input: Record<string, unknown>) => Promise<IntegrationEntity>
   /** Delete a confirmed work item and return its archived receipt. */

@@ -13,10 +13,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'content-type': 'application/json', ...init?.headers },
   })
-  const body = await response.json() as T & { error?: string }
-  if (!response.ok)
-    throw new ApiRequestError(body.error ?? `Request failed: ${response.status}`, response.status)
-  return body
+  if (!response.ok) {
+    // A proxy may return text or no body. Keep the HTTP status for write reconciliation.
+    const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined
+    throw new ApiRequestError(typeof body?.error === 'string' ? body.error : `Request failed: ${response.status}`, response.status)
+  }
+  return response.json() as Promise<T>
 }
 
 function scopedPath(path: string, ownerScopeId: string): string {

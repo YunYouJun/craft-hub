@@ -33,6 +33,14 @@ interface SourceFlight { phase: 'connection' | 'list', promise: Promise<void> }
 
 const freshnessMs = 60_000
 
+/** Only transport failures, broken responses and server timeouts merit a single verification read. */
+function mayHaveCompleted(error: unknown): boolean {
+  if (error instanceof ApiRequestError)
+    return error.status === 408 || error.status >= 500
+  return error instanceof TypeError || error instanceof SyntaxError
+    || (error instanceof Error && ['NetworkError', 'TimeoutError'].includes(error.name))
+}
+
 /** Connection inputs identify account scopes independently of each list's query. */
 export function connectionKey(source: HomeWorkSource): string {
   return JSON.stringify([source.integrationId, source.connection?.actionId, Object.entries(source.connection?.input ?? {}).sort(([left], [right]) => left.localeCompare(right))])
@@ -48,6 +56,7 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
   const connections = new Map<string, ConnectionRecord>()
   const flights = new Map<string, SourceFlight>()
   const mutations = new Map<string, number>()
+  const personalCompletions = new Set<string>()
   const pendingExternalChanges = new Set<string>()
   const copy = (zh: string, en: string): string => locale.value === 'zh-CN' ? zh : en
 
@@ -274,11 +283,18 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
    */
   async function setCompletion(source: Pick<HomeWorkSource, 'integrationId'>, item: IntegrationEntity, done: boolean, projectId?: string): Promise<IntegrationEntity> {
     const { integrationId } = source
-    const actionId = workItemCompletionActionId(workbench.integrationContributions.find(contribution => contribution.id === integrationId))
+    const contribution = workbench.integrationContributions.find(candidate => candidate.id === integrationId)
+    const actionId = workItemCompletionActionId(contribution)
     const personal = item.metadata?.personalCompletion === true
-    if (!actionId || (personal && (!done || !isActiveWorkItem(item) || !item.status || item.statusUpdateAvailable !== true || item.sourceRef?.instanceId !== integrationId)))
+    if (!contribution || !actionId || (personal && (!done || !isActiveWorkItem(item) || !item.status || item.statusUpdateAvailable !== true || item.sourceRef?.instanceId !== integrationId)))
       throw new Error(copy('此来源不支持直接完成待办。', 'This source cannot complete tasks directly.'))
     const identity = workItemIdentityKey(item)
+    const readId = personal && contribution.actions.find(action => action.operation === 'work-items.get' && action.effect === 'remote-read' && action.effectiveConfirmation === 'never')?.id
+    if (personal) {
+      if (personalCompletions.has(identity))
+        throw new Error(copy('正在核对这条待办，请勿重复提交。', 'This task is already being completed.'))
+      personalCompletions.add(identity)
+    }
     mutations.set(integrationId, (mutations.get(integrationId) ?? 0) + 1)
     // A read that started before the write could otherwise restore the previous status.
     for (const [key, record] of catalog) {
@@ -286,14 +302,25 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
         cancelSource(key)
     }
     try {
+      const input = workItemActionInput(item)
+      const language = locale.value
       const result = await api.invokeIntegrationAction<IntegrationEntity>(integrationId, actionId, {
-        ...workItemActionInput(item),
+        ...input,
         title: item.title,
-        ...(personal ? { currentStatus: item.status } : {}),
+        ...(personal ? { currentStatus: item.status, locale: language } : {}),
         statusCategory: done ? 'done' : 'open',
         ...(!done && item.status ? { status: item.status } : {}),
-      }, projectId, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } })
-      if (personal && (result?.statusCategory !== 'done' || result.id !== item.id || !result.sourceRef || workItemIdentityKey(result) !== identity))
+      }, projectId, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } }).catch(async (error: unknown) => {
+        // An ambiguous write allows one scoped read, never a retry or a different action.
+        if (!readId || !mayHaveCompleted(error) || !workbench.integrationContributions.includes(contribution))
+          throw error
+        return api.invokeIntegrationAction<IntegrationEntity>(integrationId, readId, {
+          itemId: input.itemId,
+          sourceRef: input.sourceRef,
+          locale: language,
+        }, projectId, false, { reviewedAction: { operation: 'work-items.get', effect: 'remote-read' } }).catch(() => undefined)
+      })
+      if (!result || (personal && (result.statusCategory !== 'done' || result.archived || result.id !== item.id || !result.sourceRef || workItemIdentityKey(result) !== identity)))
         throw new Error(copy('未能确认个人完成结果，请先核对待办状态再决定是否重试。', 'Could not verify personal completion. Check the task before retrying.'))
       for (const [key, record] of catalog) {
         const page = states[key]?.page
@@ -303,6 +330,8 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
       return result
     }
     finally {
+      if (personal)
+        personalCompletions.delete(identity)
       endMutation(integrationId)
     }
   }

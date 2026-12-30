@@ -462,6 +462,18 @@ describe('integration workbench', () => {
     const todo = (title: string, extra: Partial<IntegrationEntity> = {}): IntegrationEntity => ({ ...task(title, title), sourceRef: { providerId: 'tasks', instanceId: 'tasks', accountId: 'me', containerId: 'list-1', kind: 'task', itemId: title }, id: title, status: 'inProgress', statusLabel: 'In progress', statusCategory: 'active', statusUpdateAvailable: true, ...extra })
     const titles = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('[role="listitem"] strong').map(row => row.text())
 
+    it('hides personal completion on a source-only item and keeps the reason visible', async () => {
+      completionSource()
+      const item = todo('Review', { metadata: { personalCompletion: true }, statusUpdateAvailable: false, statusLabel: 'Complete in the source app' })
+      const invoke = vi.spyOn(api, 'invokeIntegrationAction').mockResolvedValue({ currentUser: { id: 'me' }, items: [item] })
+      const wrapper = mount(IntegrationWorkbench, { props: { integrationId: 'tasks', viewId: 'work' }, global: { plugins: [pinia] } })
+      await flushPromises()
+      expect(wrapper.find('[role="checkbox"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain(item.statusLabel)
+      expect(invoke.mock.calls.every(call => !call[4])).toBe(true)
+      wrapper.unmount()
+    })
+
     it('sends personal completion with its current status and hides unsupported undo', async () => {
       completionSource()
       const item = todo('Review', { metadata: { personalCompletion: true }, status: 'proceed' })

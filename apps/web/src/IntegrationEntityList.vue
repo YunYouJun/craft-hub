@@ -3,7 +3,8 @@ import type { IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
 import { isActiveWorkItem, isPersonalWorkItem, workItemIdentityKey, workItemSourceRefSchema } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
-import { workItemCompletionAttributes, workItemCompletionNotice } from './work-item-presentation'
+import { workItemCompletionNotice } from './work-item-presentation'
+import WorkItemCompletionButton from './WorkItemCompletionButton.vue'
 import WorkSession from './WorkSession.vue'
 import { Button as UiButton } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -598,7 +599,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
           v-for="{ item, context, depth, key, childCount, expanded } in hierarchyRows"
           :key="key"
           class="integration-entity"
-          :class="{ 'integration-hierarchy-context': context, 'integration-hierarchy-child': depth > 0, 'is-completing': completing.has(key) }"
+          :class="{ 'integration-hierarchy-context': context, 'integration-hierarchy-child': depth > 0 }"
           :style="{ '--hierarchy-depth': Math.min(depth, 4) }"
           :aria-level="depth + 1"
           role="listitem"
@@ -610,9 +611,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
               </button>
               <span v-else-if="depth > 0" class="integration-hierarchy-branch app-icon i-lucide-corner-down-right" aria-hidden="true" />
             </div>
-            <button v-if="!context && canComplete(item)" type="button" role="checkbox" class="integration-complete" :aria-checked="completing.has(key)" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(key)" @click="complete(item)">
-              <Icon :name="completing.has(key) ? 'check' : 'pending'" />
-            </button>
+            <WorkItemCompletionButton v-if="!context && canComplete(item)" class="integration-complete" :item="item" :busy="completing.has(key)" @click="complete(item)" />
             <span v-else-if="item.icon || configurationActionId" class="integration-entity-icon" aria-hidden="true">
               <VisualIcon v-if="item.icon" :icon="item.icon" fallback="package" />
               <span v-else class="app-icon i-ri-puzzle-line" />
@@ -727,12 +726,8 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
 .integration-hierarchy-toggle:hover { background: var(--surface-hover); color: var(--text); }
 .integration-hierarchy-toggle .app-icon, .integration-hierarchy-branch { width: 14px; height: 14px; }
 .integration-hierarchy-branch { margin-top: 5px; color: var(--muted); }
-.integration-complete { display: grid; flex: 0 0 24px; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; }
-.integration-complete > .app-icon { width: 18px; height: 18px; }
-.integration-complete:hover, .integration-complete[aria-checked='true'] { color: var(--accent); }
-.integration-complete:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.integration-complete:disabled { cursor: progress; }
-.is-completing .integration-entity-title strong { color: var(--text-secondary); text-decoration: line-through; }
+.integration-complete { flex: 0 0 24px; width: 24px; height: 24px; }
+.integration-complete[aria-checked='true'] ~ .integration-entity-content .integration-entity-title strong { color: var(--text-secondary); text-decoration: line-through; }
 .integration-completion { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--integration-row-padding-inline); border-bottom: 1px solid var(--integration-card-border); background: var(--surface-subtle); font-size: var(--font-size-control); }
 .integration-completion > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .integration-completion .app-icon { flex: none; width: 16px; height: 16px; color: var(--success); }

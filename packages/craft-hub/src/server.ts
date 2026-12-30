@@ -1775,6 +1775,8 @@ async function startProtectedServer(options: CraftHubServerOptions, runtime: Cra
         return sendJson(response, 409, { error: error.message, actualRevision: error.actualRevision })
       if (error instanceof GitIntegrationConflictError)
         return sendJson(response, 409, { error: error.message, actualRevision: error.actualRevision })
+      if (error instanceof Error && 'code' in error && error.code === 'WORK_ITEM_WRITE_FORBIDDEN')
+        return sendJson(response, 403, { error: error.message })
       if (error instanceof IntegrationConfirmationRequiredError)
         return sendJson(response, 409, { error: error.message, confirmationRequired: true })
       if (error instanceof IntegrationReviewChangedError)

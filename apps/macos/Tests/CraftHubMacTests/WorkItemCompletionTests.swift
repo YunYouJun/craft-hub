@@ -7,20 +7,26 @@ import Testing
 
 actor CompletionFixture {
   var personal = false
-  func usePersonalProvider() { personal = true }
+  var detailStatus = "inProgress"
+  var readConfirmation = "never"
+  func usePersonalProvider(detailStatus: String = "inProgress", readConfirmation: String = "never") {
+    personal = true
+    self.detailStatus = detailStatus
+    self.readConfirmation = readConfirmation
+  }
   var requests: [URLRequest] = []
   var account = "session"
   var workflow = false
   var writable = true
   var failWrite = false
-  var rejectWrite = false
+  var rejectWrite: Int?
   var wrongReceipt = false
   var status = "inProgress"
   var holdWrite = false
   var waiter: CheckedContinuation<Void, Never>?
   func configure(
     account: String = "session", workflow: Bool = false, writable: Bool = true,
-    failWrite: Bool = false, rejectWrite: Bool = false, wrongReceipt: Bool = false, holdWrite: Bool = false
+    failWrite: Bool = false, rejectWrite: Int? = nil, wrongReceipt: Bool = false, holdWrite: Bool = false
   ) {
     self.account = account
     self.workflow = workflow
@@ -61,7 +67,7 @@ actor CompletionFixture {
       if personal {
         actions.append([
           "id": "get", "title": "Read", "operation": "work-items.get", "effect": "remote-read",
-          "effectiveConfirmation": "never",
+          "effectiveConfirmation": readConfirmation,
         ])
       }
       if workflow {
@@ -86,14 +92,21 @@ actor CompletionFixture {
       receipt["active"] = false
       json = ["version": 1, "kind": "entity", "entity": receipt]
     } else if action == "get" {
-      json = ["version": 1, "kind": "entity", "entity": completionEntity(personal: true)]
+      let verifying = !writes.isEmpty && (failWrite || rejectWrite != nil)
+      let state = verifying ? detailStatus : "inProgress"
+      var detail = completionEntity(
+        status: state == "archived" ? "completed" : state,
+        container: wrongReceipt && verifying ? "other" : "inbox", personal: true)
+      if state == "archived" { detail["archived"] = true }
+      if state == "denied" { code = 403 }
+      json = ["version": 1, "kind": "entity", "entity": detail]
     } else if action == "open" {
       json = ["destination": "application"]
     } else {
       if holdWrite { await withCheckedContinuation { waiter = $0 } }
       if failWrite { throw URLError(.timedOut) }
-      if rejectWrite {
-        code = 403
+      if let rejectWrite {
+        code = rejectWrite
         json = ["error": "Write access is required"]
       } else {
         let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
@@ -207,7 +220,7 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   let fixture = CompletionFixture()
   let actions = try completionModel(fixture)
   let model = actions.completion
-  await fixture.configure(rejectWrite: true)
+  await fixture.configure(rejectWrite: 403)
   await model.complete(try completionTarget())
   #expect(model.error != nil && !model.pending && model.notice == nil)
   await fixture.configure(failWrite: true)
@@ -249,7 +262,7 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   let actions = try completionModel(fixture)
   let model = actions.completion
   await model.complete(try completionTarget())
-  await fixture.configure(rejectWrite: true)
+  await fixture.configure(rejectWrite: 403)
   await model.undo()
   #expect(model.notice != nil && model.error != nil && !model.pending)
   await fixture.configure(account: "other-session")
@@ -287,6 +300,12 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   #expect(await fixture.writes.count == 1)
 }
 
+private func personalCompletionTarget() throws -> WorkItemActionTarget {
+  let item = try JSONDecoder().decode(
+    IntegrationPresentation.Entity.self, from: JSONSerialization.data(withJSONObject: completionEntity(personal: true)))
+  return WorkItemActionTarget(integrationId: "todos", item: item, accountKey: try completionTarget().accountKey)
+}
+
 @MainActor @Test func personalCompletionRequiresExplicitWriteAvailability() throws {
   for writable: Bool? in [true, false, nil] {
     var json = completionEntity(personal: true)
@@ -305,12 +324,7 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   let fixture = CompletionFixture()
   await fixture.usePersonalProvider()
   let actions = try completionModel(fixture)
-  let target = WorkItemActionTarget(
-    integrationId: "todos",
-    item: try JSONDecoder().decode(
-      IntegrationPresentation.Entity.self,
-      from: JSONSerialization.data(withJSONObject: completionEntity(personal: true))),
-    accountKey: try completionTarget().accountKey)
+  let target = try personalCompletionTarget()
   await actions.open(target)
   #expect(!actions.stale && actions.canReview)
   #expect(await fixture.requests.map { $0.url!.lastPathComponent } == ["integrations", "get"])
@@ -323,17 +337,92 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   #expect(await fixture.requests.filter { $0.url!.lastPathComponent == "connection" }.count == 1)
 }
 
+@MainActor @Test func personalCompletionChecksSourceAfterTimeoutWithoutRepeatingWrite() async throws {
+  for (status, mismatch) in [
+    ("completed", false), ("inProgress", false), ("completed", true), ("archived", false), ("denied", false),
+  ] {
+    let verified = status == "completed" && !mismatch
+    let fixture = CompletionFixture()
+    await fixture.usePersonalProvider(detailStatus: status)
+    await fixture.configure(failWrite: true, wrongReceipt: mismatch)
+    let model = try completionModel(fixture).completion
+    let target = try personalCompletionTarget()
+    var applied = 0
+    model.completed = { _, _, _ in applied += 1 }
+    await model.complete(target)
+    #expect(model.uncertain == !verified)
+    #expect((model.error == nil) == verified)
+    #expect(applied == (verified ? 1 : 0))
+    #expect(await fixture.writes.count == 1)
+    let read = try #require(await fixture.requests.last)
+    #expect(read.url?.lastPathComponent == "get")
+    let body = try JSONSerialization.jsonObject(with: read.httpBody!) as! [String: Any]
+    #expect(body["confirmed"] as? Bool == false)
+    let input = try #require(body["input"] as? [String: Any])
+    #expect(Set(input.keys) == ["itemId", "sourceRef", "locale"])
+    #expect((input["sourceRef"] as? [String: String])?["accountId"] == "owner")
+    #expect(body["reviewedAction"] as? [String: String] == ["operation": "work-items.get", "effect": "remote-read"])
+  }
+}
+
+@MainActor @Test func personalCompletionSkipsUnreviewedReads() async throws {
+  let fixture = CompletionFixture()
+  await fixture.usePersonalProvider(detailStatus: "completed", readConfirmation: "always")
+  await fixture.configure(failWrite: true)
+  let model = try completionModel(fixture).completion
+  await model.complete(try personalCompletionTarget())
+  #expect(model.uncertain && model.notice == nil)
+  #expect(await fixture.writes.count == 1)
+  #expect(await fixture.requests.last?.url?.lastPathComponent == "status")
+}
+
+@MainActor @Test(arguments: [408, 502]) func personalCompletionVerifiesDetailWithoutRepeatingTheWrite(code: Int)
+  async throws
+{
+  let fixture = CompletionFixture()
+  await fixture.usePersonalProvider(detailStatus: "completed")
+  await fixture.configure(rejectWrite: code)
+  let actions = try completionModel(fixture)
+  var applied = 0
+  actions.completed = { receipt in
+    #expect(receipt.statusCategory == "done")
+    applied += 1
+  }
+  await actions.open(try personalCompletionTarget())
+  actions.prepareReview()
+  let review = try #require(actions.review)
+  await actions.confirm(review)
+  await actions.confirm(review)
+  #expect(!actions.pending && actions.error == nil && applied == 1)
+  #expect(await fixture.writes.count == 1)
+  #expect(await fixture.requests.suffix(2).map { $0.url!.lastPathComponent } == ["status", "get"])
+}
+
+@MainActor @Test(arguments: [401, 403, 409]) func personalCompletionPermissionDenialDoesNotBlockOtherTasks(code: Int)
+  async throws
+{
+  let fixture = CompletionFixture()
+  await fixture.usePersonalProvider()
+  await fixture.configure(rejectWrite: code)
+  let actions = try completionModel(fixture)
+  let target = try personalCompletionTarget()
+  await actions.completion.complete(target)
+  #expect(!actions.pending && actions.completion.error?.contains("Write access") == true)
+  #expect(await fixture.requests.last?.url?.lastPathComponent == "status")
+  await actions.open(target)
+  actions.prepareReview()
+  let review = try #require(actions.review)
+  await actions.confirm(review)
+  #expect(!actions.pending && actions.error?.contains("Write access") == true)
+  #expect(await fixture.requests.last?.url?.lastPathComponent == "status")
+}
+
 @MainActor @Test func personalCompletionDetailRejectsAnActiveReceiptAndNeverRetries() async throws {
   let fixture = CompletionFixture()
   await fixture.usePersonalProvider()
   await fixture.configure(wrongReceipt: true)
   let actions = try completionModel(fixture)
-  let target = WorkItemActionTarget(
-    integrationId: "todos",
-    item: try JSONDecoder().decode(
-      IntegrationPresentation.Entity.self,
-      from: JSONSerialization.data(withJSONObject: completionEntity(personal: true))),
-    accountKey: try completionTarget().accountKey)
+  let target = try personalCompletionTarget()
   var applied = 0
   actions.completed = { _ in applied += 1 }
   await actions.open(target)

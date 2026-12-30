@@ -66,6 +66,14 @@ it('keeps the host protected until every concurrent write settles, including wri
   expect(integrationMutationPending()).toBe(false)
 })
 
+it('preserves a definite permission denial even if an intermediary returns no JSON body', async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response('Forbidden', { status: 403 }))
+  vi.stubGlobal('fetch', fetcher)
+  await expect(api.invokeIntegrationAction('fixture', 'complete', {}, undefined, true)).rejects.toMatchObject({ status: 403 })
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(integrationMutationPending()).toBe(false)
+})
+
 it('does not submit after a native protection failure and releases navigation after a failed request', async () => {
   const report = vi.fn().mockRejectedValueOnce(new Error('host unavailable')).mockResolvedValue(undefined)
   window.craftHubDesktop = { setWorkbenchOperationPending: report }

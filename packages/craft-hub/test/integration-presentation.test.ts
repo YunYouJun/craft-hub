@@ -47,9 +47,17 @@ it('keeps native presentation behind the existing confirmation, project trust an
     apiVersion: '1.0.0',
     connectionStatus: async () => ({ connected: false }),
     configuration: { list: read, update },
+    workItems: {
+      list: async () => ({ items: [] }),
+      search: async () => ({ items: [] }),
+      updateStatus: async () => {
+        throw Object.assign(new Error('Complete in the source app'), { code: 'WORK_ITEM_WRITE_FORBIDDEN' })
+      },
+    },
     resources: { read: resourceRead, update: resourceRead, execute: resourceRead },
   }], integrations: [{ id: 'fixture', provider: { id: 'fixture', requires: '^1.0.0' }, actions: [
     { id: 'read', title: 'Read', operation: 'configuration.list', effect: 'local-read', confirmation: 'never' },
+    { id: 'finish', title: 'Complete', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always' },
     { id: 'write', title: 'Write', operation: 'configuration.update', effect: 'local-write', confirmation: 'always' },
     { id: 'resources', title: 'Resources', operation: 'resources.read', effect: 'remote-read', confirmation: 'never' },
   ], views: [] }] }] })
@@ -68,6 +76,13 @@ it('keeps native presentation behind the existing confirmation, project trust an
     const readCount = read.mock.calls.length
     expect((await post(`${path}read?presentation=unknown`)).status).toBe(400)
     expect(read).toHaveBeenCalledTimes(readCount)
+    const reviewedAction = { operation: 'work-items.update-status', effect: 'remote-write' }
+    expect((await post(`${path}finish`, { reviewedAction })).status).toBe(409)
+    for (const suffix of ['', '?presentation=workbench-v1']) {
+      const denied = await post(`${path}finish${suffix}`, { confirmed: true, reviewedAction })
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toEqual({ error: 'Complete in the source app' })
+    }
     const review = { input: { id: 'fixture@catalog', enabled: false, revision: 'fixture-revision' }, reviewedAction: { operation: 'configuration.update', effect: 'local-write' } }
     expect((await post(`${path}write?presentation=workbench-v1`, review)).status).toBe(409)
     expect((await post(`${path}write?presentation=workbench-v1`, { ...review, confirmed: true, reviewedAction: { operation: 'connection.update', effect: 'local-write' } })).status).toBe(409)

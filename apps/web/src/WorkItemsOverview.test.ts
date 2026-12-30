@@ -734,12 +734,22 @@ describe('shared work items overview', () => {
     it.each([true, false])('labels personal completion clearly and never offers undo (compact %s)', async (compact) => {
       useWorkbenchStore().integrationContributions = [completableSource()]
       const item = task('Review', { metadata: { personalCompletion: true }, status: 'proceed' })
-      vi.mocked(api.invokeIntegrationAction).mockImplementation(async (_id, actionId) =>
-        actionId === 'list' ? page([item]) : { ...item, status: 'finished', statusCategory: 'done' })
+      let settle!: () => void
+      vi.mocked(api.invokeIntegrationAction).mockImplementation(async (_id, actionId) => {
+        if (actionId === 'list')
+          return page([item])
+        await new Promise<void>((resolve) => {
+          settle = resolve
+        })
+        return { ...item, status: 'finished', statusCategory: 'done' }
+      })
       await open({ compact })
       const button = source().get('[role="checkbox"]')
       expect(button.attributes()).toMatchObject({ 'aria-label': 'Complete my part of Review', 'title': 'Complete my part only' })
       await button.trigger('click')
+      expect(button.attributes()).toMatchObject({ 'aria-busy': 'true', 'aria-checked': 'false', 'disabled': '' })
+      expect(button.find('.i-svg-spinners-180-ring-with-bg').exists()).toBe(true)
+      settle()
       await flushPromises()
       const notice = source().get('.home-completion')
       expect(notice.text()).toContain('Completed my part of “Review”')

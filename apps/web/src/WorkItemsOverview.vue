@@ -12,7 +12,8 @@ import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { homeWorkGroups, homeWorkSources, matchesWorkbenchDomainView, resolveIntegrationDomain } from './personal-workbench'
 import { useWorkbenchStore } from './store'
-import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemCompletionAttributes, workItemCompletionNotice, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
+import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemCompletionNotice, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
+import WorkItemCompletionButton from './WorkItemCompletionButton.vue'
 import WorkSession from './WorkSession.vue'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
@@ -295,8 +296,8 @@ function coverageLabel(source: HomeWorkSource): string {
               <template v-else>
                 <WorkCollectionBrowser v-if="classifiedPage(states[source.key]?.page)" :page="states[source.key]!.page!" :compact="compact" :wide="tabbed">
                   <template #item="{ item, showCollection }">
-                    <div class="home-work-row daily-row" :class="{ 'is-completing': completing.has(workItemIdentityKey(item)) }">
-                      <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
+                    <div class="home-work-row daily-row">
+                      <WorkItemCompletionButton v-if="canComplete(source, item)" class="home-complete" :item="item" :busy="completing.has(workItemIdentityKey(item))" @click="complete(source, item)" />
                       <button class="home-work-item daily-row-main" :title="`${item.title} · ${item.id}`" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">
                         <VisualIcon v-if="!canComplete(source, item)" :icon="item.icon" :fallback="workItemTypeIcon(item)" class="home-item-symbol" />
                         <span class="home-work-copy daily-row-copy">
@@ -318,8 +319,8 @@ function coverageLabel(source: HomeWorkSource): string {
                   </template>
                 </WorkCollectionBrowser>
                 <div v-else class="daily-list motion-reveal-list">
-                  <div v-for="item in visibleItems(source)" :key="workItemIdentityKey(item)" class="home-work-row daily-row" :class="{ 'is-completing': completing.has(workItemIdentityKey(item)) }">
-                    <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
+                  <div v-for="item in visibleItems(source)" :key="workItemIdentityKey(item)" class="home-work-row daily-row">
+                    <WorkItemCompletionButton v-if="canComplete(source, item)" class="home-complete" :item="item" :busy="completing.has(workItemIdentityKey(item))" @click="complete(source, item)" />
                     <button class="home-work-item daily-row-main" :title="`${item.title} · ${item.id}`" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">
                       <VisualIcon v-if="!canComplete(source, item)" :icon="item.icon" :fallback="workItemTypeIcon(item)" class="home-item-symbol" />
                       <span class="home-work-copy daily-row-copy">
@@ -398,12 +399,9 @@ function coverageLabel(source: HomeWorkSource): string {
 .home-source-title { display: flex; align-items: center; gap: 8px; }
 .home-source-title > .visual-icon { flex: none; width: 20px; height: 20px; }
 .home-item-symbol { flex: none; width: 18px; height: 18px; color: var(--accent); }
-.home-complete { display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin-left: -5px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-fast) var(--motion-ease-standard); }
-.home-complete > .app-icon { width: 18px; height: 18px; }
-.home-complete:hover, .home-complete[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
-.home-complete:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.home-complete:disabled { cursor: progress; }
-.is-completing .daily-row-title { color: var(--text-secondary); text-decoration: line-through; }
+.home-complete { flex: none; width: 28px; height: 28px; margin-left: -5px; transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-fast) var(--motion-ease-standard); }
+.home-complete:hover, .home-complete:disabled { background: var(--accent-soft); }
+.home-complete[aria-checked='true'] ~ .daily-row-main .daily-row-title { color: var(--text-secondary); text-decoration: line-through; }
 .home-completion { background: var(--surface-subtle); font-size: var(--font-size-control); }
 .home-completion > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .home-completion .app-icon { flex: none; width: 16px; height: 16px; color: var(--success); }

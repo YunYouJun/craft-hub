@@ -13,10 +13,11 @@ struct WorkItemCompletionButton: View {
       Task { await actions.completion.complete(target) }
     } label: {
       ZStack {
-        Image(systemName: processing && target.personalCompletion ? "checkmark.circle.fill" : "circle")
-          .font(.system(size: 18)).opacity(processing && !target.personalCompletion ? 0 : 1)
-          .foregroundStyle(processing ? Color.accentColor : Color.secondary)
-        if processing && !target.personalCompletion { ProgressView().controlSize(.small).scaleEffect(0.7) }
+        if processing {
+          ProgressView().controlSize(.small).scaleEffect(0.7)
+        } else {
+          Image(systemName: "circle").font(.system(size: 18)).foregroundStyle(.secondary)
+        }
       }.frame(width: 24, height: 24).contentShape(Rectangle())
     }
     .buttonStyle(.plain).foregroundStyle(.secondary)

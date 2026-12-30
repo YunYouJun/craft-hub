@@ -233,10 +233,17 @@ import Observation
       try check(token, epoch)
       guard options.contains(pending.transition) else { throw Failure.workflowChanged }
       sent = true
-      let result = try await client.integrationPresentation(
-        integration: target.integrationId, action: update, project: target.projectId,
-        input: pending.input, confirmed: true,
-        reviewedAction: ["operation": "work-items.update-status", "effect": "remote-write"])
+      let result: IntegrationPresentation
+      do {
+        result = try await client.integrationPresentation(
+          integration: target.integrationId, action: update, project: target.projectId,
+          input: pending.input, confirmed: true,
+          reviewedAction: ["operation": "work-items.update-status", "effect": "remote-write"])
+      } catch {
+        try check(token, epoch)
+        guard actions.transitions == nil, pending.transition.toStatus == "done" else { throw error }
+        result = try await target.verifiedPersonalCompletion(client: client, get: get, after: error)
+      }
       guard token == generation else { return }
       guard epoch == revision, !Task.isCancelled, result.kind == "entity", let receipt = result.entity,
         pending.item.refersToSameWorkItem(as: receipt),
@@ -249,7 +256,9 @@ import Observation
     } catch {
       if token == generation {
         stale = true
-        if sent {
+        if let rejection = WorkItemActionTarget.writeRejection(error) {
+          self.error = rejection
+        } else if sent {
           uncertain = true
           self.error = L10n.text.copy(
             "操作未返回可确认的结果。请到来源核对；不会自动重试。",

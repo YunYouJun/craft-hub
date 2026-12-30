@@ -20,7 +20,36 @@ extension WorkItemActionTarget {
     item.sourceRef?.kind == "todo" && item.metadata?["personalCompletion"] == .bool(true)
   }
   func matchesPersonalCompletion(_ receipt: IntegrationPresentation.Entity) -> Bool {
-    receipt.id == item.id && receipt.sourceRef == item.sourceRef && !receipt.active && receipt.statusCategory == "done"
+    receipt.id == item.id && receipt.sourceRef == item.sourceRef && receipt.archived != true
+      && !receipt.active && receipt.statusCategory == "done"
+  }
+
+  /// A definite rejection needs no readback and must not leave other tasks blocked.
+  static func writeRejection(_ error: Error) -> String? {
+    guard case RuntimeAPIError.rejected(let code, let message) = error, (400..<500).contains(code), code != 408 else {
+      return nil
+    }
+    return message
+  }
+
+  /// A lost write response permits one scoped read, never a second write.
+  @MainActor func verifiedPersonalCompletion(
+    client: RuntimeAPIClient, get: String?, after failure: Error
+  ) async throws -> IntegrationPresentation {
+    guard personalCompletion, let ref = item.sourceRef, ref.instanceId == integrationId, let get,
+      Self.writeRejection(failure) == nil, !Task.isCancelled, !(failure is CancellationError),
+      (failure as? URLError)?.code != .cancelled
+    else { throw failure }
+    let input: [String: IntegrationValue] = [
+      "itemId": .string(ref.itemId), "sourceRef": ref.input, "locale": .string(L10n.text.chinese ? "zh-CN" : "en"),
+    ]
+    guard
+      let result = try? await client.integrationPresentation(
+        integration: integrationId, action: get, project: projectId, input: input,
+        reviewedAction: ["operation": "work-items.get", "effect": "remote-read"]),
+      result.kind == "entity", let current = result.entity, matchesPersonalCompletion(current)
+    else { throw failure }
+    return result
   }
   var showsCompletion: Bool {
     (isCloudTodo && item.statusUpdateAvailable != false)
@@ -158,10 +187,17 @@ extension WorkItemActionTarget {
       input["locale"] = .string(L10n.text.chinese ? "zh-CN" : "en")
       if undoing { input["status"] = .string(original.item.status!) }
       sent = true
-      let result = try await client.integrationPresentation(
-        integration: target.integrationId, action: actions.update, project: target.projectId,
-        input: input, confirmed: true,
-        reviewedAction: ["operation": operation, "effect": "remote-write"])
+      let result: IntegrationPresentation
+      do {
+        result = try await client.integrationPresentation(
+          integration: target.integrationId, action: actions.update, project: target.projectId,
+          input: input, confirmed: true,
+          reviewedAction: ["operation": operation, "effect": "remote-write"])
+      } catch {
+        try check(token, epoch)
+        guard operation == "work-items.update-status", !undoing else { throw error }
+        result = try await target.verifiedPersonalCompletion(client: client, get: actions.get, after: error)
+      }
       try check(token, epoch)
       guard result.kind == "entity", let receipt = result.entity, receipt.sourceRef == ref,
         target.item.refersToSameWorkItem(as: receipt)
@@ -192,20 +228,15 @@ extension WorkItemActionTarget {
     } catch {
       guard token == generation else { return }
       // A rejected request has a definite outcome. Transport errors and unverified receipts may have written.
-      let rejected: Bool
-      if case RuntimeAPIError.rejected(let code, _) = error {
-        rejected = (400..<500).contains(code) && code != 408
-      } else {
-        rejected = false
-      }
-      uncertain = sent && !rejected
+      let rejection = WorkItemActionTarget.writeRejection(error)
+      uncertain = sent && rejection == nil
       if uncertain {
         notice = nil
         self.error = L10n.text.copy(
           "结果暂无法确认，请刷新来源并核对待办状态。",
           "The result is uncertain. Refresh the source and check the task status.")
       } else {
-        self.error = (error as? CompletionFailure)?.message ?? error.localizedDescription
+        self.error = rejection ?? (error as? CompletionFailure)?.message ?? error.localizedDescription
       }
     }
   }
@@ -220,6 +251,7 @@ extension WorkItemActionTarget {
   private struct Actions: Equatable {
     let connection: String
     let update: String
+    let get: String?
   }
   private func resolve(_ catalog: NativeIntegrationCatalog, integration: String, operation: String) throws -> Actions {
     guard let contribution = catalog.integrations.first(where: { $0.id == integration }),
@@ -232,7 +264,10 @@ extension WorkItemActionTarget {
           && $0.effectiveConfirmation == "always"
       })
     else { throw CompletionFailure.unavailable }
-    return Actions(connection: connection.id, update: update.id)
+    let get = contribution.actions.first {
+      $0.operation == "work-items.get" && $0.effect == "remote-read" && $0.effectiveConfirmation == "never"
+    }?.id
+    return Actions(connection: connection.id, update: update.id, get: get)
   }
   private func check(_ token: UUID, _ epoch: Int) throws {
     guard token == generation, epoch == revision, !Task.isCancelled else { throw CancellationError() }

@@ -54,6 +54,17 @@ function sources() {
   return homeWorkSources(useWorkbenchStore().integrationContributions, 'en')
 }
 
+function personalTask() {
+  const tasks = contribution()
+  tasks.actions.push(
+    { id: 'complete', title: 'Complete', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always', effectiveConfirmation: 'always' },
+    { id: 'detail', title: 'Detail', operation: 'work-items.get', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' },
+  )
+  useWorkbenchStore().integrationContributions = [tasks]
+  const item = { ...page().items[0]!, metadata: { personalCompletion: true }, status: 'proceed', statusUpdateAvailable: true }
+  return { data: useHomeWorkDataStore(), source: sources()[0]!, item, tasks }
+}
+
 describe('shared home work data', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -528,12 +539,7 @@ describe('shared home work data', () => {
   })
 
   it('never reopens personal work or completes it without a writable, active source identity', async () => {
-    const tasks = contribution()
-    tasks.actions.push({ id: 'complete', title: 'Complete', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always', effectiveConfirmation: 'always' })
-    useWorkbenchStore().integrationContributions = [tasks]
-    const data = useHomeWorkDataStore()
-    const source = sources()[0]!
-    const item = { ...page().items[0]!, metadata: { personalCompletion: true }, status: 'proceed', statusUpdateAvailable: true }
+    const { data, source, item } = personalTask()
     await expect(data.setCompletion(source, item, false)).rejects.toThrow()
     await expect(data.setCompletion(source, { ...item, statusUpdateAvailable: false }, true)).rejects.toThrow()
     await expect(data.setCompletion(source, { ...item, statusCategory: 'done' }, true)).rejects.toThrow()
@@ -541,6 +547,58 @@ describe('shared home work data', () => {
     expect(api.invokeIntegrationAction).not.toHaveBeenCalled()
     vi.mocked(api.invokeIntegrationAction).mockResolvedValueOnce({ ...item, statusCategory: 'active' })
     await expect(data.setCompletion(source, item, true)).rejects.toThrow('Check the task')
+    expect(api.invokeIntegrationAction).toHaveBeenCalledOnce()
+  })
+
+  it.each([new TypeError('Network lost'), new ApiRequestError('Timeout', 408), new ApiRequestError('Lost receipt', 502)])('reads only the reviewed item once on an ambiguous personal write (%s)', async (failure) => {
+    const { data, source, item } = personalTask()
+    await data.load(source)
+    const read = deferred<IntegrationEntity>()
+    const invoke = vi.mocked(api.invokeIntegrationAction).mockClear().mockRejectedValueOnce(failure).mockReturnValueOnce(read.promise)
+    const completing = data.setCompletion(source, item, true, 'my-project')
+    await flushPromises()
+    expect(invoke.mock.calls.map(call => call[1])).toEqual(['complete', 'detail'])
+    expect(invoke).toHaveBeenLastCalledWith('tasks', 'detail', { itemId: item.id, sourceRef: item.sourceRef, locale: 'en' }, 'my-project', false, {
+      reviewedAction: { operation: 'work-items.get', effect: 'remote-read' },
+    })
+    await expect(data.setCompletion(source, item, true, 'my-project')).rejects.toThrow()
+    const done = { ...item, status: 'finished', statusCategory: 'done' as const, statusUpdateAvailable: false }
+    read.resolve(done)
+    await expect(completing).resolves.toEqual(done)
+    expect(data.stateFor(source).page?.items[0]).toMatchObject(done)
+    expect(invoke).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([401, 403, 409])('keeps an explicit HTTP %i rejection without reading or resubmitting', async (status) => {
+    const { data, source, item } = personalTask()
+    const denied = new ApiRequestError('Complete this in the source app', status)
+    vi.mocked(api.invokeIntegrationAction).mockRejectedValueOnce(denied)
+    await expect(data.setCompletion(source, item, true)).rejects.toBe(denied)
+    expect(api.invokeIntegrationAction).toHaveBeenCalledOnce()
+  })
+
+  it('never guesses a detail action or uses one requiring confirmation', async () => {
+    const { data, source, item, tasks } = personalTask()
+    tasks.actions.at(-1)!.effectiveConfirmation = 'always'
+    vi.mocked(api.invokeIntegrationAction).mockRejectedValueOnce(new TypeError('Lost response'))
+    await expect(data.setCompletion(source, item, true)).rejects.toThrow()
+    expect(api.invokeIntegrationAction).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the card unchanged after failed, unrelated, archived or active readback', async () => {
+    const { data, source, item } = personalTask()
+    await data.load(source)
+    const done: IntegrationEntity = { ...item, statusCategory: 'done' }
+    for (const receipt of [undefined, { ...done, sourceRef: page(item.id, 'other').items[0]!.sourceRef }, { ...done, id: 'other' }, { ...done, archived: true }, item]) {
+      const invoke = vi.mocked(api.invokeIntegrationAction).mockClear().mockRejectedValueOnce(new TypeError('Lost response'))
+      if (receipt)
+        invoke.mockResolvedValueOnce(receipt)
+      else
+        invoke.mockRejectedValueOnce(new ApiRequestError('Read access denied', 403))
+      await expect(data.setCompletion(source, item, true)).rejects.toThrow('Check the task')
+      expect(data.stateFor(source).page?.items[0]?.statusCategory).toBeUndefined()
+      expect(invoke.mock.calls.map(call => call[1])).toEqual(['complete', 'detail'])
+    }
   })
 
   it('defers an external invalidation until a local completion settles, then requests a fresh snapshot', async () => {
