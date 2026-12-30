@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, posix, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -487,9 +487,9 @@ export class AgentProgressService {
     if (this.platform !== 'darwin')
       return false
     const bundle = `${macAppNames[target]}.app`
-    return ['/Applications', join(this.homeDir, 'Applications')].some(directory =>
-      this.exists(join(directory, bundle))
-      || (target === 'codex' && this.exists(join(directory, 'ChatGPT.app/Contents/Frameworks/Codex Framework.framework'))),
+    return ['/Applications', posix.join(this.homeDir, 'Applications')].some(directory =>
+      this.exists(posix.join(directory, bundle))
+      || (target === 'codex' && this.exists(posix.join(directory, 'ChatGPT.app/Contents/Frameworks/Codex Framework.framework'))),
     )
   }
 
