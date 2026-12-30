@@ -1,6 +1,7 @@
 import CraftHubMacCore
 import CryptoKit
 import Foundation
+import Security
 import Testing
 import YunleAccountHost
 import YunleAuth
@@ -46,16 +47,32 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   private var sessions: [String: PersistedAuthSession] = [:]
   private var flows: [String: [PendingAuthFlow]] = [:]
   var failDelete = false
+  private let failRead: Bool
+  private var lastReadInteraction: Bool?
+  private var writeCount = 0
+  var readAllowedInteraction: Bool? { lock.withLock { lastReadInteraction } }
+  var sessionWrites: Int { lock.withLock { writeCount } }
+
+  init(failRead: Bool = false) {
+    self.failRead = failRead
+  }
 
   func readSession(namespace: String) throws -> PersistedAuthSession? {
     lock.lock()
     defer { lock.unlock() }
+    var allowed: DarwinBoolean = true
+    guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess else {
+      throw YunleAuthError.storageUnavailable("Could not read interaction policy")
+    }
+    lastReadInteraction = allowed.boolValue
+    if failRead { throw YunleAuthError.storageUnavailable("Simulated locked keychain") }
     return sessions[namespace]
   }
 
   func writeSession(_ session: PersistedAuthSession?, namespace: String) throws {
     lock.lock()
     defer { lock.unlock() }
+    writeCount += 1
     if session == nil && failDelete {
       throw YunleAuthError.storageUnavailable("Simulated Keychain delete failure")
     }
@@ -525,4 +542,28 @@ private final class InMemoryAuthStorage: AuthSessionStorage, @unchecked Sendable
   #expect(await account.todoBridge().status().signedIn)
   #expect(!account.offersLogin(integrationID: "yunlefun-todo", state: "disconnected"))
   #expect(signals.events.filter { !$0.isInitialRestore }.compactMap(\.uid) == ["user-1"])
+}
+
+@MainActor @Test(arguments: [true, false]) func startupAuthReadSuppressesKeychainInteraction(failRead: Bool)
+  async throws
+{
+  func interactionAllowed() throws -> Bool {
+    try FileKeychainAccess.perform(interactive: true) {
+      var allowed: DarwinBoolean = false
+      try #require(SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess)
+      return allowed.boolValue
+    }
+  }
+  let before = try interactionAllowed()
+  let storage = InMemoryAuthStorage(failRead: failRead)
+  let account = YunleAccountPlugin(
+    environment: [:], storageDirectory: FileManager.default.temporaryDirectory, storage: storage)
+  account.start()
+  defer { account.stop() }
+  let status = await account.todoBridge().status()
+  #expect(!status.signedIn)
+  #expect(status.reauthRequired == failRead)
+  #expect(storage.readAllowedInteraction == false)
+  #expect(storage.sessionWrites == 0)
+  #expect(try interactionAllowed() == before)
 }

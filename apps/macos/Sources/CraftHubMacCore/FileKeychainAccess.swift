@@ -4,7 +4,7 @@ import Security
 /// SecItem's per-query authentication flags do not suppress file-keychain UI (FB16959400).
 /// Serialize our Security calls while temporarily suppressing interaction, and restore the host's policy.
 /// The synchronous closure must not suspend or call another subsystem that accesses Keychain.
-enum FileKeychainAccess {
+package enum FileKeychainAccess {
   private static let lock = NSLock()
 
   static func copyMatching(
@@ -38,7 +38,7 @@ enum FileKeychainAccess {
     }
   }
 
-  static func perform<T>(interactive: Bool, _ operation: () throws -> T) throws -> T {
+  package static func perform<T>(interactive: Bool, _ operation: () throws -> T) throws -> T {
     lock.lock()
     defer { lock.unlock() }
     // An explicit action respects an already disabled host policy; it never enables interaction itself.

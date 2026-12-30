@@ -6,6 +6,36 @@ import Observation
 import YunleAuth
 import YunleAuthBrowser
 
+/// Automatic session restoration must never ask for the login keychain password.
+/// Serialize explicit credential changes with silent reads so they retain the host's interaction policy.
+private struct SilentSessionStorage: AuthSessionStorage {
+  let base: any AuthSessionStorage
+
+  func readSession(namespace: String) throws -> PersistedAuthSession? {
+    try FileKeychainAccess.perform(interactive: false) { try base.readSession(namespace: namespace) }
+  }
+
+  func writeSession(_ session: PersistedAuthSession?, namespace: String) throws {
+    try FileKeychainAccess.perform(interactive: true) { try base.writeSession(session, namespace: namespace) }
+  }
+
+  func writePendingFlow(_ flow: PendingAuthFlow, namespace: String) throws {
+    try FileKeychainAccess.perform(interactive: true) { try base.writePendingFlow(flow, namespace: namespace) }
+  }
+
+  func consumePendingFlow(state: String, namespace: String) throws -> PendingAuthFlow? {
+    try FileKeychainAccess.perform(interactive: true) {
+      try base.consumePendingFlow(state: state, namespace: namespace)
+    }
+  }
+
+  func clearPendingFlow(namespace: String, attemptID: UUID?) throws {
+    try FileKeychainAccess.perform(interactive: true) {
+      try base.clearPendingFlow(namespace: namespace, attemptID: attemptID)
+    }
+  }
+}
+
 private final class WeakModelBox: @unchecked Sendable {
   weak var value: YunleAccountPlugin?
 }
@@ -305,6 +335,7 @@ package final class YunleAccountPlugin {
     let mismatch = requestedResource != nil && requestedResource != pinnedResource
     let namespace = NativeYunleAuthNamespace.derive(
       directory: storageDirectory, issuerURL: issuerURL, clientID: clientID, resource: pinnedResource)
+    let service = "com.yunyoujun.craft-hub.yunle-auth"
     let resolvedConfig = YunleAuthConfig(
       issuerURL: issuerURL,
       clientID: clientID,
@@ -312,15 +343,21 @@ package final class YunleAccountPlugin {
       resource: pinnedResource,
       scopes: ["openid", "profile", "offline_access", "todos:read", "todos:write"],
       storageNamespace: namespace,
-      keychainService: "com.yunyoujun.craft-hub.yunle-auth",
+      keychainService: service,
       useDataProtectionKeychain: false)
     self.config = resolvedConfig
     let tokenEndpoint =
       resolvedConfig.endpointOverrides.tokenEndpoint
       ?? URL(string: "\(NativeYunleAuthNamespace.normalizeIssuerURL(resolvedConfig.issuerURL))/oauth2/token")
     let validatedTransport = Self.makeBearerValidatingTransport(wrapping: transport, tokenEndpoint: tokenEndpoint)
+    let sessionStorage =
+      storage
+      ?? KeychainAuthStorage(
+        service: service, accessGroup: resolvedConfig.keychainAccessGroup,
+        useDataProtectionKeychain: resolvedConfig.useDataProtectionKeychain)
     let authClient = YunleAuthClient(
-      config: resolvedConfig, storage: storage, transport: validatedTransport, loadOnInit: false)
+      config: resolvedConfig, storage: SilentSessionStorage(base: sessionStorage),
+      transport: validatedTransport, loadOnInit: false)
     let modelBox = WeakModelBox()
     let authCoordinator = NativeYunleAuthCoordinator(
       client: authClient,
