@@ -1,5 +1,5 @@
 import type { HomeWorkSource } from './home-work-sources'
-import type { IntegrationActionResult, IntegrationEntity, IntegrationEntityPage, ResolvedIntegrationContribution } from './integrations'
+import type { IntegrationActionResult, IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, ResolvedIntegrationContribution } from './integrations'
 import type { ClassifiedWorkbenchDomain } from './personal-workbench'
 import type { CraftHubRuntime } from './runtime'
 import type { CraftHubSettingsService, WorkbenchLocale } from './settings'
@@ -9,6 +9,7 @@ import type { FocusCandidate } from './work-assistant'
 import type { WorkItemActionTarget } from './work-item-action-target'
 import { createHash } from 'node:crypto'
 import { homeWorkSources } from './home-work-sources'
+import { connectionReviewRevision } from './integration-connection-review'
 import { resolveIntegrationDomain } from './personal-workbench'
 import { focusCandidates, rankTodayFocus } from './today-focus'
 import { todayWorkBrowser } from './today-work-browser'
@@ -41,6 +42,7 @@ export interface TodayFocusSource {
   count: number
   icon?: string
   accountLabel?: string
+  oauth?: { action: string, status: string, revision: string }
   browser?: TodayWorkBrowser
 }
 
@@ -70,6 +72,22 @@ export interface TodayFocusSnapshot {
 
 type FocusRuntime = Pick<CraftHubRuntime, 'integrationContributions' | 'invokeIntegrationAction'> & {
   settings?: Pick<CraftHubSettingsService, 'get'>
+}
+
+// Only a single fieldless form can be reviewed directly on Home. Other flows need the connection settings.
+function homeOAuth(contribution: ResolvedIntegrationContribution, actionId: string, connection: IntegrationConnectionStatus): TodayFocusSource['oauth'] {
+  const forms = connection.forms?.filter(form => form.id === 'oauth')
+  const form = forms?.[0]
+  if (!form || forms?.length !== 1 || form.fields.length || form.browserAuthorization || form.challengeImage)
+    return
+  const updates = contribution.actions.filter(action => action.operation === 'connection.update')
+  const update = updates[0]
+  const check = contribution.actions.find(action => action.operation === 'connection.status')
+  if (updates.length !== 1 || update?.effect !== 'local-write' || update.effectiveConfirmation === 'never'
+    || check?.id !== actionId || check.effect !== 'remote-read' || check.effectiveConfirmation !== 'never') {
+    return
+  }
+  return { action: update.id, status: check.id, revision: connectionReviewRevision(connection) }
 }
 
 function sourcePath(source: HomeWorkSource): string {
@@ -155,8 +173,11 @@ export async function todayFocusSnapshot(
       if (source.connection) {
         const connection = await checkConnection(source)
         precheckedConnection = connection
-        if ('connected' in connection && connection.connected === false)
+        if ('connected' in connection && connection.connected === false) {
+          if (contribution && !cacheOnly)
+            status.oauth = homeOAuth(contribution, source.connection.actionId, connection)
           return { status: { ...status, state: 'disconnected' }, entries: [] }
+        }
         if ('connected' in connection && connection.accountLabel)
           status.accountLabel = connection.accountLabel
         if ('connected' in connection)

@@ -30,6 +30,15 @@ private actor TodayFixture {
     calls.append("\(request.httpMethod ?? "GET") \(request.url!.path)")
     let json: String
     switch request.url!.path {
+    case "/api/integrations/tasks/actions/connect":
+      let body = try? JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
+      #expect(body?["confirmed"] as? Bool == true)
+      #expect(body?["reviewedConnection"] as? String == "review")
+      #expect((body?["input"] as? [String: String])?["method"] == "oauth")
+      json =
+        #"{"version":1,"kind":"connection","connection":{"connected":false,"authorizationUrl":"https://example.com/login"}}"#
+    case "/api/integrations/tasks/actions/status":
+      json = #"{"version":1,"kind":"connection","connection":{"connected":true}}"#
     case "/api/work-assistant": json = #"{"available":true}"#
     case "/api/work-assistant/focus":
       #expect(request.httpMethod == "POST")
@@ -296,6 +305,84 @@ private actor TodayFixture {
   model.reconcileAccount(cache: other, initial: false)
   #expect(model.snapshot == nil)
   #expect(cache.load(locale: "en") == nil)
+}
+
+private func disconnectedSource(cached: Bool = false) throws -> TodayFocusSnapshot.Source {
+  try JSONDecoder().decode(
+    TodayFocusSnapshot.Source.self,
+    from: Data(
+      #"{"key":"source","integrationId":"tasks","title":"Tasks","path":"/integrations/tasks/todos","state":"disconnected","complete":false,"cached":\#(cached),"count":0,"oauth":{"action":"connect","status":"status","revision":"review"}}"#
+        .utf8))
+}
+
+@MainActor @Test func workSourceOAuthRefreshesTasksAfterBrowserApproval() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel(locale: { "en" })
+  model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  let source = try disconnectedSource()
+  var opened: [URL] = []
+  let connected = await model.connectSource(source, pollInterval: .milliseconds(1)) {
+    opened.append($0)
+    return true
+  }
+  #expect(connected)
+  #expect(opened.map(\.absoluteString) == ["https://example.com/login"])
+  #expect(model.snapshot?.sources.first?.state == "loaded")
+  #expect(await fixture.requestedLocales == ["en"])
+}
+
+@MainActor @Test func cachedSourcesAndFailedBrowserLaunchNeverStartPolling() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel()
+  model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  let cached = try disconnectedSource(cached: true)
+  let source = try disconnectedSource()
+  var attempts = 0
+  func refuse(_ url: URL) -> Bool {
+    attempts += 1
+    return false
+  }
+  #expect(await !model.connectSource(cached, open: refuse))
+  #expect(await fixture.calls.isEmpty)
+  #expect(await !model.connectSource(source, open: refuse))
+  #expect(attempts == 1)
+  #expect(await fixture.calls == ["POST /api/integrations/tasks/actions/connect"])
+}
+
+@MainActor @Test func rejectedStatusReviewStopsPollingWithoutReloadingTasks() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel()
+  model.connect(
+    RuntimeAPIClient(connection: try todayConnection()) { request in
+      let response = await fixture.response(request)
+      if request.url?.path.hasSuffix("/status") == true, await fixture.calls.count == 2 {
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!)
+      }
+      return response
+    })
+  let source = try disconnectedSource()
+  #expect(await !model.connectSource(source, pollInterval: .milliseconds(1)) { _ in true })
+  #expect(
+    await fixture.calls == [
+      "POST /api/integrations/tasks/actions/connect", "POST /api/integrations/tasks/actions/status",
+    ])
+  #expect(model.snapshot == nil)
+}
+
+@MainActor @Test func cancelledBrowserWaitDoesNotRefreshAnOldAccount() async throws {
+  let fixture = TodayFixture()
+  let model = TodayFocusModel()
+  model.connect(RuntimeAPIClient(connection: try todayConnection(), transport: { await fixture.response($0) }))
+  let source = try disconnectedSource()
+  let pending = Task {
+    await model.connectSource(source, pollInterval: .milliseconds(1)) { _ in
+      model.invalidate()
+      return true
+    }
+  }
+  #expect(await !pending.value)
+  #expect(await fixture.calls == ["POST /api/integrations/tasks/actions/connect"])
+  #expect(model.snapshot == nil)
 }
 
 @MainActor @Test func coldHomeShowsLocalPreviewBeforeSlowLiveReadAndKeepsRowsOnReload() async throws {

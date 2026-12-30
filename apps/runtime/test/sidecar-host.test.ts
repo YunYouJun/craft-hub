@@ -288,3 +288,30 @@ it('reports runtime-authoritative activity only to native bearer callers and fai
   await handler(request('/api/native-host/activity', { authorization: `Bearer ${token}`, origin }), unavailable.value)
   expect(unavailable.result().status).toBe(503)
 })
+
+it('routes only a scoped OAuth return from a sessionless browser to the state validator', () => {
+  const guard = createSessionGuard(secret)
+  guard.setOrigin(origin)
+  const path = '/api/integrations/tasks/callback'
+  const url = `${path}?state=opaque&code=ok`
+  expect(guard.authorize(request(url, { 'sec-fetch-site': 'cross-site' }))).toBe(true)
+  expect(guard.authorize(request(`${path}?error=access_denied&state=opaque`))).toBe(true)
+  expect(guard.authorize(request(url, { origin: 'https://example.com' }))).toBe(false)
+  expect(guard.authorize(request(url, { authorization: '' }))).toBe(false)
+  expect(guard.authorize(request(url, {}, 'POST'))).toBe(false)
+  expect(guard.authorize(request(url, { host: 'other.example' }))).toBe(false)
+  for (const invalid of [
+    path,
+    `${path}?code=ok`,
+    `${path}?state=opaque`,
+    `${path}?state=opaque&code=`,
+    `${url}&state=other`,
+    `${url}&code=other`,
+    `${url}&error=denied`,
+    `${path}?state=opaque&error=denied&error=other`,
+    url.replace('tasks', '..'),
+    url.replace('callback', 'actions'),
+  ])
+    expect(guard.authorize(request(invalid))).toBe(false)
+  expect(guard.authorize(request('/api/projects'))).toBe(false)
+})

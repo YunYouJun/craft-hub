@@ -83,7 +83,7 @@ struct TodayFocusView: View {
               snapshot: snapshot, loading: today.loading, navigate: navigate,
               refresh: { Task { await today.refreshWorkItems() } }, showWorkbench: showWorkbench,
               workItemActions: workItemActions, selectedSourcesByDomain: $selectedSourcesByDomain,
-              domainView: domainView)
+              domainView: domainView, today: today)
           }
         }
       } else {

@@ -1,4 +1,4 @@
-import type { IntegrationEntityPage, ResolvedIntegrationContribution } from '../src/integrations'
+import type { IntegrationConnectionForm, IntegrationEntityPage, ResolvedIntegrationContribution } from '../src/integrations'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,8 @@ async function fixture() {
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'test', scripts: { hello: 'node -e "console.log(1)"' } }))
   let connected = true
   let fail = false
+  const forms: IntegrationConnectionForm[] = [{ id: 'oauth', title: 'Account', submitLabel: 'Connect', fields: [] }]
+  const connect = vi.fn(async () => ({ connected: false, authorizationUrl: 'https://example.com/?state=private-state' }))
   const page: IntegrationEntityPage = {
     currentUser: { id: 'me' },
     coverage: 'partial',
@@ -42,6 +44,7 @@ async function fixture() {
   const runtime = new CraftHubRuntime({ dataDir: join(root, 'data'), configDir: join(root, 'config'), plugins: [{
     id: 'fixture',
     integrations: [{ id: 'tasks', provider: { id: 'tasks', requires: '^1.0.0' }, actions: [
+      { id: 'connect', title: 'Connect', operation: 'connection.update', effect: 'local-write', confirmation: 'always' },
       { id: 'status', title: 'Status', operation: 'connection.status', effect: 'remote-read', confirmation: 'never' },
       { id: 'list', title: 'Tasks', operation: 'work-items.list', effect: 'remote-read', confirmation: 'never' },
       { id: 'update', title: 'Update', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always' },
@@ -49,14 +52,20 @@ async function fixture() {
       { id: 'status', type: 'connection-status', actionId: 'status' },
       { id: 'list', type: 'entity-list', actionId: 'list', input: { query: 'private-source-query' } },
     ] }] }],
-    integrationProviders: [{ id: 'tasks', apiVersion: '1.0.0', connectionStatus: async () => ({ connected }), workItems: {
+    integrationProviders: [{ id: 'tasks', apiVersion: '1.0.0', connectionStatus: async () => ({ connected, forms }), connection: {
+      update: connect,
+      complete: async () => {
+        connected = true
+        return { connected }
+      },
+    }, workItems: {
       list,
       search: async () => ({ items: [] }),
       updateStatus: write,
     } }],
   }] })
   fixtures.push({ root, runtime })
-  return { root, runtime, list, write, page, disconnect: () => connected = false, offline: () => fail = true }
+  return { root, runtime, list, write, page, forms, connect, disconnect: () => connected = false, offline: () => fail = true }
 }
 
 it('shares web ranking and personal-account filtering while keeping source inputs and cursors out of the snapshot', async () => {
@@ -94,6 +103,57 @@ it('does not read a disconnected source and does not retain a previous account s
   expect(snapshot).toMatchObject({ total: 0, items: [], candidates: [], sources: [{ state: 'disconnected', count: 0 }] })
   expect(snapshot.sources[0]!.browser).toBeUndefined()
   expect(f.list).toHaveBeenCalledTimes(1)
+  expect(f.connect).not.toHaveBeenCalled()
+})
+
+it('offers a shortcut only on a live snapshot with one unambiguous fieldless OAuth form', async () => {
+  const f = await fixture()
+  f.disconnect()
+  const shortcut = async (cacheOnly = false) => (await todayFocusSnapshot(f.runtime, 'en', Date.now(), { cacheOnly })).sources[0]!.oauth
+  expect(await shortcut(true)).toBeUndefined()
+  const form = f.forms[0]!
+  f.forms.push(form)
+  expect(await shortcut()).toBeUndefined()
+  f.forms.pop()
+  form.fields.push({ id: 'account', label: 'Account', type: 'text' })
+  expect(await shortcut()).toBeUndefined()
+  expect(f.connect).not.toHaveBeenCalled()
+})
+
+it('binds explicit OAuth approval to the current form and a single browser return', async () => {
+  const f = await fixture()
+  f.disconnect()
+  const snapshot = await todayFocusSnapshot(f.runtime, 'en')
+  expect(JSON.stringify(snapshot)).not.toContain('private-state')
+  const oauth = snapshot.sources[0]!.oauth!
+  expect(oauth).toEqual({ action: 'connect', status: 'status', revision: expect.stringMatching(/^[a-f0-9]{64}$/) })
+  const start = () => f.runtime.invokeIntegrationAction({
+    integrationId: 'tasks',
+    actionId: oauth.action,
+    confirmed: true,
+    reviewedConnection: oauth.revision,
+    reviewedAction: { operation: 'connection.update', effect: 'local-write' },
+    input: { method: 'oauth', locale: 'en' },
+    callbackUrl: 'http://127.0.0.1/api/integrations/tasks/callback',
+  })
+  f.forms[0]!.title = 'Changed'
+  await expect(start()).rejects.toThrow()
+  expect(f.connect).not.toHaveBeenCalled()
+  f.forms[0]!.title = 'Account'
+  await expect(start()).resolves.toMatchObject({ authorizationUrl: expect.any(String) })
+  await expect(f.runtime.completeIntegrationConnection('tasks', { state: 'wrong' })).rejects.toThrow()
+  await f.runtime.completeIntegrationConnection('tasks', { state: 'private-state', code: 'ok' })
+  await expect(f.runtime.completeIntegrationConnection('tasks', { state: 'private-state' })).rejects.toThrow()
+  f.disconnect()
+  await start()
+  const expired = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 601_000)
+  try {
+    await expect(f.runtime.completeIntegrationConnection('tasks', { state: 'private-state', code: 'ok' })).rejects.toThrow()
+  }
+  finally {
+    expired.mockRestore()
+  }
+  expect(f.list).not.toHaveBeenCalled()
 })
 
 it('reports unavailable sources without leaking provider errors or treating them as complete empty results', async () => {
@@ -128,6 +188,44 @@ it('bounds source reads and concurrency, and retains a visible scope count for o
   expect(snapshot.sources).toHaveLength(40)
   expect(invoke).toHaveBeenCalledTimes(40)
   expect(peak).toBe(4)
+})
+
+it('refreshes the native work list after the browser returns to the local API', async () => {
+  const f = await fixture()
+  f.disconnect()
+  const app = await startCraftHubServer({ port: 0, runtime: f.runtime })
+  try {
+    const today = () => fetch(`${app.url}/api/workbench/today?locale=en`).then(response => response.json())
+    const { action, status, revision } = (await today()).sources[0].oauth
+    const invoke = async (id: string, body: object) => {
+      const response = await fetch(`${app.url}/api/integrations/tasks/actions/${id}?presentation=workbench-v1`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const start = await invoke(action, {
+      confirmed: true,
+      reviewedAction: { operation: 'connection.update', effect: 'local-write' },
+      reviewedConnection: revision,
+      input: { method: 'oauth', locale: 'en' },
+    })
+    expect(start).toMatchObject({ kind: 'connection', connection: { connected: false } })
+    const state = new URL(start.connection.authorizationUrl).searchParams.get('state')
+    const callback = await fetch(`${app.url}/api/integrations/tasks/callback?state=${state}&code=ok`)
+    expect(callback.status).toBe(200)
+    expect(callback.headers.get('cache-control')).toBe('no-store')
+    expect(callback.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(await callback.text()).not.toContain('private-state')
+    expect(await invoke(status, {
+      reviewedAction: { operation: 'connection.status', effect: 'remote-read' },
+      input: { locale: 'en' },
+    })).toMatchObject({ kind: 'connection', connection: { connected: true } })
+    expect(await today()).toMatchObject({ sources: [{ state: 'loaded' }], total: 1 })
+  }
+  finally { await app.close() }
 })
 
 it('serves the same readonly projection over the public API and rejects invalid locales', async () => {

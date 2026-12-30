@@ -9,7 +9,7 @@ import Testing
 
 private func switchingSnapshot(
   firstAccount: String = "fixture-account", includesFirst: Bool = true, collectionCount: Int = 1,
-  disconnectedSecond: Bool = false
+  disconnectedSecond: Bool = false, grouped: Bool = false
 ) throws
   -> TodayFocusSnapshot
 {
@@ -32,6 +32,10 @@ private func switchingSnapshot(
         "items": items,
       ],
     ]
+    if grouped && key != "fourth" {
+      source["integrationId"] = "fixture"
+      source["sectionTitle"] = key
+    }
     if disconnectedSecond && key == "second" {
       source["state"] = "disconnected"
       source["count"] = 0
@@ -123,6 +127,26 @@ private func switchingSnapshot(
 }
 
 @Suite(.serialized) @MainActor struct WorkSourceSwitchingTests {
+  @Test func groupedSourceSwitchesPagesAndRemembersSubview() async throws {
+    try await withSwitchingOverview { fixture, hosting in
+      fixture.snapshot = try switchingSnapshot(grouped: true)
+      try await settleSwitchingLayout(hosting)
+      let container = try #require(switchingControls(WorkSourceBrowserContainer.self, in: hosting).first)
+      for (index, key) in [(1, "second"), (2, "third"), (0, "first"), (1, "second")] {
+        let picker = try #require(
+          switchingControls(NSSegmentedControl.self, in: hosting).first { $0.segmentCount == 3 })
+        picker.selectedSegment = index
+        #expect(picker.sendAction(picker.action, to: picker.target))
+        try await settleSwitchingLayout(hosting)
+        #expect(container.selectedIdentity?.source == key)
+        #expect(picker.selectedSegment == index)
+      }
+      _ = try await selectSwitchingSource(1, in: hosting)
+      _ = try await selectSwitchingSource(0, in: hosting)
+      #expect(container.selectedIdentity?.source == "second")
+    }
+  }
+
   @Test func overviewSourceSwitchingThroughAnUnconnectedSourcePreservesTheOtherSourcesSearch() async throws {
     try await withSwitchingOverview { fixture, hosting in
       fixture.snapshot = try switchingSnapshot(disconnectedSecond: true)

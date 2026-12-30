@@ -6,6 +6,7 @@ struct WorkItemsOverviewView: View {
   @Environment(YunleAccountPlugin.self) private var account: YunleAccountPlugin?
   let snapshot: TodayFocusSnapshot
   let loading: Bool
+  private let today: TodayFocusModel?
   let navigate: (String) -> Void
   let refresh: () -> Void
   let showWorkbench: () -> Void
@@ -28,8 +29,11 @@ struct WorkItemsOverviewView: View {
 
   private func select(_ source: TodayFocusSnapshot.Source) {
     guard let group = groups.first(where: { group in group.views.contains { $0.key == source.key } }) else { return }
-    selectedSourcesByDomain[domainView + "/" + group.key] = source.key
-    selectedSourcesByDomain[domainView] = source.key
+    // Both keys must come from the same binding snapshot so the second write cannot undo the first.
+    var selection = selectedSourcesByDomain
+    selection[domainView + "/" + group.key] = source.key
+    selection[domainView] = source.key
+    selectedSourcesByDomain = selection
   }
 
   private var groupSelection: Binding<String> {
@@ -58,10 +62,11 @@ struct WorkItemsOverviewView: View {
     snapshot: TodayFocusSnapshot, loading: Bool, navigate: @escaping (String) -> Void,
     refresh: @escaping () -> Void, showWorkbench: @escaping () -> Void,
     workItemActions: WorkItemQuickActionsModel, selectedSourcesByDomain: Binding<[String: String]>,
-    domainView: String = "all"
+    domainView: String = "all", today: TodayFocusModel? = nil
   ) {
     self.snapshot = snapshot
     self.loading = loading
+    self.today = today
     self.navigate = navigate
     self.refresh = refresh
     self.showWorkbench = showWorkbench
@@ -138,6 +143,8 @@ struct WorkItemsOverviewView: View {
           // Keep the table mounted, but only build and observe login controls while needed.
           if source.browser == nil {
             let login = account?.offersLogin(integrationID: source.integrationId, state: source.state) == true
+            let oauth =
+              !login && !source.cached && source.state == "disconnected" && source.oauth != nil && today != nil
             let alternative = WorkSourcePresentation.bestAvailableSource(in: snapshot.sources, excluding: source.key)
             VStack(alignment: .leading, spacing: 12) {
               HStack(alignment: .top, spacing: 12) {
@@ -152,9 +159,11 @@ struct WorkItemsOverviewView: View {
                   Text(
                     login
                       ? text.copy("登录云乐坊账号", "Sign In with YunLeFun")
-                      : source.state == "disconnected"
-                        ? text.copy("此来源尚未连接", "Source Not Connected")
-                        : text.copy("待办暂不可用", "Tasks Unavailable")
+                      : oauth
+                        ? text.copy("连接 \(source.title) 账号", "Connect your \(source.title) account")
+                        : source.state == "disconnected"
+                          ? text.copy("此来源尚未连接", "Source Not Connected")
+                          : text.copy("待办暂不可用", "Tasks Unavailable")
                   )
                   .font(.headline)
                   Text(
@@ -162,7 +171,9 @@ struct WorkItemsOverviewView: View {
                       ? text.copy(
                         "可使用系统浏览器中已登录的云乐坊账号，授权后自动刷新待办。",
                         "Continue with YunLeFun in your system browser. Tasks refresh after approval.")
-                      : text.copy("打开来源检查连接，然后重新读取。", "Open the source to check its connection, then reload.")
+                      : oauth
+                        ? text.copy("在浏览器中授权后，待办会自动刷新。", "Approve in your browser to refresh tasks automatically.")
+                        : text.copy("打开来源检查连接，然后重新读取。", "Open the source to check its connection, then reload.")
                   )
                   .font(.callout)
                   .foregroundStyle(.secondary)
@@ -174,6 +185,10 @@ struct WorkItemsOverviewView: View {
               HStack(spacing: 10) {
                 if login, let account {
                   YunleLoginButtons(account: account)
+                } else if oauth, let today {
+                  WorkSourceConnectButton(today: today, source: source).id(source.key)
+                  Button(text.copy("连接设置", "Connection Settings")) { navigate(source.path) }
+                    .buttonStyle(.borderless)
                 } else {
                   Button(text.copy("打开来源", "Open Source")) { navigate(source.path) }
                     .buttonStyle(.bordered)
@@ -223,5 +238,39 @@ struct WorkItemsOverviewView: View {
       }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, NativePageLayout.horizontalInset).padding(
         .vertical, 8)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct WorkSourceConnectButton: View {
+  let today: TodayFocusModel
+  let source: TodayFocusSnapshot.Source
+  @State private var waiting = false
+  @State private var failed = false
+  private var text: L10n { .text }
+
+  var body: some View {
+    Button {
+      failed = false
+      waiting.toggle()
+    } label: {
+      if waiting {
+        Text(text.copy("停止等待授权", "Stop Waiting for Approval"))
+      } else {
+        Text(failed ? text.copy("重新授权", "Try Again") : text.copy("连接 \(source.title)", "Connect \(source.title)"))
+      }
+    }
+    .buttonStyle(.borderedProminent)
+    .onDisappear { waiting = false }
+    .task(id: waiting) {
+      guard waiting else { return }
+      let connected = await today.connectSource(source)
+      guard !Task.isCancelled else { return }
+      failed = !connected
+      waiting = false
+    }
+    if failed {
+      Text(text.copy("未能连接，请重试或检查设置。", "Couldn’t connect. Retry or check settings."))
+        .foregroundStyle(.secondary)
+    }
   }
 }

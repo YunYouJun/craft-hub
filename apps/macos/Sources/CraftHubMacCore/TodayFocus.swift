@@ -15,12 +15,18 @@ public struct TodayFocusSnapshot: Codable, Sendable {
     public let count: Int
     public let icon: String?
     public let accountLabel: String?
+    public struct OAuth: Codable, Sendable {
+      public let action: String
+      public let status: String
+      public let revision: String
+    }
+    public let oauth: OAuth?
     public let browser: TodayWorkBrowser?
     public var id: String { key }
     public init(
       key: String, integrationId: String? = nil, domain: String? = nil, title: String, sectionTitle: String? = nil,
       path: String, state: String, complete: Bool, cached: Bool, count: Int, icon: String? = nil,
-      accountLabel: String? = nil, browser: TodayWorkBrowser? = nil
+      accountLabel: String? = nil, oauth: OAuth? = nil, browser: TodayWorkBrowser? = nil
     ) {
       self.key = key
       self.integrationId = integrationId
@@ -34,6 +40,7 @@ public struct TodayFocusSnapshot: Codable, Sendable {
       self.count = count
       self.icon = icon
       self.accountLabel = accountLabel
+      self.oauth = oauth
       self.browser = browser
     }
   }

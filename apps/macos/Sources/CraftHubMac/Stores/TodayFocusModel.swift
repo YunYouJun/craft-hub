@@ -1,3 +1,4 @@
+import AppKit
 import CraftHubMacCore
 import Foundation
 import Observation
@@ -225,6 +226,50 @@ final class TodayFocusModel {
     }
     loadedAt = nil
     workItemsRevision += 1
+  }
+
+  /// The runtime binds the explicit click to the reviewed form and handles the browser callback.
+  func connectSource(
+    _ source: TodayFocusSnapshot.Source, pollInterval: Duration = .seconds(3),
+    open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  ) async -> Bool {
+    guard !Task.isCancelled, let client, !source.cached, source.state == "disconnected",
+      let integration = source.integrationId, let oauth = source.oauth, !oauth.revision.isEmpty
+    else { return false }
+    let stamp = invalidationGeneration
+    let language = IntegrationValue.string(locale)
+    // Stop waiting when the runtime's ten-minute browser authorization expires.
+    let deadline = ContinuousClock.now + .seconds(600)
+    do {
+      let result = try await client.integrationPresentation(
+        integration: integration, action: oauth.action,
+        input: ["method": .string("oauth"), "locale": language], confirmed: true,
+        reviewedAction: ["operation": "connection.update", "effect": "local-write"],
+        reviewedConnection: oauth.revision)
+      guard !Task.isCancelled, stamp == invalidationGeneration, result.kind == "connection",
+        let connection = result.connection
+      else { return false }
+      if connection.connected {
+        await refreshWorkItems()
+        return true
+      }
+      guard let url = WorkItemText.externalURL(connection.authorizationUrl), open(url) else { return false }
+      while ContinuousClock.now < deadline {
+        try await Task.sleep(for: pollInterval)
+        guard !Task.isCancelled, stamp == invalidationGeneration, ContinuousClock.now < deadline else { return false }
+        let status = try await client.integrationPresentation(
+          integration: integration, action: oauth.status, input: ["locale": language],
+          reviewedAction: ["operation": "connection.status", "effect": "remote-read"])
+        guard !Task.isCancelled, stamp == invalidationGeneration, status.kind == "connection",
+          let current = status.connection
+        else { return false }
+        if current.connected {
+          await refreshWorkItems()
+          return true
+        }
+      }
+    } catch { return false }
+    return false
   }
 
   func refreshWorkItems() async {

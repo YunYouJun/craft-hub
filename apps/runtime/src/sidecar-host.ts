@@ -32,11 +32,22 @@ function sameSecret(value: string | null | undefined, secret: string): boolean {
   return candidate.length === expected.length && timingSafeEqual(candidate, expected)
 }
 
+// The system browser has no host session. Only the integration registry can redeem the one-use state.
+function isIntegrationReturn(request: IncomingMessage, origin: string): boolean {
+  if (request.method !== 'GET' || !request.url || !/^\/api\/integrations\/[a-z0-9][a-z0-9._-]*\/callback\?/.test(request.url))
+    return false
+  const params = new URL(request.url, origin).searchParams
+  const states = params.getAll('state')
+  const outcomes = [...params.getAll('code'), ...params.getAll('error')]
+  return states.length === 1 && !!states[0]?.trim() && outcomes.length === 1 && !!outcomes[0]?.trim()
+}
+
 /**
  * Accept one bootstrap request carrying the secret, then only requests on the loopback origin that present the
  * HttpOnly session cookie it set. The native client receives a separate API-only bearer token over the parent pipe;
  * it never enters a URL, web content, persistent storage, or a cookie. Both credentials expire with this process.
  * The exact agent-access endpoint authenticates its own revocable read grant, independently of the native session.
+ * A browser returning from OAuth can reach only the dedicated callback and receives no host session.
  */
 export function createSessionGuard(secret: string, nativeApiToken?: string): SidecarSessionGuard {
   let origin: string | undefined
@@ -70,6 +81,8 @@ export function createSessionGuard(secret: string, nativeApiToken?: string): Sid
       }
       const cookie = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))
       if (sameSecret(cookie?.slice(cookieName.length + 1), activeSecret))
+        return true
+      if (isIntegrationReturn(request, origin))
         return true
       if (!bootstrapped && request.method === 'GET' && request.url?.startsWith(`${hostPrefix}bootstrap?`)) {
         const url = new URL(request.url, origin)
