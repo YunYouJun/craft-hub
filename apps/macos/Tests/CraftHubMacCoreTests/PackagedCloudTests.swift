@@ -27,8 +27,7 @@ func packagedSidecarConnectsSyncsAndRevokesThroughTheProductionPipeAndIsolatedKe
     timeout.cancel()
     try? input.fileHandleForWriting.close()
     try? output.fileHandleForReading.close()
-    if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-    child.waitUntilExit()
+    stopRunningFixtureProcess(child)
   }
   var prelude = Data()
   while !prelude.contains(10) {

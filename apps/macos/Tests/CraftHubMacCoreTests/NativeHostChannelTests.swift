@@ -129,8 +129,7 @@ private func handshakeFrame() throws -> Data {
       timeout.cancel()
       try? input.fileHandleForWriting.close()
       try? output.fileHandleForReading.close()
-      if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-      child.waitUntilExit()
+      stopRunningFixtureProcess(child)
     }
     var connections = 0
     while true {
