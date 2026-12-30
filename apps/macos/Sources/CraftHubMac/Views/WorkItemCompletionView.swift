@@ -21,7 +21,10 @@ struct WorkItemCompletionButton: View {
     }
     .buttonStyle(.plain).foregroundStyle(.secondary)
     .disabled(actions.pending || !target.canCompleteInline)
-    .accessibilityLabel(text.copy("完成：", "Complete: ") + target.item.title)
+    .accessibilityLabel(
+      (target.personalCompletion
+        ? text.copy("只完成我的部分：", "Complete my part of ") : text.copy("完成：", "Complete: ")) + target.item.title
+    )
     .help(
       target.canCompleteInline
         ? (target.personalCompletion
@@ -39,8 +42,12 @@ struct WorkItemCompletionBanner: View {
     VStack(alignment: .leading, spacing: 8) {
       if let notice = model.notice {
         HStack(spacing: 12) {
-          Label(text.copy("已完成：", "Completed: ") + notice.target.item.title, systemImage: "checkmark.circle")
-            .lineLimit(2).textSelection(.enabled)
+          Label(
+            (notice.target.personalCompletion
+              ? text.copy("我的部分已完成：", "Completed my part of ") : text.copy("已完成：", "Completed: "))
+              + notice.target.item.title, systemImage: "checkmark.circle"
+          )
+          .lineLimit(2).textSelection(.enabled)
           Spacer(minLength: 8)
           if notice.target.isCloudTodo {
             Button(text.copy("撤销", "Undo")) { Task { await model.undo() } }

@@ -731,6 +731,35 @@ describe('shared work items overview', () => {
     const task = (title: string, extra: Partial<IntegrationEntity> = {}): IntegrationEntity => ({ ...ownedItem('todos', title), id: title, sourceRef: { providerId: 'tasks', instanceId: 'todos', accountId: 'me', containerId: 'list-1', kind: 'task', itemId: title }, status: 'inProgress', statusCategory: 'active', statusUpdateAvailable: true, ...extra })
     const titles = () => source().findAll('.daily-row-title').map(row => row.text())
 
+    it.each([true, false])('labels personal completion clearly and never offers undo (compact %s)', async (compact) => {
+      useWorkbenchStore().integrationContributions = [completableSource()]
+      const item = task('Review', { metadata: { personalCompletion: true }, status: 'proceed' })
+      vi.mocked(api.invokeIntegrationAction).mockImplementation(async (_id, actionId) =>
+        actionId === 'list' ? page([item]) : { ...item, status: 'finished', statusCategory: 'done' })
+      await open({ compact })
+      const button = source().get('[role="checkbox"]')
+      expect(button.attributes()).toMatchObject({ 'aria-label': 'Complete my part of Review', 'title': 'Complete my part only' })
+      await button.trigger('click')
+      await flushPromises()
+      const notice = source().get('.home-completion')
+      expect(notice.text()).toContain('Completed my part of “Review”')
+      expect(notice.find('button').exists()).toBe(false)
+      expect(source().find('[role="checkbox"]').exists()).toBe(false)
+    })
+
+    it('keeps personal work visible if the completion receipt belongs to a different account', async () => {
+      useWorkbenchStore().integrationContributions = [completableSource()]
+      const item = task('Review', { metadata: { personalCompletion: true }, status: 'proceed' })
+      vi.mocked(api.invokeIntegrationAction).mockImplementation(async (_id, actionId) =>
+        actionId === 'list' ? page([item]) : { ...item, sourceRef: { ...item.sourceRef!, accountId: 'other' }, statusCategory: 'done' })
+      await open({ compact: true })
+      await source().get('[role="checkbox"]').trigger('click')
+      await flushPromises()
+      expect(titles()).toEqual(['Review'])
+      expect(source().text()).toContain('Check the task')
+      expect(source().find('.home-completion').exists()).toBe(false)
+    })
+
     it('completes a task in place, undoes it with its native status and never reloads the account', async () => {
       useWorkbenchStore().integrationContributions = [completableSource()]
       let settle!: () => void
@@ -751,7 +780,7 @@ describe('shared work items overview', () => {
       expect(source().get('[role="checkbox"]').attributes()).toMatchObject({ 'aria-checked': 'true', 'disabled': '' })
       settle()
       await flushPromises()
-      expect(api.invokeIntegrationAction).toHaveBeenCalledExactlyOnceWith('todos', 'status', expect.objectContaining({ itemId: 'Take medicine', sourceRef: expect.objectContaining({ itemId: 'Take medicine' }), statusCategory: 'done' }), undefined, true, { broadcast: false })
+      expect(api.invokeIntegrationAction).toHaveBeenCalledExactlyOnceWith('todos', 'status', expect.objectContaining({ itemId: 'Take medicine', sourceRef: expect.objectContaining({ itemId: 'Take medicine' }), statusCategory: 'done' }), undefined, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } })
       expect(titles()).toEqual(['Dentist'])
       expect(source().get('.home-completion').text()).toContain('Completed “Take medicine”')
 
@@ -759,7 +788,7 @@ describe('shared work items overview', () => {
       await button('Undo').trigger('click')
       settle()
       await flushPromises()
-      expect(api.invokeIntegrationAction).toHaveBeenCalledExactlyOnceWith('todos', 'status', expect.objectContaining({ statusCategory: 'open', status: 'inProgress' }), undefined, true, { broadcast: false })
+      expect(api.invokeIntegrationAction).toHaveBeenCalledExactlyOnceWith('todos', 'status', expect.objectContaining({ statusCategory: 'open', status: 'inProgress' }), undefined, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } })
       expect(titles()).toEqual(['Take medicine', 'Dentist'])
       expect(source().find('.home-completion').exists()).toBe(false)
     })

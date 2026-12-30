@@ -33,6 +33,7 @@ export function workItemActionTarget(item: IntegrationEntity, page: IntegrationE
       ...(item.metadata
         ? { metadata: Object.fromEntries(Object.entries(item.metadata).filter(([name, value]) =>
             (name === 'todoVersion' && Number.isSafeInteger(value))
+            || (name === 'updatedAtLocal' && item.metadata?.personalCompletion === true && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(value))
             || (name === 'canDelete' && typeof value === 'boolean')
             || (name === 'membershipInstanceId' && typeof value === 'string')
             || ['workspaceId', 'containerId', 'projectId', 'listId', 'type', 'personalCompletion', 'sourceAppBundleId'].includes(name))) }

@@ -7,7 +7,7 @@ const DocumentSpacesWorkbench = lazyComponent(() => import('./DocumentSpacesWork
 <script setup lang="ts">
 import type { ConfigurationManagementPage, IntegrationActionResult, IntegrationConnectionStatus, IntegrationEntityPage } from 'craft-hub'
 import type { WorkbenchIntegrationView } from './store'
-import { workItemIdentityKey } from 'craft-hub/work-items'
+import { workItemCompletionActionId, workItemIdentityKey } from 'craft-hub/work-items'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { Badge } from './components/ui/badge'
@@ -16,7 +16,6 @@ import { Input } from './components/ui/input'
 import { LoadingState } from './components/ui/loading'
 import { FormSelect } from './components/ui/select'
 import ConfigurationManager from './ConfigurationManager.vue'
-import { completionActionId } from './home-work-data'
 import { useI18n } from './i18n'
 import { integrationMutationPending } from './integration-mutations'
 import IntegrationActionForm from './IntegrationActionForm.vue'
@@ -245,7 +244,7 @@ function statusActionsFor(block: WorkbenchIntegrationView['blocks'][number]): {
 /** One-step providers (a status write without workflow transitions) complete items from the list. */
 function completionActionsFor(block: WorkbenchIntegrationView['blocks'][number]): { integrationId: string, projectId?: string } | undefined {
   const current = contribution.value
-  if (!current || listReadOnly(block.id) || !completionActionId(current))
+  if (!current || listReadOnly(block.id) || !workItemCompletionActionId(current))
     return undefined
   const blockAction = current.actions.find(action => action.id === block.actionId)
   if (!blockAction || !['work-items.get', 'work-items.list', 'work-items.search'].includes(blockAction.operation))

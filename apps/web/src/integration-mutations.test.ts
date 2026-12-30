@@ -79,6 +79,14 @@ it('does not submit after a native protection failure and releases navigation af
   expect(integrationMutationPending()).toBe(false)
 })
 
+it('pins the confirmed completion operation even when the caller patches its own cache', async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response('{}'))
+  vi.stubGlobal('fetch', fetcher)
+  const reviewedAction = { operation: 'work-items.update-status', effect: 'remote-write' } as const
+  await api.invokeIntegrationAction('fixture', 'finish', { itemId: 'one' }, undefined, true, { broadcast: false, reviewedAction })
+  expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toEqual({ input: { itemId: 'one' }, confirmed: true, reviewedAction })
+})
+
 it('keeps ordinary reads available in browsers without claiming a native mutation', async () => {
   const report = vi.fn()
   window.craftHubDesktop = { setWorkbenchOperationPending: report }

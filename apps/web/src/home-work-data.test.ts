@@ -2,11 +2,12 @@
 
 import type { IntegrationEntity, IntegrationEntityPage, ResolvedIntegrationContribution } from 'craft-hub'
 import { flushPromises, mount } from '@vue/test-utils'
+import { workItemCompletionActionId } from 'craft-hub/work-items'
 import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, nextTick } from 'vue'
 import { api, ApiRequestError } from './api'
-import { completionActionId, connectionKey, useHomeWorkDataStore } from './home-work-data'
+import { connectionKey, useHomeWorkDataStore } from './home-work-data'
 import { useI18n } from './i18n'
 import { emitIntegrationChange } from './integration-action-events'
 import { homeWorkSources } from './personal-workbench'
@@ -509,17 +510,37 @@ describe('shared home work data', () => {
     await refreshing
     expect(data.stateFor(first!).page!.items[0]).toMatchObject({ title: 'Previous task', statusCategory: 'done' })
     expect(data.stateFor(second!).page!.items[0]).toMatchObject({ statusCategory: 'done' })
-    expect(api.invokeIntegrationAction).toHaveBeenCalledWith('tasks', 'complete', expect.objectContaining({ itemId: 'Previous task', statusCategory: 'done' }), undefined, true, { broadcast: false })
+    expect(api.invokeIntegrationAction).toHaveBeenCalledWith('tasks', 'complete', expect.objectContaining({ itemId: 'Previous task', statusCategory: 'done' }), undefined, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } })
     expect(vi.mocked(api.invokeIntegrationAction).mock.calls.filter(([, action]) => action === 'list')).toHaveLength(1)
   })
 
   it('exposes completion only for direct status actions without workflow transitions', () => {
     const tasks = contribution()
-    expect(completionActionId(tasks)).toBeUndefined()
+    expect(workItemCompletionActionId(tasks)).toBeUndefined()
     tasks.actions.push({ id: 'complete', title: 'Complete', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always', effectiveConfirmation: 'always' })
-    expect(completionActionId(tasks)).toBe('complete')
+    expect(workItemCompletionActionId(tasks)).toBe('complete')
+    const direct = tasks.actions.at(-1)!
+    direct.effectiveConfirmation = 'risk-based'
+    expect(workItemCompletionActionId(tasks)).toBeUndefined()
+    direct.effectiveConfirmation = 'always'
     tasks.actions.push({ id: 'transitions', title: 'Transitions', operation: 'work-items.transitions', effect: 'remote-read', confirmation: 'never', effectiveConfirmation: 'never' })
-    expect(completionActionId(tasks)).toBeUndefined()
+    expect(workItemCompletionActionId(tasks)).toBeUndefined()
+  })
+
+  it('never reopens personal work or completes it without a writable, active source identity', async () => {
+    const tasks = contribution()
+    tasks.actions.push({ id: 'complete', title: 'Complete', operation: 'work-items.update-status', effect: 'remote-write', confirmation: 'always', effectiveConfirmation: 'always' })
+    useWorkbenchStore().integrationContributions = [tasks]
+    const data = useHomeWorkDataStore()
+    const source = sources()[0]!
+    const item = { ...page().items[0]!, metadata: { personalCompletion: true }, status: 'proceed', statusUpdateAvailable: true }
+    await expect(data.setCompletion(source, item, false)).rejects.toThrow()
+    await expect(data.setCompletion(source, { ...item, statusUpdateAvailable: false }, true)).rejects.toThrow()
+    await expect(data.setCompletion(source, { ...item, statusCategory: 'done' }, true)).rejects.toThrow()
+    await expect(data.setCompletion(source, { ...item, sourceRef: undefined }, true)).rejects.toThrow()
+    expect(api.invokeIntegrationAction).not.toHaveBeenCalled()
+    vi.mocked(api.invokeIntegrationAction).mockResolvedValueOnce({ ...item, statusCategory: 'active' })
+    await expect(data.setCompletion(source, item, true)).rejects.toThrow('Check the task')
   })
 
   it('defers an external invalidation until a local completion settles, then requests a fresh snapshot', async () => {

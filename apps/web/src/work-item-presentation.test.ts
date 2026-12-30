@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatWorkItemDueDate, formatWorkItemTimestamp, isWorkItemDueToday, isWorkItemOverdue } from './work-item-presentation'
+import { formatWorkItemDueDate, formatWorkItemTimestamp, isWorkItemDueToday, isWorkItemOverdue, workItemCompletionAttributes, workItemCompletionNotice } from './work-item-presentation'
+
+it('distinguishes personal completion from completing an entire task in Chinese', () => {
+  const item = { id: 'review', title: '核对版本', metadata: { personalCompletion: true } }
+  expect(workItemCompletionAttributes(item, 'zh-CN')).toEqual({ 'aria-label': '只完成我的部分：核对版本', 'title': '只完成我的部分' })
+  expect(workItemCompletionNotice(item, 'zh-CN')).toBe('我的部分已完成：「核对版本」')
+  expect(workItemCompletionNotice({ ...item, metadata: {} }, 'zh-CN')).toBe('已完成「核对版本」')
+})
 
 describe('work item dates', () => {
   it('keeps a local deadline at its provider wall time in either UI language', () => {

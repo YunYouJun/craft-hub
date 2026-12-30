@@ -19,8 +19,12 @@ extension WorkItemActionTarget {
   var personalCompletion: Bool {
     item.sourceRef?.kind == "todo" && item.metadata?["personalCompletion"] == .bool(true)
   }
+  func matchesPersonalCompletion(_ receipt: IntegrationPresentation.Entity) -> Bool {
+    receipt.id == item.id && receipt.sourceRef == item.sourceRef && !receipt.active && receipt.statusCategory == "done"
+  }
   var showsCompletion: Bool {
-    (isCloudTodo && item.statusUpdateAvailable != false) || (personalCompletion && item.active)
+    (isCloudTodo && item.statusUpdateAvailable != false)
+      || (personalCompletion && item.active && item.statusUpdateAvailable == true)
   }
   var canCompleteInline: Bool {
     showsCompletion && !readOnly && item.active && item.archived != true && item.statusUpdateAvailable == true
@@ -179,8 +183,8 @@ extension WorkItemActionTarget {
       guard
         undoing
           ? receipt.status == original.item.status && receipt.active
-          : !receipt.active
-            && (target.personalCompletion ? receipt.statusCategory == "done" : receipt.status == "completed")
+          : target.personalCompletion
+            ? target.matchesPersonalCompletion(receipt) : !receipt.active && receipt.status == "completed"
       else { throw RuntimeAPIError.invalidResponse }
       let updated = target.item.merging(receipt)
       notice = undoing ? nil : Notice(target: original, receipt: updated)

@@ -104,7 +104,11 @@ async function runCommand(projectId: string, capabilityId: string, inputs: Comma
 }
 
 /** Confirmed writes invalidate cached reads unless the caller applies the returned entity itself (`broadcast: false`). */
-async function invokeIntegrationAction<T extends IntegrationActionResult = IntegrationActionResult>(integrationId: string, actionId: string, input: Record<string, unknown> = {}, projectId?: string, confirmed = false, options: { broadcast?: boolean, reviewedConnection?: string } = {}): Promise<T> {
+async function invokeIntegrationAction<T extends IntegrationActionResult = IntegrationActionResult>(integrationId: string, actionId: string, input: Record<string, unknown> = {}, projectId?: string, confirmed = false, options: {
+  broadcast?: boolean
+  reviewedConnection?: string
+  reviewedAction?: Pick<ResolvedIntegrationContribution['actions'][number], 'operation' | 'effect'>
+} = {}): Promise<T> {
   const broadcast = confirmed && options.broadcast !== false
   if (broadcast)
     emitIntegrationChange({ integrationId, phase: 'start' })
@@ -116,6 +120,7 @@ async function invokeIntegrationAction<T extends IntegrationActionResult = Integ
       body: JSON.stringify({
         input,
         confirmed,
+        reviewedAction: options.reviewedAction,
         ...(options.reviewedConnection && { reviewedConnection: options.reviewedConnection, reviewedAction: { operation: 'connection.update', effect: 'local-write' } }),
       }),
     })

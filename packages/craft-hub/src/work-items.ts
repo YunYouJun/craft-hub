@@ -1,4 +1,4 @@
-import type { IntegrationEntity, IntegrationEntityPage } from './integrations'
+import type { IntegrationEntity, IntegrationEntityPage, ResolvedIntegrationContribution } from './integrations'
 import { z } from 'zod'
 
 const identitySchema = z.string().min(1).max(512).refine(
@@ -88,6 +88,13 @@ export function workItemIdentityKey(item: IntegrationEntity): string {
   return item.sourceRef
     ? workItemSourceKey(item.sourceRef)
     : JSON.stringify(['legacy', item.metadata?.workspaceId ?? '', item.metadata?.containerId ?? '', item.metadata?.type ?? '', item.id])
+}
+
+/** Offer one-step completion only for explicitly confirmed remote writes without a workflow. */
+export function workItemCompletionActionId(contribution: Pick<ResolvedIntegrationContribution, 'actions'> | undefined): string | undefined {
+  if (!contribution || contribution.actions.some(action => action.operation === 'work-items.transitions'))
+    return undefined
+  return contribution.actions.find(action => action.operation === 'work-items.update-status' && action.effect === 'remote-write' && action.effectiveConfirmation === 'always')?.id
 }
 
 /** Locate a provider action by its native item ID and complete source scope, preserving legacy metadata inputs. */

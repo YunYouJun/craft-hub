@@ -224,7 +224,8 @@ import Observation
       }
       let current = try await readItem(client, target, action: get, original: pending.item)
       try check(token, epoch)
-      guard current.status == pending.item.status, current.archived != true, current.statusUpdateAvailable != false
+      guard current.status == pending.item.status, current.archived != true, current.statusUpdateAvailable != false,
+        !target.personalCompletion || (current.title == pending.item.title && current.statusUpdateAvailable == true)
       else {
         throw Failure.itemChanged
       }
@@ -238,7 +239,8 @@ import Observation
         reviewedAction: ["operation": "work-items.update-status", "effect": "remote-write"])
       guard token == generation else { return }
       guard epoch == revision, !Task.isCancelled, result.kind == "entity", let receipt = result.entity,
-        pending.item.refersToSameWorkItem(as: receipt)
+        pending.item.refersToSameWorkItem(as: receipt),
+        !target.personalCompletion || target.matchesPersonalCompletion(receipt)
       else { throw RuntimeAPIError.invalidResponse }
       let updated = pending.item.merging(receipt)
       executing = false
@@ -328,6 +330,7 @@ import Observation
     guard let action = actions.transitions else {
       guard item.statusUpdateAvailable == true else { return [] }
       let done = ["done", "resolved", "closed", "cancelled"].contains(item.statusCategory ?? "")
+      if target.personalCompletion && (done || !item.active) { return [] }
       return [
         .init(
           id: done ? "reopen" : "complete",

@@ -33,6 +33,15 @@ it('retains native routing and status without forwarding descriptions or arbitra
   expect(JSON.stringify(target)).not.toMatch(/Full detail|not-for-overview|private|description/)
 })
 
+it('passes a personal completion timestamp to native review without forwarding arbitrary metadata', () => {
+  const timestamp = '2026-10-12 05:01:00'
+  for (const updatedAtLocal of [timestamp, 'private', null]) {
+    const page: IntegrationEntityPage = { items: [{ id: 'task', title: 'Review', metadata: { personalCompletion: true, updatedAtLocal } }] }
+    const target = workItemActionTarget(page.items[0]!, page, { integrationId: 'work' })
+    expect(target.item.metadata?.updatedAtLocal).toBe(updatedAtLocal === timestamp ? timestamp : undefined)
+  }
+})
+
 it('preserves only numeric task versions for reviewed native mutations', () => {
   for (const todoVersion of [7, 'invalid', null, 1.5]) {
     const page: IntegrationEntityPage = { currentUser: { id: 'account' }, items: [{ id: 'task', title: 'Review', assignees: [{ id: 'account' }], metadata: { todoVersion, note: 'private' } }] }

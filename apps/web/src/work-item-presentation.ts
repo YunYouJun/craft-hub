@@ -3,6 +3,23 @@ import type { IconName } from './icons'
 
 export { isWorkItemDueToday, isWorkItemOverdue } from 'craft-hub/work-items'
 
+export function workItemCompletionAttributes(item: IntegrationEntity, locale: string): { 'aria-label': string, 'title': string } {
+  const zh = locale === 'zh-CN'
+  if (item.metadata?.personalCompletion === true) {
+    return {
+      'aria-label': zh ? `只完成我的部分：${item.title}` : `Complete my part of ${item.title}`,
+      'title': zh ? '只完成我的部分' : 'Complete my part only',
+    }
+  }
+  return { 'aria-label': `${zh ? '完成' : 'Complete'} ${item.title}`, 'title': zh ? '标记为已完成' : 'Mark as completed' }
+}
+
+export function workItemCompletionNotice(item: IntegrationEntity, locale: string): string {
+  if (item.metadata?.personalCompletion === true)
+    return locale === 'zh-CN' ? `我的部分已完成：「${item.title}」` : `Completed my part of “${item.title}”`
+  return locale === 'zh-CN' ? `已完成「${item.title}」` : `Completed “${item.title}”`
+}
+
 const dateOnlyOptions: Intl.DateTimeFormatOptions = {
   year: 'numeric',
   month: 'short',

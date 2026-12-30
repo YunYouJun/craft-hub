@@ -2,9 +2,9 @@
 import type { IntegrationEntity, IntegrationEntityPage, WorkbenchDomain, WorkbenchDomainsConfig, WorkbenchDomainView } from 'craft-hub'
 import type { HomeWorkGroup, HomeWorkSource } from './personal-workbench'
 import { homeConnectionAction } from 'craft-hub/personal-workbench'
-import { personalActiveWork, workItemIdentityKey } from 'craft-hub/work-items'
+import { personalActiveWork, workItemCompletionActionId, workItemIdentityKey } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { completionActionId, connectionKey, useHomeWorkDataStore } from './home-work-data'
+import { connectionKey, useHomeWorkDataStore } from './home-work-data'
 import { Button as UiButton } from './components/ui/button'
 import { SkeletonList } from './components/ui/skeleton'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from './components/ui/tabs'
@@ -12,7 +12,7 @@ import { Icon } from './icons'
 import { useI18n } from './i18n'
 import { homeWorkGroups, homeWorkSources, matchesWorkbenchDomainView, resolveIntegrationDomain } from './personal-workbench'
 import { useWorkbenchStore } from './store'
-import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
+import { formatWorkItemDueDate, formatWorkItemTimestamp, workItemCompletionAttributes, workItemCompletionNotice, workItemStatusIcon, workItemTypeIcon } from './work-item-presentation'
 import WorkSession from './WorkSession.vue'
 import TodayFocus from './TodayFocus.vue'
 import VisualIcon from './VisualIcon.vue'
@@ -139,13 +139,13 @@ const completionError = ref<{ sourceKey: string, message: string }>()
 let completionTimer: ReturnType<typeof setTimeout> | undefined
 onUnmounted(() => clearTimeout(completionTimer))
 function canComplete(source: HomeWorkSource, item: IntegrationEntity): boolean {
-  return item.statusUpdateAvailable === true && !states.value[source.key]?.page?.cache && Boolean(completionActionId(store.integrationContributions.find(contribution => contribution.id === source.integrationId)))
+  return item.statusUpdateAvailable === true && !states.value[source.key]?.page?.cache && Boolean(workItemCompletionActionId(store.integrationContributions.find(contribution => contribution.id === source.integrationId)))
 }
 function completionFailure(source: HomeWorkSource, title: string, caught: unknown): void {
   const reason = caught instanceof Error ? caught.message : String(caught)
   completionError.value = { sourceKey: source.key, message: `${copy(`未能更新「${title}」`, `Could not update “${title}”`)}: ${reason}` }
 }
-/** Clicking the circle is the explicit confirmation for this single, reversible task write. */
+/** Clicking the circle is the explicit confirmation for this single task write. */
 async function complete(source: HomeWorkSource, item: IntegrationEntity): Promise<void> {
   const key = workItemIdentityKey(item)
   if (completing.value.has(key))
@@ -286,7 +286,7 @@ function coverageLabel(source: HomeWorkSource): string {
               </div>
             </div>
             <div v-if="completion?.sourceKey === source.key" class="home-source-notice home-completion" role="status">
-              <span><Icon name="check" />{{ copy(`已完成「${completion.previous.title}」`, `Completed “${completion.previous.title}”`) }}</span>
+              <span><Icon name="check" />{{ workItemCompletionNotice(completion.previous, locale) }}</span>
               <UiButton v-if="completion.previous.metadata?.personalCompletion !== true" variant="ghost" size="compact" class="home-text-button" :disabled="completion.undoing" @click="undoCompletion">{{ completion.undoing ? copy('正在撤销…', 'Undoing…') : copy('撤销', 'Undo') }}</UiButton>
             </div>
             <p v-if="completionError?.sourceKey === source.key" class="home-source-notice home-error" role="alert">{{ completionError.message }}</p>
@@ -296,7 +296,7 @@ function coverageLabel(source: HomeWorkSource): string {
                 <WorkCollectionBrowser v-if="classifiedPage(states[source.key]?.page)" :page="states[source.key]!.page!" :compact="compact" :wide="tabbed">
                   <template #item="{ item, showCollection }">
                     <div class="home-work-row daily-row" :class="{ 'is-completing': completing.has(workItemIdentityKey(item)) }">
-                      <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" :aria-label="`${copy('完成', 'Complete')} ${item.title}`" :title="copy('标记为已完成', 'Mark as completed')" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
+                      <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
                       <button class="home-work-item daily-row-main" :title="`${item.title} · ${item.id}`" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">
                         <VisualIcon v-if="!canComplete(source, item)" :icon="item.icon" :fallback="workItemTypeIcon(item)" class="home-item-symbol" />
                         <span class="home-work-copy daily-row-copy">
@@ -319,7 +319,7 @@ function coverageLabel(source: HomeWorkSource): string {
                 </WorkCollectionBrowser>
                 <div v-else class="daily-list motion-reveal-list">
                   <div v-for="item in visibleItems(source)" :key="workItemIdentityKey(item)" class="home-work-row daily-row" :class="{ 'is-completing': completing.has(workItemIdentityKey(item)) }">
-                    <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" :aria-label="`${copy('完成', 'Complete')} ${item.title}`" :title="copy('标记为已完成', 'Mark as completed')" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
+                    <button v-if="canComplete(source, item)" type="button" role="checkbox" class="home-complete" :aria-checked="completing.has(workItemIdentityKey(item))" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(workItemIdentityKey(item))" @click="complete(source, item)"><Icon :name="completing.has(workItemIdentityKey(item)) ? 'check' : 'pending'" /></button>
                     <button class="home-work-item daily-row-main" :title="`${item.title} · ${item.id}`" @click="emit('openIntegration', source.integrationId, source.viewId, 'global')">
                       <VisualIcon v-if="!canComplete(source, item)" :icon="item.icon" :fallback="workItemTypeIcon(item)" class="home-item-symbol" />
                       <span class="home-work-copy daily-row-copy">

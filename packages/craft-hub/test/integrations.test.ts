@@ -318,6 +318,15 @@ describe('work-item result boundary', () => {
     return { registry, resolved: registry.resolve([contribution({ actions, views: [] })]).integrations[0]! }
   }
 
+  it.each(['get', 'list', 'search'])('keeps %s read-only when a newer provider offers personal completion to an older manifest', async (actionId) => {
+    const personal = { ...item, metadata: { personalCompletion: true }, statusUpdateAvailable: true }
+    const { registry, resolved } = setup(personal)
+    const result = await registry.invoke({ contribution: resolved, actionId })
+    const expected = { statusUpdateAvailable: false }
+    expect(result).toMatchObject(actionId === 'get' ? expected : { items: [expected] })
+    expect(personal.statusUpdateAvailable).toBe(true)
+  })
+
   it('supplies the actual host integration instance to reusable providers and overrides caller context', async () => {
     let instanceId: string | undefined
     const registry = new IntegrationRegistry([provider({ workItems: {

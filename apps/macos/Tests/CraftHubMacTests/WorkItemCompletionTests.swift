@@ -73,7 +73,9 @@ actor CompletionFixture {
       // The shipped To Do provider has no work-items.get operation.
       json = ["integrations": [["id": "todos", "actions": actions, "views": []]], "diagnostics": []]
     } else if action == "connection" {
-      json = ["version": 1, "kind": "connection", "connection": ["connected": true, "session": ["cacheKey": account]]]
+      var connection: [String: Any] = ["connected": true]
+      if !personal { connection["session"] = ["cacheKey": account] }
+      json = ["version": 1, "kind": "connection", "connection": connection]
     } else if action == "rename" {
       var receipt = completionEntity(container: "shared:list")
       receipt["title"] = "Revised"
@@ -100,7 +102,8 @@ actor CompletionFixture {
         json = [
           "version": 1, "kind": "entity",
           "entity": completionEntity(
-            status: status, container: wrongReceipt ? "other-list" : "inbox", personal: personal),
+            status: personal && wrongReceipt ? "inProgress" : status,
+            container: !personal && wrongReceipt ? "other-list" : "inbox", personal: personal),
         ]
       }
     }
@@ -284,6 +287,20 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   #expect(await fixture.writes.count == 1)
 }
 
+@MainActor @Test func personalCompletionRequiresExplicitWriteAvailability() throws {
+  for writable: Bool? in [true, false, nil] {
+    var json = completionEntity(personal: true)
+    json["statusUpdateAvailable"] = writable
+    let target = WorkItemActionTarget(
+      integrationId: "todos",
+      item: try JSONDecoder().decode(
+        IntegrationPresentation.Entity.self, from: JSONSerialization.data(withJSONObject: json)),
+      accountKey: try completionTarget().accountKey)
+    #expect(target.showsCompletion == (writable == true))
+    #expect(target.canCompleteInline == (writable == true))
+  }
+}
+
 @MainActor @Test func personalCompletionReadsScopedDetailOnceAndNeverReopens() async throws {
   let fixture = CompletionFixture()
   await fixture.usePersonalProvider()
@@ -300,9 +317,32 @@ func completionTarget(readOnly: Bool = false, writable: Bool = true, sharedDelet
   actions.close()
   await actions.completion.complete(target)
   #expect(actions.completion.notice?.receipt.status == "finished")
+  #expect(actions.completion.notice?.receipt.statusCategory == "done")
   await actions.completion.undo()
   #expect(await fixture.writes.count == 1)
   #expect(await fixture.requests.filter { $0.url!.lastPathComponent == "connection" }.count == 1)
+}
+
+@MainActor @Test func personalCompletionDetailRejectsAnActiveReceiptAndNeverRetries() async throws {
+  let fixture = CompletionFixture()
+  await fixture.usePersonalProvider()
+  await fixture.configure(wrongReceipt: true)
+  let actions = try completionModel(fixture)
+  let target = WorkItemActionTarget(
+    integrationId: "todos",
+    item: try JSONDecoder().decode(
+      IntegrationPresentation.Entity.self,
+      from: JSONSerialization.data(withJSONObject: completionEntity(personal: true))),
+    accountKey: try completionTarget().accountKey)
+  var applied = 0
+  actions.completed = { _ in applied += 1 }
+  await actions.open(target)
+  actions.prepareReview()
+  let review = try #require(actions.review)
+  await actions.confirm(review)
+  #expect(actions.uncertain && applied == 0)
+  await actions.confirm(review)
+  #expect(await fixture.writes.count == 1)
 }
 
 @MainActor @Test func cloudTodoLinksOnlyTargetPersonalTasks() {

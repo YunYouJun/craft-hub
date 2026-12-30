@@ -1,6 +1,6 @@
-import type { IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage, ResolvedIntegrationContribution } from 'craft-hub'
+import type { IntegrationConnectionStatus, IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
-import { workItemActionInput, workItemIdentityKey } from 'craft-hub/work-items'
+import { isActiveWorkItem, workItemActionInput, workItemCompletionActionId, workItemIdentityKey } from 'craft-hub/work-items'
 import { defineStore } from 'pinia'
 import { onScopeDispose, reactive, ref, watch } from 'vue'
 import { api, ApiRequestError } from './api'
@@ -36,13 +36,6 @@ const freshnessMs = 60_000
 /** Connection inputs identify account scopes independently of each list's query. */
 export function connectionKey(source: HomeWorkSource): string {
   return JSON.stringify([source.integrationId, source.connection?.actionId, Object.entries(source.connection?.input ?? {}).sort(([left], [right]) => left.localeCompare(right))])
-}
-
-/** A direct status action without workflow transitions supports one-step completion of available items. */
-export function completionActionId(contribution: Pick<ResolvedIntegrationContribution, 'actions'> | undefined): string | undefined {
-  if (!contribution || contribution.actions.some(action => action.operation === 'work-items.transitions'))
-    return undefined
-  return contribution.actions.find(action => action.operation === 'work-items.update-status')?.id
 }
 
 /** Session memory survives page navigation; account snapshots never enter browser persistence. */
@@ -281,9 +274,11 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
    */
   async function setCompletion(source: Pick<HomeWorkSource, 'integrationId'>, item: IntegrationEntity, done: boolean, projectId?: string): Promise<IntegrationEntity> {
     const { integrationId } = source
-    const actionId = completionActionId(workbench.integrationContributions.find(contribution => contribution.id === integrationId))
-    if (!actionId)
+    const actionId = workItemCompletionActionId(workbench.integrationContributions.find(contribution => contribution.id === integrationId))
+    const personal = item.metadata?.personalCompletion === true
+    if (!actionId || (personal && (!done || !isActiveWorkItem(item) || !item.status || item.statusUpdateAvailable !== true || item.sourceRef?.instanceId !== integrationId)))
       throw new Error(copy('此来源不支持直接完成待办。', 'This source cannot complete tasks directly.'))
+    const identity = workItemIdentityKey(item)
     mutations.set(integrationId, (mutations.get(integrationId) ?? 0) + 1)
     // A read that started before the write could otherwise restore the previous status.
     for (const [key, record] of catalog) {
@@ -294,11 +289,12 @@ export const useHomeWorkDataStore = defineStore('home-work-data', () => {
       const result = await api.invokeIntegrationAction<IntegrationEntity>(integrationId, actionId, {
         ...workItemActionInput(item),
         title: item.title,
-        ...(item.metadata?.personalCompletion === true ? { currentStatus: item.status } : {}),
+        ...(personal ? { currentStatus: item.status } : {}),
         statusCategory: done ? 'done' : 'open',
         ...(!done && item.status ? { status: item.status } : {}),
-      }, projectId, true, { broadcast: false })
-      const identity = workItemIdentityKey(item)
+      }, projectId, true, { broadcast: false, reviewedAction: { operation: 'work-items.update-status', effect: 'remote-write' } })
+      if (personal && (result?.statusCategory !== 'done' || result.id !== item.id || !result.sourceRef || workItemIdentityKey(result) !== identity))
+        throw new Error(copy('未能确认个人完成结果，请先核对待办状态再决定是否重试。', 'Could not verify personal completion. Check the task before retrying.'))
       for (const [key, record] of catalog) {
         const page = states[key]?.page
         if (record.source.integrationId === integrationId && page)

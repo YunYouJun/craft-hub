@@ -3,7 +3,7 @@ import type { ResourcePage, ResourcePageAdapter } from './resource-pages'
 import type { WorkItemDueDate, WorkItemPersonalMembership, WorkItemSourceRef } from './work-items'
 import { satisfies, validRange } from 'semver'
 import { z } from 'zod'
-import { workItemFieldsSchema, workItemPageFieldsSchema } from './work-items'
+import { workItemCompletionActionId, workItemFieldsSchema, workItemPageFieldsSchema } from './work-items'
 
 export const integrationEffectSchema = z.enum(['local-read', 'local-write', 'remote-read', 'remote-write'])
 export const integrationConfirmationSchema = z.enum(['never', 'risk-based', 'always'])
@@ -523,14 +523,14 @@ export class IntegrationRegistry {
       }
       case 'configuration.update': return requireMethod(provider.configurationManagement?.update ?? provider.configuration?.update, action.operation)(context, input)
       case 'configuration.list': return requireMethod(provider.configuration?.list, action.operation)(context, input)
-      case 'work-items.create': return validateWorkItem(await requireMethod(provider.workItems?.create, action.operation)(context, input), provider.id, options.contribution.id)
-      case 'work-items.get': return validateWorkItem(await requireMethod(provider.workItems?.get, action.operation)(context, input), provider.id, options.contribution.id)
-      case 'work-items.search': return validateWorkItemPage(await requireAdapter(provider.workItems, action.operation).search(context, query), provider.id, options.contribution.id)
-      case 'work-items.list': return validateWorkItemPage(await requireAdapter(provider.workItems, action.operation).list(context, query), provider.id, options.contribution.id)
+      case 'work-items.create': return validateWorkItem(await requireMethod(provider.workItems?.create, action.operation)(context, input), options.contribution)
+      case 'work-items.get': return validateWorkItem(await requireMethod(provider.workItems?.get, action.operation)(context, input), options.contribution)
+      case 'work-items.search': return validateWorkItemPage(await requireAdapter(provider.workItems, action.operation).search(context, query), options.contribution)
+      case 'work-items.list': return validateWorkItemPage(await requireAdapter(provider.workItems, action.operation).list(context, query), options.contribution)
       case 'work-items.transitions': return requireMethod(provider.workItems?.transitions, action.operation)(context, input)
-      case 'work-items.update-status': return validateWorkItem(await requireMethod(provider.workItems?.updateStatus, action.operation)(context, input), provider.id, options.contribution.id)
-      case 'work-items.delete': return validateWorkItem(await requireMethod(provider.workItems?.delete, action.operation)(context, input), provider.id, options.contribution.id)
-      case 'work-items.rename': return validateWorkItem(await requireMethod(provider.workItems?.rename, action.operation)(context, input), provider.id, options.contribution.id)
+      case 'work-items.update-status': return validateWorkItem(await requireMethod(provider.workItems?.updateStatus, action.operation)(context, input), options.contribution)
+      case 'work-items.delete': return validateWorkItem(await requireMethod(provider.workItems?.delete, action.operation)(context, input), options.contribution)
+      case 'work-items.rename': return validateWorkItem(await requireMethod(provider.workItems?.rename, action.operation)(context, input), options.contribution)
       case 'workspaces.get': return requireMethod(provider.workspaces?.get, action.operation)(context, input)
       case 'repositories.search': return requireAdapter(provider.repositories, action.operation).search(context, query)
       case 'merge-requests.list': return requireAdapter(provider.mergeRequests, action.operation).list(context, query)
@@ -557,12 +557,15 @@ export class IntegrationRegistry {
   }
 }
 
-function validateWorkItem(item: IntegrationEntity, providerId: string, instanceId: string): IntegrationEntity {
+function validateWorkItem(item: IntegrationEntity, contribution: ResolvedIntegrationContribution): IntegrationEntity {
   workItemFieldsSchema.parse(item)
-  if (item.sourceRef && (item.sourceRef.providerId !== providerId || item.sourceRef.instanceId !== instanceId))
+  if (item.sourceRef && (item.sourceRef.providerId !== contribution.provider.id || item.sourceRef.instanceId !== contribution.id))
     throw new Error('Work item source identity must match its provider and integration instance')
-  for (const ancestor of item.ancestors ?? [])
-    validateWorkItem(ancestor, providerId, instanceId)
+  // A newer host provider can serve an installed, read-only version of the same plugin.
+  if (item.metadata?.personalCompletion === true && item.statusUpdateAvailable === true && !workItemCompletionActionId(contribution))
+    item = { ...item, statusUpdateAvailable: false }
+  if (item.ancestors?.length)
+    return { ...item, ancestors: item.ancestors.map(ancestor => validateWorkItem(ancestor, contribution)) }
   return item
 }
 
@@ -625,11 +628,9 @@ function validateConnectionStatus(status: IntegrationConnectionStatus, requested
   return status
 }
 
-function validateWorkItemPage(page: IntegrationEntityPage, providerId: string, instanceId: string): IntegrationEntityPage {
+function validateWorkItemPage(page: IntegrationEntityPage, contribution: ResolvedIntegrationContribution): IntegrationEntityPage {
   workItemPageFieldsSchema.parse(page)
-  for (const item of page.items)
-    validateWorkItem(item, providerId, instanceId)
-  return page
+  return { ...page, items: page.items.map(item => validateWorkItem(item, contribution)) }
 }
 
 function integrationEntityQuery(input: Record<string, unknown>): IntegrationEntityQuery {

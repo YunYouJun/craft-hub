@@ -3,6 +3,7 @@ import type { IntegrationEntity, IntegrationEntityPage } from 'craft-hub'
 import type { HomeWorkSource } from './personal-workbench'
 import { isActiveWorkItem, isPersonalWorkItem, workItemIdentityKey, workItemSourceRefSchema } from 'craft-hub/work-items'
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
+import { workItemCompletionAttributes, workItemCompletionNotice } from './work-item-presentation'
 import WorkSession from './WorkSession.vue'
 import { Button as UiButton } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -167,7 +168,7 @@ async function setCompletion(item: IntegrationEntity, done: boolean): Promise<vo
   const result = await workData.setCompletion({ integrationId }, item, done, projectId)
   emit('updated', { ...item, ...result, metadata: result.metadata ?? item.metadata })
 }
-/** Clicking the circle is the explicit confirmation for this single, reversible task write. */
+/** Clicking the circle is the explicit confirmation for this single task write. */
 async function complete(item: IntegrationEntity): Promise<void> {
   const key = entityKey(item)
   if (completing.value.has(key) || !props.completionActions)
@@ -509,7 +510,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
       {{ sourceError }}
     </p>
     <div v-if="completion" class="integration-completion" role="status">
-      <span><Icon name="check" />{{ copy(`已完成「${completion.previous.title}」`, `Completed “${completion.previous.title}”`) }}</span>
+      <span><Icon name="check" />{{ workItemCompletionNotice(completion.previous, locale) }}</span>
       <UiButton v-if="completion.previous.metadata?.personalCompletion !== true" variant="ghost" size="compact" :disabled="completion.undoing" @click="undoCompletion">
         {{ completion.undoing ? copy('正在撤销…', 'Undoing…') : copy('撤销', 'Undo') }}
       </UiButton>
@@ -609,7 +610,7 @@ function updatedTime(item: IntegrationEntity): { date: string, time: string, raw
               </button>
               <span v-else-if="depth > 0" class="integration-hierarchy-branch app-icon i-lucide-corner-down-right" aria-hidden="true" />
             </div>
-            <button v-if="!context && canComplete(item)" type="button" role="checkbox" class="integration-complete" :aria-checked="completing.has(key)" :aria-label="`${copy('完成', 'Complete')} ${item.title}`" :title="copy('标记为已完成', 'Mark as completed')" :disabled="completing.has(key)" @click="complete(item)">
+            <button v-if="!context && canComplete(item)" type="button" role="checkbox" class="integration-complete" :aria-checked="completing.has(key)" v-bind="workItemCompletionAttributes(item, locale)" :disabled="completing.has(key)" @click="complete(item)">
               <Icon :name="completing.has(key) ? 'check' : 'pending'" />
             </button>
             <span v-else-if="item.icon || configurationActionId" class="integration-entity-icon" aria-hidden="true">
