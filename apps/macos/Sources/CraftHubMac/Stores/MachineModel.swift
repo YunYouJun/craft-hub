@@ -2,6 +2,18 @@ import CraftHubMacCore
 import Foundation
 import Observation
 
+enum SoftwareTab: String, CaseIterable, Identifiable {
+  case local, catalog, favorites, installations, sources
+
+  var id: String { rawValue }
+  var usesCatalog: Bool { self == .catalog || self == .installations }
+
+  static func ordered(_ keys: [String]) -> [Self] {
+    var seen = Set<Self>()
+    return (keys.compactMap(Self.init(rawValue:)) + allCases).filter { seen.insert($0).inserted }
+  }
+}
+
 /// Cached native page state for one sidecar session. A restart replaces the store and its credentials together.
 @MainActor
 @Observable
@@ -11,8 +23,14 @@ final class MachineModel {
   let environment: EnvironmentModel
   let softwareSources: SoftwareSourcesModel
   let favorites: SoftwareFavoritesModel
-  let applicationMaintenance: ApplicationMaintenanceModel
-  var softwareTab = "catalog"
+  let localApplications: LocalApplicationsModel
+  var applicationMaintenance: ApplicationMaintenanceModel? {
+    didSet { if oldValue !== applicationMaintenance { oldValue?.disconnect() } }
+  }
+  private static let tabOrderKey = "softwareTabOrder"
+  private let defaults: UserDefaults
+  private(set) var softwareTabs: [SoftwareTab]
+  var softwareTab: SoftwareTab
   private(set) var software: SoftwareSnapshot?
   private(set) var checkingSoftware = false
   private(set) var softwareError: String?
@@ -22,14 +40,21 @@ final class MachineModel {
   var softwareFilter = "all"
   private var softwareRevision = 0
   private var loadedSoftwareRevision = -1
+  @ObservationIgnored private var historyRevision = -1
+  @ObservationIgnored private var softwareVisible = false
+  @ObservationIgnored private var disconnected = false
 
-  init(client: RuntimeAPIClient) {
+  init(client: RuntimeAPIClient, defaults: UserDefaults = NativeStorage.defaults) {
     self.client = client
+    self.defaults = defaults
+    let tabs = SoftwareTab.ordered(defaults.stringArray(forKey: Self.tabOrderKey) ?? [])
+    softwareTabs = tabs
+    softwareTab = tabs.first ?? .local
     environment = EnvironmentModel(client: client)
     installations = SoftwareInstallationModel(client: client)
     softwareSources = SoftwareSourcesModel(client: client)
     favorites = SoftwareFavoritesModel(client: client)
-    applicationMaintenance = ApplicationMaintenanceModel(client: client)
+    localApplications = LocalApplicationsModel(defaults: defaults)
     favorites.changed = { [weak self] in
       guard let self else { return }
       softwareRevision += 1
@@ -40,10 +65,67 @@ final class MachineModel {
   }
 
   func disconnect() {
-    applicationMaintenance.disconnect()
+    disconnected = true
+    leaveSoftware()
     installations.disconnect()
     softwareSources.disconnect()
     favorites.disconnect()
+  }
+
+  func saveTabOrder(_ tabs: [SoftwareTab]) {
+    softwareTabs = SoftwareTab.ordered(tabs.map(\.rawValue))
+    if softwareTabs == SoftwareTab.allCases {
+      defaults.removeObject(forKey: Self.tabOrderKey)
+    } else {
+      defaults.set(softwareTabs.map(\.rawValue), forKey: Self.tabOrderKey)
+    }
+  }
+
+  func enterSoftwareTab() {
+    guard !disconnected else { return }
+    softwareVisible = true
+    if softwareTab == .local { localApplications.start() } else { localApplications.pause() }
+    if softwareTab.usesCatalog { installations.startObserving() } else { installations.stopObserving() }
+    guard softwareTab != .local else { return }
+    // Let a single in-flight read finish across rapid switches. A cancelled view task could leave the next tab empty.
+    Task { [weak self] in await self?.loadVisibleSoftware(entering: true) }
+  }
+
+  func leaveSoftware() {
+    softwareVisible = false
+    localApplications.stop()
+    applicationMaintenance = nil
+    installations.stopObserving()
+    installations.dismissPlan()
+    historyRevision = -1
+  }
+
+  func loadVisibleSoftware(force: Bool = false, entering: Bool = false) async {
+    guard softwareVisible, !disconnected else { return }
+    switch softwareTab {
+    case .local:
+      if force { localApplications.refresh() }
+    case .favorites: await favorites.load(force: force)
+    case .sources: await softwareSources.load(force: force)
+    case .catalog, .installations:
+      await loadSoftware(force: force)
+      guard softwareVisible, softwareTab.usesCatalog, !checkingSoftware, !Task.isCancelled else { return }
+      let revision = loadedSoftwareRevision
+      let refresh = force || historyRevision != revision
+      guard refresh || (entering && needsHistoryCheck) else { return }
+      historyRevision = revision
+      await installations.loadRuns(refreshIfBusy: refresh)
+      if Task.isCancelled, historyRevision == revision { historyRevision = -1 }
+    }
+  }
+
+  private var needsHistoryCheck: Bool {
+    softwareTab == .installations || installations.uncertain != nil
+      || !installations.historyErrors.isEmpty || installations.runs.contains(where: \.active)
+  }
+
+  func showUninstallGuidance(bundleID: String? = nil, path: String? = nil) {
+    applicationMaintenance = ApplicationMaintenanceModel(client: client, bundleId: bundleID, path: path)
   }
 
   /// Mark observations stale; the visible page refreshes now, other pages refresh when next opened.
@@ -63,7 +145,9 @@ final class MachineModel {
       softwareRevision += 1
       favorites.invalidate()
     }
-    guard !checkingSoftware, software == nil || loadedSoftwareRevision != softwareRevision else { return }
+    guard !disconnected, !checkingSoftware, software == nil || loadedSoftwareRevision != softwareRevision else {
+      return
+    }
     checkingSoftware = true
     softwareError = nil
     defer { checkingSoftware = false }
@@ -72,16 +156,16 @@ final class MachineModel {
       let favoritesVersion = favorites.readVersion
       do {
         let result = try await client.software()
-        guard !Task.isCancelled else { return }
+        guard !disconnected, !Task.isCancelled else { return }
         software = result
         if revision == softwareRevision { favorites.receiveCatalog(result, version: favoritesVersion) }
         installations.updateSources(result.sources)
         loadedSoftwareRevision = revision
         softwareError = nil
       } catch {
-        if !Task.isCancelled { softwareError = error.localizedDescription }
+        if !disconnected, !Task.isCancelled { softwareError = error.localizedDescription }
       }
-      if Task.isCancelled || revision == softwareRevision { return }
+      if disconnected || Task.isCancelled || revision == softwareRevision { return }
     } while true
   }
 

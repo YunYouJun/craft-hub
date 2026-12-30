@@ -156,6 +156,33 @@ private actor InstallationFixture {
   #expect(model.runs.first?.items.first?.log == "literal log $(never execute)")
 }
 
+@MainActor @Test func softwareTabRefreshCoalescesNewHistoryWhileThePreviousReadIsInFlight() async throws {
+  let fixture = InstallationFixture()
+  let client = RuntimeAPIClient(connection: try connection(), transport: { try await fixture.response($0) })
+  let suite = "craft-hub-tabs-\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let machine = MachineModel(client: client, defaults: defaults)
+  defer { machine.disconnect() }
+  machine.enterSoftwareTab()
+  machine.softwareTab = .catalog
+  await fixture.configure(holdHistory: true)
+  let first = Task { await machine.loadVisibleSoftware(entering: true) }
+  try await fixture.waitUntilHeld()
+
+  machine.softwareTab = .installations
+  await machine.loadVisibleSoftware(entering: true)
+  await machine.loadVisibleSoftware(force: true)
+  await machine.loadVisibleSoftware(force: true)
+  await fixture.configure(history: "[\(runJSON("completed"))]")
+  await fixture.release()
+  await first.value
+  #expect(machine.installations.runs.first?.state == "completed")
+  machine.softwareTab = .catalog
+  await machine.loadVisibleSoftware(entering: true)
+  #expect(await fixture.requests.filter { $0.url?.path.hasSuffix("/runs") == true }.count == 2)
+}
+
 @MainActor @Test func lateSoftwarePreviewCannotRestoreReviewAfterDisconnect() async throws {
   let fixture = InstallationFixture()
   let model = try await model(fixture)

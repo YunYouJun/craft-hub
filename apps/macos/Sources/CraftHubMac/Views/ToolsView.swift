@@ -7,6 +7,7 @@ struct ToolsView: View {
   let page: ToolsPage
   let findRequest: Int
   let navigate: (String) -> Void
+  let showLocalApplications: () -> Void
   private var text: L10n { L10n.text }
 
   var body: some View {
@@ -27,7 +28,9 @@ struct ToolsView: View {
         }
         Spacer()
         Button(text.copy("网站导航", "Website Directory")) { navigate("/navigation") }
-        Button(text.copy("软件中心", "Software")) { navigate("/software") }
+        Button(text.copy("本机应用", "Local Apps"), action: showLocalApplications)
+          .help(text.copy("查看、固定和唤起运行中的应用", "View, pin and activate running apps"))
+        Button(text.copy("软件目录", "Software Catalog")) { navigate("/software") }
           .help(text.copy("发现软件、查看安装状态和管理安装", "Discover software, check installation status and manage installations"))
       }.padding(.horizontal, NativePageLayout.horizontalInset).padding(.vertical, 24)
       SoftwareFavoritesView(model: model, findRequest: findRequest)

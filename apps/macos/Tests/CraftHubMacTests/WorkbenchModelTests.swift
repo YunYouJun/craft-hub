@@ -96,10 +96,10 @@ import Testing
   reopened.navigateToWebPath("/environment")
   reopened.routeChanged("/environment/setup")
   #expect(reopened.presentsNativeContent && reopened.environmentWebPath == nil)
-  reopened.machine?.softwareTab = "favorites"
+  reopened.machine?.softwareTab = .favorites
   reopened.machine?.softwareFilter = "installed"
   reopened.findSoftware("Homebrew")
-  #expect(reopened.selection == .software && reopened.machine?.softwareTab == "catalog")
+  #expect(reopened.selection == .software && reopened.machine?.softwareTab == .catalog)
   #expect(reopened.machine?.search == "Homebrew" && reopened.machine?.softwareFilter == "all")
 }
 

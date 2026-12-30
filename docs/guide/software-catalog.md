@@ -93,9 +93,35 @@ Groups require `id`, localized `label`, and `items`. Items require `id`, localiz
 Application paths and `installCommand` never enter the browser catalog. IDs must
 be unique. Files are bounded to 2 MiB and catalogs to 1,000 applications.
 
+## Local Apps on macOS
+
+Open **Software → Local Apps** or use the **Local Apps** shortcut in **Tools**.
+Local Apps is the first tab by default. Use **… → Reorder Tabs** in Software
+to drag tabs or move them with the arrows, then choose **Done**. The order
+is local to this Mac. After relaunch, Software opens on the first tab.
+Switching tabs keeps searches, filters and scroll positions while Software is open.
+
+Search by name, bundle ID or path. The list follows running desktop apps and
+includes apps without Dock icons in `/Applications` and `~/Applications`.
+Craft Hub, Finder, nested helpers and system services are excluded.
+
+Choose **Activate** to bring an app forward. Some menu bar apps have no window
+to show. Use the row menu or right-click to **Pin to Top**, reveal the app in
+Finder, or see **Uninstall Guidance**. A pinned app stays in **Pinned** after
+quitting so you can open it again. Pins belong to this Mac and leave login
+items and shared favorites unchanged. If you move the app, unpin the old
+copy and pin it again after opening it at the new location.
+
+**Quit App** requires confirmation and is available only when Craft Hub can
+identify one running instance of that copy. The app can ask you to save changes
+or cancel the quit request. Craft Hub follows the live status and never forces
+the app to quit. The running list and controls stay in the native app.
+
 ## Uninstall guidance
 
-Open **Software center → Uninstall guidance** to inspect applications under
+On macOS, choose **Software → Local Apps → Uninstall Guidance** to browse all
+detected applications, including those that are closed. In the local browser
+workbench, choose **Software center → Uninstall guidance**. Both inspect apps under
 `/Applications` and `~/Applications` on the local Mac. This works without an
 installation plugin. Scans have bounded nesting and item counts; unreadable
 locations are reported, and user data and other disks are not scanned.

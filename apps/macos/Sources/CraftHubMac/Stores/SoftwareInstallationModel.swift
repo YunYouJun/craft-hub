@@ -25,6 +25,7 @@ import Observation
   @ObservationIgnored private var uncertainRevision = 0
   @ObservationIgnored private var polling: Task<Void, Never>?
   @ObservationIgnored private var visible = false
+  @ObservationIgnored private var refreshPending = false
 
   init(client: RuntimeAPIClient) { self.client = client }
   func disconnect() {
@@ -38,6 +39,7 @@ import Observation
     planning = false
     installing = false
     loadingRuns = false
+    refreshPending = false
     cancelling.removeAll()
     sources = []
   }
@@ -116,8 +118,19 @@ import Observation
     runs.append(run)
     runs.sort { $0.createdAt > $1.createdAt }
   }
-  func loadRuns() async {
-    guard let client, !loadingRuns else { return }
+  func loadRuns(refreshIfBusy: Bool = false) async {
+    // Ordinary tab switches share the pending read. A newer catalog needs one follow-up with its sources.
+    if loadingRuns {
+      if refreshIfBusy { refreshPending = true }
+      return
+    }
+    repeat {
+      refreshPending = false
+      await readRuns()
+    } while refreshPending && !Task.isCancelled
+  }
+  private func readRuns() async {
+    guard let client else { return }
     let ids = sources.filter { $0.supports("runs") }.map(\.id)
     guard !ids.isEmpty else { return }
     let attempt = generation

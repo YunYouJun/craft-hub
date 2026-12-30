@@ -4,7 +4,7 @@ import Observation
 
 @MainActor
 @Observable
-final class ApplicationMaintenanceModel {
+final class ApplicationMaintenanceModel: Identifiable {
   private let client: RuntimeAPIClient
   private(set) var snapshot: ApplicationMaintenanceSnapshot?
   private(set) var guidance: ApplicationUninstallGuidance?
@@ -14,17 +14,30 @@ final class ApplicationMaintenanceModel {
   private(set) var error: String?
   private(set) var notice: String?
   var query = ""
-  var bundleId: String?
+  private(set) var bundleId: String?
+  private(set) var path: String?
   var selection: String?
   private var generation = 0
   private var closed = false
   private var text: L10n { .text }
 
-  init(client: RuntimeAPIClient) { self.client = client }
+  init(client: RuntimeAPIClient, bundleId: String? = nil, path: String? = nil) {
+    self.client = client
+    self.bundleId = bundleId
+    self.path = path
+  }
+
+  func showAll() {
+    bundleId = nil
+    path = nil
+    query = ""
+    selection = applications.first?.id
+  }
 
   var applications: [MaintainedApplication] {
     (snapshot?.applications ?? []).filter {
       (bundleId == nil || $0.bundleId == bundleId)
+        && (path == nil || $0.path == path)
         && (query.isEmpty || "\($0.name) \($0.bundleId) \($0.path)".localizedCaseInsensitiveContains(query))
     }
   }

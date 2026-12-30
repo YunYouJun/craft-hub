@@ -280,7 +280,8 @@ struct ContentView: View {
         } else if model.selection == .tools, let machine = model.machine {
           ToolsView(
             model: machine.favorites, navigation: model.websiteNavigation, page: model.toolsPage,
-            findRequest: model.findRequest, navigate: model.navigateToWebPath
+            findRequest: model.findRequest, navigate: model.navigateToWebPath,
+            showLocalApplications: model.showLocalApplications
           )
           .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
         } else if model.selection == .environment, let machine = model.machine {
@@ -289,6 +290,7 @@ struct ContentView: View {
             .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
         } else if let machine = model.machine {
           SoftwareView(machine: machine, findRequest: model.findRequest, showWorkbench: model.showWebWorkbench)
+            .id(model.connectionGeneration)
             .onAppear { PerformanceTrace.mark(.nativePageAppeared) }
         }
       }

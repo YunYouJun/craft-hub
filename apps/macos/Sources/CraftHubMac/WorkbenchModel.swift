@@ -131,6 +131,7 @@ final class WorkbenchModel {
     configurationNavigation = UUID()
     if destination != .marketplace { plugins.cancelNavigation() }
     guard let destination else { return }
+    pendingApplicationMaintenance = nil
     spaceProjectID = nil
     selection = destination
     resourceBridge.invalidate()
@@ -194,7 +195,7 @@ final class WorkbenchModel {
     retainedWebSession?.invalidate()
     retainedWebSession = nil
     machine?.disconnect()
-    machine = connection.map { MachineModel(client: RuntimeAPIClient(connection: $0)) }
+    machine = connection.map { MachineModel(client: RuntimeAPIClient(connection: $0), defaults: defaults) }
     projects.connect(connection.map { RuntimeAPIClient(connection: $0) }, preserveCached: preserveCached)
     projectDetails.connect(connection.map { RuntimeAPIClient(connection: $0) })
     projectCommand.connect(connection.map { RuntimeAPIClient(connection: $0) })
@@ -251,7 +252,7 @@ final class WorkbenchModel {
     webContentRequested = showsWebContent
     webCanGoBack = false
     webCanGoForward = false
-    if let link = pendingApplicationMaintenance { openApplicationMaintenance(link) }
+    if connection != nil, let link = pendingApplicationMaintenance { openApplicationMaintenance(link) }
   }
 
   /// Menu items can use the local snapshot. The Home view joins or starts the live read on entry.
@@ -294,10 +295,7 @@ final class WorkbenchModel {
       if destination == .projects, projectCommand.capabilityID != nil { await projectCommand.load() }
       if destination == .marketplace { await plugins.load() }
       if destination == .diagnostics { await diagnostics.load() }
-      if destination == .software {
-        await machine.loadSoftware()
-        await machine.softwareSources.load()
-      }
+      if destination == .software { await machine.loadVisibleSoftware() }
       if destination == .tools {
         if toolsPage == .navigation {
           await websiteNavigation.load(locale: L10n.text.chinese ? "zh-CN" : "en")
@@ -389,9 +387,15 @@ final class WorkbenchModel {
     guard selection == .environment, presentsNativeContent, let machine else { return }
     select(.software)
     guard selection == .software else { return }
-    machine.softwareTab = "catalog"
+    machine.softwareTab = .catalog
     machine.softwareFilter = "all"
     machine.search = name
+  }
+
+  func showLocalApplications() {
+    select(.software)
+    guard selection == .software, presentsNativeContent else { return }
+    machine?.softwareTab = .local
   }
 
   func find() {
@@ -416,6 +420,7 @@ final class WorkbenchModel {
       return
     }
     if url.host?.lowercased() == "cloud" {
+      pendingApplicationMaintenance = nil
       presentSettings?()
       Task { await cloud.adopt(url) }
       return
@@ -426,6 +431,7 @@ final class WorkbenchModel {
     }
     navigationError = nil
     configurationNavigation = UUID()
+    pendingApplicationMaintenance = nil
     desktopLinksPending = true
     webContentRequested = true
     showsWebContent = true
@@ -433,27 +439,13 @@ final class WorkbenchModel {
   }
 
   private func openApplicationMaintenance(_ link: ApplicationMaintenanceLink) {
-    configurationNavigation = UUID()
-    showsWebContent = false
-    selection = .software
+    showLocalApplications()
     navigationError = nil
     guard let machine else {
       pendingApplicationMaintenance = link
       return
     }
-    pendingApplicationMaintenance = nil
-    machine.softwareTab = "uninstall"
-    let model = machine.applicationMaintenance
-    model.bundleId = link.bundleId
-    model.query = ""
-    model.selection = nil
-    Task {
-      await model.load()
-      guard self.machine === machine, machine.softwareTab == "uninstall", model.bundleId == link.bundleId else {
-        return
-      }
-      model.selection = model.applications.first?.id
-    }
+    machine.showUninstallGuidance(bundleID: link.bundleId)
   }
 
   private func deliverDesktopLinks() {
@@ -475,6 +467,10 @@ final class WorkbenchModel {
     }
   }
   func reload() {
+    if selection == .software, presentsNativeContent, let machine {
+      Task { await machine.loadVisibleSoftware(force: true) }
+      return
+    }
     if selection == .environment, presentsNativeContent {
       if let environment = machine?.environment { Task { await environment.check(force: true) } }
       return
@@ -497,7 +493,6 @@ final class WorkbenchModel {
           }
         }
         if selection == .overview { await today.load(force: true) }
-        if selection == .software { await machine?.loadSoftware(force: true) }
         if selection == .tools {
           if toolsPage == .navigation {
             await websiteNavigation.load(locale: L10n.text.chinese ? "zh-CN" : "en", force: true)
@@ -664,6 +659,7 @@ final class WorkbenchModel {
     {
       selection = destination
       select(destination)
+      if selection == .software, destination == .software { machine?.softwareTab = .catalog }
       return
     }
     if path.hasPrefix("/integrations/") {

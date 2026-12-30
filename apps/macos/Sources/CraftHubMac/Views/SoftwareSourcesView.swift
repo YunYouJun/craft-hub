@@ -85,31 +85,31 @@ struct SoftwareSourcesView: View {
       )
       .font(.caption).foregroundStyle(.secondary).padding(.horizontal, NativePageLayout.horizontalInset).padding(
         .vertical, 12)
-    }.task { await model.load() }
-      .sheet(isPresented: Binding(get: { model.editing }, set: { if !$0 { model.dismiss() } })) {
-        SoftwareSourceEditor(model: model)
-      }
-      .sheet(item: $refresh) { edit in
-        SoftwareRefreshEditor(model: model, source: edit.id, revision: edit.revision, initial: edit.policy)
-      }
-      .confirmationDialog(
-        text.copy("移除此软件来源？", "Remove Software Source?"),
-        isPresented: Binding(
-          get: { removal != nil }, set: { if !$0 { removal = nil } }
-        ), titleVisibility: .visible
-      ) {
-        if let removal {
-          Button(text.copy("移除", "Remove"), role: .destructive) {
-            self.removal = nil
-            Task { await model.remove(removal.source, revision: removal.revision) }
-          }
+    }
+    .sheet(isPresented: Binding(get: { model.editing }, set: { if !$0 { model.dismiss() } })) {
+      SoftwareSourceEditor(model: model)
+    }
+    .sheet(item: $refresh) { edit in
+      SoftwareRefreshEditor(model: model, source: edit.id, revision: edit.revision, initial: edit.policy)
+    }
+    .confirmationDialog(
+      text.copy("移除此软件来源？", "Remove Software Source?"),
+      isPresented: Binding(
+        get: { removal != nil }, set: { if !$0 { removal = nil } }
+      ), titleVisibility: .visible
+    ) {
+      if let removal {
+        Button(text.copy("移除", "Remove"), role: .destructive) {
+          self.removal = nil
+          Task { await model.remove(removal.source, revision: removal.revision) }
         }
-      } message: {
-        Text(
-          text.copy(
-            "仅移除来源和缓存，保留仓库文件及已经安装的软件。",
-            "Removes the source and cache. Repository files and installed software are retained."))
       }
+    } message: {
+      Text(
+        text.copy(
+          "仅移除来源和缓存，保留仓库文件及已经安装的软件。",
+          "Removes the source and cache. Repository files and installed software are retained."))
+    }
   }
   @ViewBuilder private var content: some View {
     if let snapshot = model.snapshot {

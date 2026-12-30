@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ApplicationUninstallGuidanceView: View {
   @Bindable var model: ApplicationMaintenanceModel
+  @Environment(\.dismiss) private var dismiss
   private var text: L10n { .text }
 
   var body: some View {
@@ -40,8 +41,7 @@ struct ApplicationUninstallGuidanceView: View {
             }
             if model.bundleId != nil {
               Button(text.copy("显示所有应用", "Show All Applications")) {
-                model.bundleId = nil
-                model.selection = model.applications.first?.id
+                model.showAll()
               }
             }
             TextField(text.copy("搜索已安装应用", "Search Installed Applications"), text: $model.query)
@@ -53,6 +53,7 @@ struct ApplicationUninstallGuidanceView: View {
               }
             }
             if model.applications.isEmpty {
+              if let path = model.path { Text(path).font(.caption).textSelection(.enabled) }
               Text(
                 text.copy(
                   "未找到匹配的应用。仅检查应用程序文件夹，未扫描其他磁盘或用户数据。",
@@ -60,15 +61,23 @@ struct ApplicationUninstallGuidanceView: View {
                 )
               )
               .font(.callout).foregroundStyle(.secondary)
+              generalGuide
             }
             if model.inspecting {
               NativeLoadingView(title: text.copy("正在查找卸载入口…", "Looking for Uninstall Entry Points…"), style: .section)
             }
-            if let guidance = model.guidance { detail(guidance) }
+            if let guidance = model.guidance, guidance.application.id == model.selection { detail(guidance) }
           }
         }
       }.nativePageContent(.reading).padding(.vertical, 20)
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      HStack {
+        Spacer()
+        Button(text.copy("完成", "Done")) { dismiss() }.keyboardShortcut(.cancelAction)
+      }.padding(16).background(.bar)
+    }
+    .frame(width: 620, height: 480)
     .task { await model.load() }
     .task(id: model.selection) { await model.inspect() }
     .onChange(of: model.query) {
@@ -76,6 +85,12 @@ struct ApplicationUninstallGuidanceView: View {
         model.selection = model.applications.first?.id
       }
     }
+  }
+
+  private var generalGuide: some View {
+    Link(
+      text.copy("Apple 通用卸载指南", "Apple’s General Uninstall Guide"),
+      destination: URL(string: "https://support.apple.com/102610")!)
   }
 
   private func detail(_ guidance: ApplicationUninstallGuidance) -> some View {
@@ -130,9 +145,7 @@ struct ApplicationUninstallGuidanceView: View {
         )
         .font(.callout).foregroundStyle(.secondary)
       }
-      Link(
-        text.copy("Apple 通用卸载指南", "Apple’s General Uninstall Guide"),
-        destination: URL(string: "https://support.apple.com/102610")!)
+      generalGuide
       if let url = DesktopBridge.externalURL(guidance.searchUrl) {
         Link(text.copy("搜索官方卸载说明", "Search for Official Uninstall Instructions"), destination: url)
       }

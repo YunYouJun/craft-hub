@@ -63,7 +63,6 @@ struct SoftwareInstallationsView: View {
       }
       content
     }
-    .task { await model.loadRuns() }
     .sheet(item: $log) { selection in SoftwareInstallationLogView(model: model, selection: selection) }
     .confirmationDialog(
       text.copy("停止整个安装任务？", "Stop This Installation?"),

@@ -52,8 +52,18 @@ struct SoftwareCatalogView: View {
         ) {
           ProgressView().controlSize(.mini)
         }.frame(width: 12, height: 12)
+        Button {
+          Task { await machine.loadVisibleSoftware(force: true) }
+        } label: {
+          Label(text.copy("重新检测", "Check Again"), systemImage: "arrow.clockwise")
+        }.controlSize(.small).disabled(machine.checkingSoftware)
       }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, NativePageLayout.horizontalInset).padding(
         .bottom, 12)
+      if let error = machine.favorites.error { notice(error, error: true) }
+      if let message = machine.favorites.notice { notice(message) }
+      if machine.favorites.uncertain || machine.favorites.stale {
+        notice(text.copy("收藏状态需重新读取后才能修改。", "Reload favorites before making changes."))
+      }
       if let error = machine.softwareError { notice(error, error: true) }
       if let error = machine.installations.error { notice(error, error: true) }
       if let message = machine.operationMessage { notice(message) }
