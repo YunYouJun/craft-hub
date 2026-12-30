@@ -30,7 +30,7 @@ overrides:
   '@modelcontextprotocol/sdk@<1.32.2': 1.32.2
   '@toon-format/toon@<2.3.1': 2.3.1
   '@tufjs/models>minimatch': 11.0.7
-  axios: ^1.20.0
+  axios: ^1.21.0
   body-parser@>=2.0.0 <2.4.0: 2.4.0
   brace-expansion@>=2.0.0 <2.1.7: 2.1.7
   brace-expansion@>=4.0.0 <5.0.12: 5.0.12
@@ -55,7 +55,7 @@ overrides:
   qs: ^6.16.1
   sharp: 0.35.5
   source-map-js@>=1.0.0 <1.2.2: 1.2.2
-  tar@>=7.0.0 <8.0.2: 8.0.2
+  tar@>=7.0.0 <8.1.5: 8.1.5
   undici@>=6.7.0 <6.29.1: 6.29.1
   undici@>=7.0.0 <7.30.1: 7.30.1
   undici@>=8.0.0 <8.12.2: 8.12.2
