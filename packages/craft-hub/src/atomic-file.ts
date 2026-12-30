@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /** Replace one UTF-8 document atomically, tolerating brief file locks and cleaning up failed writes. */
-export async function writeFileAtomic(path: string, content: string): Promise<void> {
+export async function writeFileAtomic(path: string, content: string, options: { mode?: number, flush?: boolean } = {}): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const temporaryPath = `${path}.${randomUUID()}.tmp`
+  const file = await open(temporaryPath, 'wx', options.mode)
   try {
-    await writeFile(temporaryPath, content, 'utf8')
+    try {
+      await file.writeFile(content, 'utf8')
+      if (options.flush)
+        await file.sync()
+    }
+    finally { await file.close() }
+    // Only retry the local rename, never the operation producing the document.
     for (let attempt = 0; ; attempt += 1) {
       try {
         await rename(temporaryPath, path)
@@ -25,4 +32,9 @@ export async function writeFileAtomic(path: string, content: string): Promise<vo
   finally {
     await rm(temporaryPath, { force: true })
   }
+}
+
+/** Store an indented JSON document with the same atomic replacement policy as JSONC. */
+export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+  await writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`)
 }

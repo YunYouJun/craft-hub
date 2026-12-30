@@ -159,7 +159,8 @@ it('publishes cloud changes and error recovery without treating successful times
     expect(await observed.count()).toBe(5)
     await observed.sync()
     expect(await observed.count()).toBe(5)
-    expect(await observed.sync('use-cloud')).toMatchObject({ state: 'synced' })
+    const resolved = await observed.sync('use-cloud')
+    expect(resolved.state, typeof resolved.error === 'string' ? resolved.error : undefined).toBe('synced')
     expect(await observed.count()).toBe(6)
   }
   finally {

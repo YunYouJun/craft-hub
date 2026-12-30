@@ -1,11 +1,12 @@
 import type { FSWatcher } from 'chokidar'
 import type { PersonalWorkbenchHome } from './personal-workbench'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { copyFile, mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { watch } from 'chokidar'
 import { z } from 'zod'
+import { writeJsonAtomic } from './atomic-file'
 import { createDefaultPersonalWorkbenchHome, personalWorkbenchHomeSchema } from './personal-workbench'
 import { craftHubVersion } from './version'
 
@@ -262,13 +263,6 @@ function settingsJsonSchema(): Record<string, unknown> {
     },
     additionalProperties: false,
   }
-}
-
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temporaryPath = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  await rename(temporaryPath, path)
 }
 
 async function readJson(path: string): Promise<unknown | undefined> {

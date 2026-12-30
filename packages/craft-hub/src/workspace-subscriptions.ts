@@ -3,10 +3,11 @@ import type { WorkspaceRepositoryProvider } from './workspace-repository'
 import type { SubscribedWorkspace, WorkspaceSource } from './workspace-source'
 import type { WorkspaceService } from './workspaces'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
+import { writeFileAtomic } from './atomic-file'
 import { readWorkspaceGitRepository, WorkspaceSubscriptionError } from './workspace-repository'
 import { readWorkspaceSource, workspaceSourceSchema } from './workspace-source'
 
@@ -276,18 +277,8 @@ export class WorkspaceSubscriptionService {
   }
 
   private async write(state: State): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true })
-    const temporary = `${this.path}.${randomUUID()}.tmp`
-    const file = await open(temporary, 'wx', 0o600)
-    try {
-      await file.writeFile(JSON.stringify(stateSchema.parse({ ...state, version: randomUUID() })))
-      await file.sync()
-    }
-    finally { await file.close() }
-    try {
-      await rename(temporary, this.path)
-    }
-    finally { await rm(temporary, { force: true }) }
+    const content = JSON.stringify(stateSchema.parse({ ...state, version: randomUUID() }))
+    await writeFileAtomic(this.path, content, { mode: 0o600, flush: true })
   }
 
   private async serialize<T>(action: () => Promise<T>): Promise<T> {

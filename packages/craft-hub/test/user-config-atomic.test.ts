@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OwnerScopeService } from '../src/owner-scopes'
+import { CraftHubRuntime } from '../src/runtime'
+import { startCraftHubServer } from '../src/server'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -43,6 +45,65 @@ function lockDestination(path: string, code: string, failures: number) {
 afterEach(async () => {
   vi.mocked(rename).mockImplementation(actualFs.rename).mockClear()
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+})
+
+describe('configuration writes under transient destination locks', () => {
+  it.each(['settings.json', 'settings.last-good.json'])('saves the reviewed favorites once when %s is briefly busy', async (name) => {
+    const root = await mkdtemp(join(tmpdir(), 'craft-favorites-atomic-'))
+    roots.push(root)
+    const dataDir = join(root, 'data')
+    const runtime = new CraftHubRuntime({ dataDir, configDir: join(root, 'config') })
+    const app = await startCraftHubServer({ runtime, port: 0 })
+    try {
+      const { revision } = await runtime.settings.get()
+      const tools = [{ id: 'example', title: 'Website', group: 'Tools', url: 'https://example.com/' }]
+      const lock = lockDestination(join(dataDir, name), 'EPERM', 1)
+      const response = await fetch(`${app.url}/api/software-favorites`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'replace', revision, tools }),
+      })
+      const result = await response.json()
+      expect(response.status, result.error).toBe(200)
+      expect(result.tools).toEqual(tools)
+      expect(lock.attempts()).toBeGreaterThanOrEqual(2)
+      expect(await readFile(join(dataDir, 'settings.json'), 'utf8')).toBe(await readFile(join(dataDir, 'settings.last-good.json'), 'utf8'))
+      expect((await readdir(dataDir)).some(file => file.endsWith('.tmp'))).toBe(false)
+    }
+    finally { await app.close() }
+  })
+
+  it.each(['account-sync-state.json', 'account-sync-recovery.json', 'workspace-subscriptions.json'])('resolves a conflict without replaying the cloud operation when %s is locked', async (name) => {
+    const root = await mkdtemp(join(tmpdir(), 'craft-cloud-atomic-'))
+    roots.push(root)
+    const cloud = new CraftHubRuntime({ dataDir: join(root, 'remote'), configDir: join(root, 'remote-config') })
+    const dataDir = join(root, 'data')
+    const read = vi.fn(() => cloud.accountSync.envelope('fixture'))
+    const write = vi.fn(async () => {
+      throw new Error('Unexpected upload')
+    })
+    const runtime = new CraftHubRuntime({
+      dataDir,
+      configDir: join(root, 'config'),
+      plugins: [{ id: 'account', accountProvider: { id: 'fixture', displayName: 'Fixture', mode: 'local', required: false, status: async () => undefined, sync: { read, write } } }],
+    })
+    try {
+      expect(await runtime.accountSync.synchronize()).toMatchObject({ state: 'synced' })
+      await runtime.workspaces.create('Local edit')
+      await cloud.workspaces.create('Cloud edit')
+      expect(await runtime.accountSync.synchronize()).toMatchObject({ state: 'conflict' })
+      const lock = lockDestination(join(dataDir, name), 'EBUSY', 1)
+      read.mockClear()
+      const result = await runtime.accountSync.synchronize('use-cloud')
+      expect(result.state, result.error).toBe('synced')
+      expect(read).toHaveBeenCalledOnce()
+      expect(write).not.toHaveBeenCalled()
+      expect(lock.attempts()).toBe(2)
+      expect((await runtime.workspaces.list()).map(item => item.name)).toEqual(['Cloud edit'])
+      expect((await readdir(dataDir)).some(file => file.endsWith('.tmp'))).toBe(false)
+    }
+    finally { await Promise.all([runtime.close(), cloud.close()]) }
+  })
 })
 
 describe('atomic user JSONC writes', () => {

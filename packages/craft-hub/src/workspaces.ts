@@ -3,8 +3,9 @@ import type { PortableWorkspaceSnapshot, ProjectRecord, ResolvedWorkspaceMember,
 import type { UserConfigDocument } from './user-config'
 import type { SubscribedWorkspace } from './workspace-source'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeJsonAtomic } from './atomic-file'
 import { identifyProjectReference, normalizeRepositoryUrl, verifyProjectReference } from './project-reference'
 import { PERSONAL_OWNER_SCOPE_ID, projectAccentColors } from './types'
 import { userConfigCatalogFileName, userConfigCatalogSchemaUrl, UserConfigService, workspaceFileExtension, workspaceSchemaUrl } from './user-config'
@@ -928,15 +929,4 @@ function slug(value: string): string {
 
 function revision(content: string): string {
   return createHash('sha256').update(content).digest('hex')
-}
-
-async function writeAtomic(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, content, 'utf8')
-  await rename(temporary, path)
-}
-
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`)
 }

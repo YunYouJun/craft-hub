@@ -1,9 +1,10 @@
 import type { CraftHubRuntime } from './runtime'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { open, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
+import { writeFileAtomic } from './atomic-file'
 import { teamIconSchema } from './team-icon'
 import { projectAccentColors } from './types'
 import { WorkspaceSubscriptionError } from './workspace-repository'
@@ -208,15 +209,7 @@ export class AccountSyncService {
 
   private persist(value: unknown): Promise<void> { return this.atomic(this.statePath, value) }
   private async atomic(path: string, value: unknown): Promise<void> {
-    await mkdir(this.runtime.store.dataDir, { recursive: true })
-    const temp = `${path}.${randomUUID()}.tmp`
-    const file = await open(temp, 'wx', 0o600)
-    try {
-      await file.writeFile(JSON.stringify(value))
-      await file.sync()
-    }
-    finally { await file.close() }
-    await rename(temp, path)
+    await writeFileAtomic(path, JSON.stringify(value), { mode: 0o600, flush: true })
     // Windows does not support fsync on directory handles; the file is already flushed before rename.
     if (process.platform === 'win32')
       return
